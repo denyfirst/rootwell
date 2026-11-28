@@ -8,6 +8,41 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094)
+
+One build command, `scripts/build.sh`, makes every release artifact: the
+offline tools for five platforms, `rootwelld` for two, the container image
+and the compose file that names the image by its digest. It runs on a
+GitHub runner from the signed tag, which cannot sign; the maintainer rebuilds
+on their own machine, signs `SHA256SUMS` only if every byte matches, and
+`reproduce.yml` rebuilds once more after publication and checks the
+signature against `.allowed_signers`. The signing key is never in GitHub.
+CI refuses a second copy of the build command.
+
+The image is written byte by byte by `internal/ociimage`: entries sorted,
+owned by root, at a fixed time, with no time in the configuration. It holds
+`rootwelld`, the public roots of the Dockerfile's pinned Go image, and exactly
+the files `rootwelld` serves, taken by name, so nothing else lying beside the
+pages reaches it (RW-05). A name that could reach outside the image is
+refused. The release compose file starts only that digest, with the same
+boundary as the development one. Only the release command imports the image
+tool, the one place outside the service allowed to reach a registry.
+
+Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
+`TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse`,
+`TestTheImageRefusesNamesOutsideItself`,
+`TestTheImageStartsWhatTheDockerfileStarts`,
+`TestBuildReleaseTakesTheReleaseFilesAndRefusesAnIncompleteSet`,
+`TestTheImageCarriesThePagesRootwelldServes`,
+`TestALayoutIsReadBackAndATamperedOneIsRefused`,
+`TestTheComposeFilePinsEveryServiceToTheDigest`,
+`TestTheImageIsPushedByDigestAndReadBackExactly`,
+`TestARegistryServingOtherBytesFailsTheCheck`,
+`TestTheCredentialsGoNowhereButTheRegistry`,
+`TestAPushWithoutCredentialsIsRefused`,
+`TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`
+and `scripts/test-reproducible-build.sh`.
+
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once (ADR 0093)
 
 `POST /api/watch/add` needs a signed-in session, the exact Origin and the

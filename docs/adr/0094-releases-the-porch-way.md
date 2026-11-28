@@ -1,0 +1,101 @@
+# ADR 0094: Releases the Porch way
+
+## Status
+
+Accepted on 29 November 2026. It is the release half of Phase 3e in
+PRODUCT-PLAN section 7. The owner asked for Rootwell's releases to be made
+exactly as Porch's are, signed with the same Denyfirst release key, as
+Keybash's will be. The install on a clean host, the other half of Phase 3e,
+follows on this.
+
+## Context
+
+Rootwell has never been released. The plan said `scripts/install.sh` would
+install it from source under systemd, with upgrade and uninstall scripts, and
+that releases would be signed and reproducible. It did not say who builds,
+who signs, or how anybody checks either.
+
+Porch already answers that, and has been releasing that way since August
+2026: [docs/releasing.md](../releasing.md) and
+[docs/verify.md](../verify.md) here are its procedure. Two parties make a
+release and neither can do it alone. A workflow builds from the signed tag
+on a machine the maintainer does not control, in a public log, and cannot
+sign. The maintainer rebuilds on their own machine, signs the list of hashes
+only if every byte matches, and publishes. After publication, another
+workflow verifies the signature and rebuilds once more. A server runs the
+release's container image by its digest, named in a compose file the
+signature covers.
+
+Rootwell already runs in a container in practice, with Docker Compose, a
+read-only root, no capabilities and its key apart from its data; every
+end-to-end test since 24 November ran that way.
+
+## Decision
+
+**The method is Porch's, file for file.**
+
+- `.allowed_signers` and `scripts/release.ps1` are Porch's, byte for byte:
+  the identity `releases@denyfirst.dev`, its Ed25519 key, and the script the
+  maintainer already runs for Porch.
+- `scripts/build.sh`, `.github/workflows/build-release.yml`,
+  `.github/workflows/reproduce.yml`, `docs/releasing.md`, `docs/verify.md`
+  and `internal/ociimage` are Porch's, with Rootwell's names and files.
+- CI refuses a second copy of the build command and parses `release.ps1`, as
+  Porch's does.
+
+**What a release holds** (`scripts/build.sh`):
+
+- `rootwell` and `rootwell-probe`, the offline tools, for Linux, macOS and
+  Windows;
+- `rootwelld` for Linux on amd64 and arm64;
+- `rootwell-image_<tag>.tar`, the container image for both processors, and
+  `docker-compose.yml`, which starts it by digest;
+- `BUILD`, the record of how it was built, and `SHA256SUMS`, which lists
+  everything and is the one file the maintainer signs.
+
+Every program answers `--version` with the tag it was built from.
+
+**The image** is written by `internal/ociimage`, not by Docker, so it
+reproduces like the binaries: every entry sorted, owned by root, at a fixed
+time. It holds `rootwelld`, the files `rootwelld` serves (taken by name, so
+nothing else beside them can enter, as `.dockerignore` keeps the development
+image), and the public roots. It starts as the Dockerfile's last stage does.
+
+**The public roots** are `deploy/ca-certificates.crt`, the bundle the
+Dockerfile's pinned Go image carries (Debian's `ca-certificates`). CI
+compares the two, so moving the pin fails until the file moves with it.
+Porch carries its own root stores because grading against them is its
+product; Rootwell only needs the roots the development image already trusts.
+
+**What differs from Porch,** and why:
+
+- No fallback to the default branch's build script. Porch keeps one for a
+  tag cut before its script existed; every Rootwell tag has its script.
+- `GOTOOLCHAIN` is set from `go.mod` in the release workflows, as Rootwell's
+  CI already does. The toolchain is the same one Porch's workflows fetch.
+- The release workflow allows 60 minutes and its tests 40, because
+  Rootwell's tests keep the production password and recovery-key iterations.
+- No demonstration build: Rootwell has no public instance.
+
+**The install changes with it.** A server runs the release's
+`docker-compose.yml`, checked as `docs/verify.md` says, as Porch's servers
+do. `scripts/install.sh`, `upgrade.sh` and `uninstall.sh` under systemd are
+dropped from the plan. The container already keeps the boundary they would
+have built: no shell, a read-only root, no capabilities, no network for the
+maintenance commands. A second way to run Rootwell would be a second thing to
+keep safe.
+
+## Consequences
+
+- Rootwell, Porch and Keybash have one release procedure and one key. A
+  person who checks one checks them all the same way.
+- Two builds, on Windows and on Linux, with an installed or a fetched
+  toolchain, made the same 14 files on 29 November 2026. Porch measured the
+  same on 2026-08-23.
+- The image is published to `ghcr.io/denyfirst/rootwell`. The first push
+  creates the package, which has to be made public before the release can
+  name it (docs/releasing.md).
+- The repository must refuse tag deletion and moves, or a signature over a
+  tag says nothing about what was released.
+- Nothing is released by this. The first tag waits for the clean-host
+  install, the independent review of Phase 4 and the owner's go-ahead.

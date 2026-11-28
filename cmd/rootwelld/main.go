@@ -23,12 +23,13 @@ import (
 	"github.com/denyfirst/rootwell/internal/accountstore"
 	"github.com/denyfirst/rootwell/internal/servingstore"
 	"github.com/denyfirst/rootwell/internal/vault"
+	"github.com/denyfirst/rootwell/internal/version"
 	"golang.org/x/term"
 )
 
 const localHost = "localhost:4180"
 
-const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file>"
+const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
 
 var errLinuxOnly = errors.New("rootwelld keeps keys only on Linux; run it there, or in its container")
 
@@ -38,6 +39,10 @@ func run(args []string) int {
 	if err := hardenProcess(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if line, ok := versionLine(args); ok {
+		fmt.Print(line)
+		return 0
 	}
 	if isOfflineCommand(args) {
 		if handlesSecrets(args) && (!terminal(os.Stdin) || !terminal(os.Stdout)) {
@@ -75,6 +80,17 @@ func run(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	return 2
+}
+
+// versionLine answers `rootwelld --version` and `rootwelld version` with the
+// release scripts/build.sh linked in, or "development" for any other build.
+// It is covered by the hash in SHA256SUMS, so a renamed file still says what
+// it is (docs/verify.md).
+func versionLine(args []string) (string, bool) {
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
+		return "rootwelld " + version.Value() + "\n", true
+	}
+	return "", false
 }
 
 func terminal(f *os.File) bool {

@@ -1,0 +1,71 @@
+# Rootwell as a release runs it (ADR 0094).
+#
+# This is the template. A release writes its image's digest in place of the
+# zeros below and ships the result as docker-compose.yml, listed in
+# SHA256SUMS, so the signature over that list covers the exact image this
+# file starts: Docker refuses any bytes that do not hash to the digest, so a
+# registry cannot hand over anything else under that name (docs/verify.md).
+# Run as it is, from a checkout, it fails to pull rather than pulling
+# something. For a development build use compose.yaml, which builds the
+# Dockerfile.
+#
+# The image is rootwelld, its pages and the public roots, and nothing else:
+# no base system, no shell, no package manager.
+#
+# Linux only. Host networking is required because rootwelld listens on the
+# host's own addresses: always 127.0.0.1 and ::1, and a LAN or VPN address
+# only when compose.override.yaml adds --listen for one its certificate
+# covers.
+services:
+  rootwell:
+    image: ghcr.io/denyfirst/rootwell@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    network_mode: host
+    user: "${ROOTWELL_UID:?set the owner UID}:${ROOTWELL_GID:?set the owner GID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    volumes:
+      - type: bind
+        source: ${ROOTWELL_DATA_DIR:?set an absolute private data path}
+        target: /data
+      # The instance key opens the vault in /data. It lives apart, so a copy of
+      # the data never carries its key; the server only reads it.
+      - type: bind
+        source: ${ROOTWELL_KEY_DIR:?set a separate absolute private key path}
+        target: /key
+        read_only: true
+    # The key file opens the vault without anybody signing in, so the service
+    # comes back after a reboot. Sessions live in memory: a restart signs
+    # everyone out.
+    restart: unless-stopped
+
+  # init, setup-code, serving-names, restore and the key commands, with no
+  # network: docker compose run --rm maintenance <command> /data /key/instance.key
+  maintenance:
+    profiles: [maintenance]
+    image: ghcr.io/denyfirst/rootwell@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    network_mode: none
+    user: "${ROOTWELL_UID:?set the owner UID}:${ROOTWELL_GID:?set the owner GID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    stdin_open: true
+    tty: true
+    # Interactive setup/recovery output may contain secrets; a TTY alone does
+    # not prevent Docker's default logging driver from retaining that output.
+    logging:
+      driver: "none"
+    volumes:
+      - type: bind
+        source: ${ROOTWELL_DATA_DIR:?set an absolute private data path}
+        target: /data
+      - type: bind
+        source: ${ROOTWELL_KEY_DIR:?set a separate absolute private key path}
+        target: /key
+      # restore only reads a backup: nothing run here can change or remove one.
+      - type: bind
+        source: ${ROOTWELL_BACKUP_DIR:?set a separate absolute private backup path}
+        target: /backup
+        read_only: true

@@ -4,8 +4,8 @@
 before the first release (`ENGINEERING.md`).
 
 The install and backup commands are in
-[`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Phase 3e of
-`PRODUCT-PLAN.md` replaces this procedure with upgrade scripts like Keybash's.
+[`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Releases are made as
+[`releasing.md`](releasing.md) says, the same as Porch's (ADR 0094).
 
 ## Evidence CI produces today
 
@@ -21,14 +21,11 @@ The install and backup commands are in
   synthetic volume; the candidate opens it and serves it. This proves
   compatibility between those two commits only. It does not restore a
   backup; `rootwelld restore` has its own tests.
-- **Reproducible build:** two separate checkouts and build caches build the
-  same commit. Their outputs must match byte for byte for:
-  - the CLI;
-  - the Linux daemon;
-  - the WebAssembly engine;
-  - its runtime.
-
-  A changed or missing output fails the check.
+- **Reproducible build:** two separate checkouts and build caches run the
+  release's own `scripts/build.sh` on the same commit. Every file a release
+  carries must match byte for byte: the offline tools, `rootwelld`, the
+  container image and its compose file. A changed or missing output fails
+  the check.
 
 None of this is a cross-version upgrade on a real host, a live CA or
 Cloudflare test, or an independent audit.

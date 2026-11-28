@@ -85,8 +85,14 @@ func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
 					(filepath.ToSlash(relative) == "internal/alerts/telegram.go" && (importPath == "net" || importPath == "net/http")) ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/alerts_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/watch_api.go" && importPath == "net/http")
-				if forbiddenImport(importPath) && !allowedProbe && !allowedLoopbackServer && !allowedAddressParser && !allowedDirectoryConnector && !allowedDNSCore && !allowedARIRead && !allowedWebsite && !allowedServeCert && !allowedAlerts {
+				// The release tool publishes and reads back the image (ADR 0094);
+				// nothing the service runs imports it.
+				allowedReleaseRegistry := filepath.ToSlash(relative) == "internal/ociimage/registry.go" && (importPath == "net" || importPath == "net/http" || importPath == "net/url")
+				if forbiddenImport(importPath) && !allowedProbe && !allowedLoopbackServer && !allowedAddressParser && !allowedDirectoryConnector && !allowedDNSCore && !allowedARIRead && !allowedWebsite && !allowedServeCert && !allowedAlerts && !allowedReleaseRegistry {
 					t.Errorf("forbidden Workbench import %q in %s", importPath, relative)
+				}
+				if importPath == "github.com/denyfirst/rootwell/internal/ociimage" && filepath.ToSlash(relative) != "internal/ociimage/rootwell-image/main.go" {
+					t.Errorf("the release image tool imported outside the release command: %s", relative)
 				}
 				if importPath == "github.com/denyfirst/rootwell/internal/websiteprobe" && filepath.ToSlash(relative) != "cmd/rootwelld/website_check_api.go" {
 					t.Errorf("website network capability outside authenticated explicit endpoint: %s", relative)

@@ -307,8 +307,9 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
   and the security benefit over the standard library.
 - GitHub workflows use no third-party actions. Tools installed during CI are
   version-pinned and do not become runtime dependencies.
-- Commits and tags are signed; releases will have a separate reproducibility
-  and checksum-signing procedure before the first release.
+- Commits and tags are signed. A release is built in public, rebuilt to the
+  same bytes by the maintainer, who signs its checksums with a key GitHub
+  never holds, and rebuilt again after publication (ADR 0094).
 
 ## Review triggers
 
