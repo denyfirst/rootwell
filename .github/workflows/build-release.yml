@@ -253,7 +253,7 @@ jobs:
           # private on its first publication fails here, before a release can
           # name an image nobody can fetch: make it public under the
           # package's settings and run this workflow again.
-          REGISTRY_USERNAME= REGISTRY_PASSWORD= \
+          REGISTRY_USERNAME='' REGISTRY_PASSWORD='' \
             go run ./internal/ociimage/rootwell-image check -archive "${archive}"
 
       - name: Stage a draft release
@@ -295,6 +295,6 @@ jobs:
           # The child-process form, because the bare path does not work: a
           # default Windows installation refuses to run a script file at all.
           # The procedure is docs/releasing.md.
-          echo "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG} -Compare"
+          printf '%s\n' "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG} -Compare"
           echo
           echo "The procedure, including the dry run, is docs/releasing.md."

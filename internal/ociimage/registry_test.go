@@ -226,6 +226,15 @@ func TestTheCredentialsGoNowhereButTheRegistry(t *testing.T) {
 		t.Errorf("another host was sent %d requests", collected)
 	}
 
+	// The same host under another scheme is refused too, before anything is
+	// sent: the token never travels over a connection the registry was not
+	// made with.
+	f.location = "https://" + strings.TrimPrefix(srv.URL, "http://") + "/v2/denyfirst/rootwell/blobs/uploads/one"
+	err := registryFor(t, srv, "ci", "secret").Push(ctx, l)
+	if err == nil || !strings.Contains(err.Error(), "asked for the upload at https://") {
+		t.Errorf("a push followed an upload location under another scheme: %v", err)
+	}
+
 	// And a registry anywhere but this machine is spoken to over TLS.
 	if reg, err := NewRegistry("ghcr.io/denyfirst/rootwell"); err != nil || reg.scheme != "https" {
 		t.Errorf("a remote registry is not spoken to over TLS: %v", err)

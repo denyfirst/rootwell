@@ -26,7 +26,12 @@ the files `rootwelld` serves, taken by name, so nothing else lying beside the
 pages reaches it (RW-05). A name that could reach outside the image is
 refused. The release compose file starts only that digest, with the same
 boundary as the development one. Only the release command imports the image
-tool, the one place outside the service allowed to reach a registry.
+tool, the one place outside the service allowed to reach a registry. Its
+token goes only to the registry's own host, over the scheme the registry was
+made with (TLS for any registry off this machine): a token endpoint or an
+upload location naming another host or another scheme is refused before
+anything is sent, and an upload is addressed to that host and scheme, never
+to the ones in the registry's answer.
 
 Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse`,

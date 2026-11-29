@@ -156,7 +156,7 @@ jobs:
 
           if [ "${copies}" != "./scripts/build.sh" ]; then
             echo "The release build command appears in more than one place:"
-            echo "${copies}" | sed 's/^/  /'
+            while IFS= read -r copy; do echo "  ${copy}"; done <<< "${copies}"
             echo
             echo "Call scripts/build.sh instead of restating its flags. The flags"
             echo "decide the bytes, so a second copy is a second answer to what the"

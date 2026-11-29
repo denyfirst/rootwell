@@ -161,15 +161,19 @@ func (r *Registry) pushBlob(ctx context.Context, d Descriptor, b []byte) error {
 	if err != nil || resp.Header.Get("Location") == "" {
 		return errors.New("the registry gave no upload location")
 	}
-	if loc.Host != r.Host {
-		// An upload sent to another host would carry the token there.
-		return fmt.Errorf("the registry asked for the upload at %s, which is not %s", loc.Host, r.Host)
+	if loc.Host != r.Host || loc.Scheme != r.scheme {
+		// An upload sent to another host would carry the token there, and one
+		// sent to this host over plain HTTP would show it to the network.
+		return fmt.Errorf("the registry asked for the upload at %s://%s, which is not %s://%s",
+			loc.Scheme, loc.Host, r.scheme, r.Host)
 	}
 	q := loc.Query()
 	q.Set("digest", d.Digest)
-	loc.RawQuery = q.Encode()
+	// Only the path and the query come from the registry's answer; the
+	// scheme and the host are the ones this registry was made with.
+	target := r.scheme + "://" + r.Host + "/" + strings.TrimPrefix(loc.EscapedPath(), "/") + "?" + q.Encode()
 
-	resp, err = r.do(ctx, http.MethodPut, loc.String(), b, "", "application/octet-stream")
+	resp, err = r.do(ctx, http.MethodPut, target, b, "", "application/octet-stream")
 	if err != nil {
 		return err
 	}
