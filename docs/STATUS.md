@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-29 November 2026. Rootwell is in development and has not been released: use
+30 November 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -15,11 +15,11 @@ landed: a request keeps its new key in Rootwell, and the certificate that
 comes back takes the old one's place. Alerts by e-mail and Telegram
 followed the same day, then downloads named by the server and watched
 websites, checked every six hours. On 29 November the release procedure
-landed, the same as Porch's (ADR 0094). The install from a release on a
-clean host and the independent review
-come next; renewal through ACME and delivery to servers come
-after the first release. The independent review that a release needs
-(Phase 4) comes before any release.
+landed, the same as Porch's (ADR 0094). On 30 November one block of lines
+installed a release build on a new machine, Docker included, and upgraded,
+went back and removed it ([`install.md`](install.md)). The independent review
+that a release needs (Phase 4) comes before any release; renewal through
+ACME and delivery to servers come after the first one.
 
 ## What exists
 
@@ -214,7 +214,37 @@ after the first release. The independent review that a release needs
     after publication and checks the signature;
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
-    byte.
+    byte; `install.sh` makes 15 since.
+- **Install from a release** ([`install.md`](install.md)): one block of
+  lines checks the signed list, `install.sh` and the compose file, then
+  root runs `install.sh`. It installs Docker from the system's packages if
+  it is missing, makes the vault in a real terminal (`SAVED`), and starts
+  Rootwell; the same lines with a newer version upgrade it.
+  - On 30 November 2026, on a new Ubuntu 24.04.5 machine with nothing
+    installed, from a release build served locally and signed with a
+    throwaway key: the lines without a registry installed Docker 29.1.3
+    from Ubuntu and Rootwell in one go. The browser test then set up the
+    account with a phone code and ten recovery codes, saved certificates,
+    a PFX and a key, survived a restart, used Website check, Inspect and
+    Convert, and downloaded a backup.
+  - The LAN lines made a new authority for 192.168.81.20, and TLS 1.3 to
+    that address verified with it. An upgrade copied the vault, kept the
+    LAN setting and removed the old image; everything was still there.
+    Going back restored the copy into a new directory; everything was there
+    again. Rootwell came back after a reboot. Removal left no container, no
+    image and no directory, and a new install after it worked.
+  - The script refused, and changed nothing: the same release again (it
+    only checks it runs), an older one, an image file of another release,
+    a right image named as another version, the repository's template, an
+    image from elsewhere, two images, a build line, no root, no version and
+    an unknown option.
+  - `scripts/install-lines-test.sh` runs the documented lines on every
+    pull request. A good release hands root exactly its checked files; a
+    changed compose file, script or image, another key, no signature,
+    another release's list, or a missing file stops them. Four deliberate
+    breakages of the lines were each caught.
+  - Not yet tried: the image pulled from `ghcr.io`, which waits for the
+    first push.
 - Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;
@@ -230,8 +260,7 @@ after the first release. The independent review that a release needs
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- A release: none has been made. The install from a release on a clean
-  host (the rest of Phase 3e) and the independent review (Phase 4) come
+- A release: none has been made. The independent review (Phase 4) comes
   before the first one.
 - Renewal through ACME, and delivery to servers: after the first release.
 - More than one account.

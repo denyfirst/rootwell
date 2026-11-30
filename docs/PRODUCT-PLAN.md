@@ -248,7 +248,7 @@ These follow Keybash:
 | 3a — Accounts | HTTPS, accounts, TOTP, instance key | They replace the password-derived unlock, loopback HTTP and the offline-only ceremonies |
 | 3b — Store | Rolling history, online backup and restore from the Installation page, instance key rotation; the bbolt vault with sealing per record itself landed in 3a | Restore to a clean instance is verified |
 | 3b+ — Certificate lifecycle | Renewal by hand, with the new key kept in Rootwell and the new certificate taking the old one's place (ADR 0091); alerts by e-mail and Telegram; watched websites; downloads for the server | A renewal made from a sheet finishes with its key and replaces the old certificate; a test alert arrives; a watched site that changes certificate raises one |
-| 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; install, upgrade and removal documented | Install on a clean host from a release build is verified |
+| 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; one block of install lines that checks the release and runs its `install.sh`, the Mohur way; upgrade, going back and removal documented | Install on a clean host from a release build is verified (done 30 November 2026) |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
 | 3c — Renewals, after the first release | Production and staging, an unattended scheduler, Cloudflare DNS-01, a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
 | 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
@@ -357,12 +357,25 @@ image included, the same to the byte on any machine; a workflow builds from
 the signed tag and cannot sign, the maintainer rebuilds, compares and signs,
 and another workflow rebuilds after publication. A server runs the image by
 digest from the release's compose file, as Porch's do, so the systemd
-install, upgrade and uninstall scripts the plan named are dropped. Left in
-3e: the install, upgrade and removal steps for a release, verified on a
-clean host.
+install, upgrade and uninstall scripts the plan named are dropped.
 
-**Next:** the rest of Phase 3e and Phase 4 (an independent review), then the
-first release, with the owner's go-ahead.
+On 30 November 2026 the owner asked for one set of lines that installs
+Docker and everything else at once. As Mohur's release does, the release now
+carries `install.sh` on the signed list ([`install.md`](install.md), ADR 0094
+amended): the lines check the signature and the files, then root runs the
+script. It installs Docker from the system's packages if it is missing,
+makes the private directories and the vault, and starts Rootwell; run again
+with a newer version, it upgrades. On a new Ubuntu 24.04 machine, from a
+release build served locally and signed with a throwaway key, the lines
+installed Docker and Rootwell in one go; setup, certificates, a restart, the
+pages, a backup, the LAN address, an upgrade, going back, a reboot and
+removal all worked, and the script's refusals changed nothing. Phase 3e is
+complete. Not yet tried: the image pulled from `ghcr.io`, which waits for
+the first push.
+
+**Next:** Phase 4 (an independent review), which the owner moved to the
+time of going to production, then the first release, with the owner's
+go-ahead.
 
 **Later:**
 - roles and invites;

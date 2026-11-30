@@ -110,4 +110,9 @@ go run ./internal/ociimage/rootwell-image build -tag "${tag}" -dist "${out}" \
     -assets "${work}/assets" -roots deploy/ca-certificates.crt \
     -compose deploy/docker-compose.yml
 
+# The script that installs and upgrades a server from these files, as it is
+# committed. On the signed list like the rest, so the install lines check it
+# before root runs it (docs/install.md).
+cp -- scripts/install.sh "${out}/install.sh"
+
 ls -la "$out"

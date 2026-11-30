@@ -99,3 +99,34 @@ keep safe.
   tag says nothing about what was released.
 - Nothing is released by this. The first tag waits for the clean-host
   install, the independent review of Phase 4 and the owner's go-ahead.
+
+## Amendment, 30 November 2026: one install script
+
+The owner asked for one set of lines that installs Docker and everything
+else at once. Mohur's release already does that: the release carries
+`install.sh` on the signed list, the install lines check the list and the
+script, and only then run it as root. Rootwell does the same.
+
+This `install.sh` is not the systemd one dropped above. It runs the same
+container from the same checked compose file, so there is still one way to
+run Rootwell. It only does what the lines would have asked a person to type:
+
+- It installs Docker from the system's own packages, on Ubuntu 24.04 or later
+  and Debian 13 or later, and only if `docker compose` is missing. It never
+  adds anyone to the `docker` group.
+- It makes the three private directories, makes the vault through the
+  maintenance container (the recovery code is still shown once, and
+  confirmed with `SAVED`), and starts the image the compose file names by
+  digest. An image file is used only if it holds that digest.
+- Run again with a newer version, it fetches the new image first, copies the
+  vault into the backup directory, keeps the old compose file for going back,
+  and starts the new release. It refuses an older release on a vault a newer
+  one has opened.
+- Every check comes before the first change.
+
+A release now carries 15 files. `scripts/install-lines-test.sh` runs the
+lines in `docs/install.md` as they are, against a build served from the
+machine and signed with a throwaway key: a good release hands root exactly
+the checked files, and a changed file, another key, another release's list,
+no signature or a missing file stops before root is handed anything. The
+reproducible build runs it on every pull request.

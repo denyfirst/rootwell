@@ -1,0 +1,220 @@
+#!/bin/sh
+# Runs the install lines of docs/install.md as an operator pastes them: each
+# line runs whether or not the one before it worked. The release is a build
+# from scripts/build.sh, served from this machine instead of GitHub and signed
+# with a throwaway key instead of denyfirst's. Mohur's test, for Rootwell's
+# two blocks: with the registry, and without it.
+#
+#   sh scripts/install-lines-test.sh <build dir>
+#     Every case, with a stand-in for sudo that keeps what the lines hand to
+#     root and runs nothing. A good release reaches it with exactly the checked
+#     files. A changed file, another key, another release's list, no signature
+#     or a missing file makes the lines print STOP and remove the download, so
+#     root is handed nothing to install.
+#   sh scripts/install-lines-test.sh --install [--offline] <build dir>
+#     Only a good release, installed for real with sudo, from a terminal:
+#     making the vault asks for SAVED. --offline runs the block without a
+#     registry. A test machine runs it.
+set -eu
+
+install=no offline=no
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--install) install=yes ;;
+	--offline) offline=yes ;;
+	*) break ;;
+	esac
+	shift
+done
+[ "$#" = 1 ] || { echo "usage: $0 [--install [--offline]] <build dir>" >&2; exit 2; }
+build=$(cd "$1" && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+fail() {
+	printf 'install lines: %s\n' "$1" >&2
+	exit 1
+}
+
+daemon=$(cd "${build}" && ls rootwelld_v*_linux_amd64)
+version=${daemon#rootwelld_}
+version=${version%_linux_amd64}
+image="rootwell-image_${version}.tar"
+for f in install.sh docker-compose.yml "${image}"; do
+	[ -f "${build}/${f}" ] || fail "${build} holds no ${f}"
+done
+# The list as the release workflow writes it, over every file of the build.
+(cd "${build}" && sha256sum -- * | grep -v ' SHA256SUMS' | sort -k2) >"${tmp}/SHA256SUMS"
+
+# A block: the sh block after its marker in install.md.
+block() {
+	awk -v marker="$1" 'index($0, marker) == 1 { m = 1; next }
+		m == 1 && /^```sh$/ { m = 2; next }
+		m == 2 && /^```$/ { exit }
+		m == 2 { print }' "${root}/docs/install.md" >"$2"
+	[ -s "$2" ] || fail "install.md has no lines after: $1"
+}
+block '<!-- scripts/install-lines-test.sh runs these lines as they are here. -->' "${tmp}/online"
+block '<!-- scripts/install-lines-test.sh runs these lines too, without a registry. -->' "${tmp}/offline"
+
+# The key type and the key, wherever the line's options put them.
+key=$(awk '$1 == "releases@denyfirst.dev" { for (i = 2; i < NF; i++) if ($i == "ssh-ed25519") { print $i, $(i + 1); exit } }' "${root}/.allowed_signers")
+[ -n "${key}" ] || fail '.allowed_signers holds no release key'
+once() {
+	[ "$(grep -cF -- "$2" "$1")" = 1 ] || fail "install.md's lines do not hold this once: $2"
+}
+# shellcheck disable=SC2016 # the lines' own text, ${V} and all
+for lines in "${tmp}/online" "${tmp}/offline"; do
+	once "${lines}" "echo 'releases@denyfirst.dev ${key}' > allowed_signers"
+	once "${lines}" 'V=vX.Y.Z'
+	once "${lines}" 'https://github.com/denyfirst/rootwell/releases/download/${V}/'
+	once "${lines}" 'sudo sh install.sh --version="${V}"'
+done
+# shellcheck disable=SC2016 # the lines' own text
+once "${tmp}/offline" '--image="rootwell-image_${V}.tar"'
+
+# The same lines, with this build's version, the release served from here and
+# the throwaway key. Nothing else in them changes.
+ssh-keygen -q -t ed25519 -N '' -C test -f "${tmp}/key"
+ssh-keygen -q -t ed25519 -N '' -C other -f "${tmp}/other"
+served="${tmp}/served"
+here=$(mkdir -p "${served}" && cd "${served}" && { pwd -W 2>/dev/null || pwd; })
+case "${here}" in /*) ;; *) here="/${here}" ;; esac
+for kind in online offline; do
+	sed -e "s|^V=vX\.Y\.Z\$|V=${version}|" \
+		-e "s|https://github\.com/denyfirst/rootwell/releases/download/|file://${here}/|" \
+		-e "s|${key}|$(cut -d' ' -f1,2 "${tmp}/key.pub")|" "${tmp}/${kind}" >"${tmp}/${kind}.sh"
+	! grep -q 'github\.com' "${tmp}/${kind}.sh" || fail 'the lines would still reach GitHub'
+done
+
+rel="${served}/${version}"
+release() {
+	rm -rf "${served}"
+	mkdir -p "${rel}"
+	cp "${build}/install.sh" "${build}/docker-compose.yml" "${build}/${image}" "${tmp}/SHA256SUMS" "${rel}/"
+}
+sign() {
+	rm -f "${rel}/SHA256SUMS.sig"
+	ssh-keygen -q -Y sign -f "${1:-${tmp}/key}" -n file "${rel}/SHA256SUMS" 2>/dev/null
+}
+
+if [ "${install}" = yes ]; then
+	kind=online
+	[ "${offline}" = yes ] && kind=offline
+	release
+	sign
+	mkdir "${tmp}/home"
+	# Not through a pipe: making the vault needs the terminal.
+	(cd "${tmp}/home" && sh "${tmp}/${kind}.sh")
+	exit 0
+fi
+
+# Stands in for sudo: keeps the command and the files it would act on.
+mkdir "${tmp}/bin"
+cat >"${tmp}/bin/sudo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >"${STUB}/command"
+mkdir "${STUB}/files" && cp -R . "${STUB}/files/"
+EOF
+chmod 755 "${tmp}/bin/sudo"
+lines() {
+	rm -rf "${tmp:?}/home" "${tmp:?}/stub"
+	mkdir "${tmp}/home" "${tmp}/stub"
+	(cd "${tmp}/home" && PATH="${tmp}/bin:${PATH}" STUB="${tmp}/stub" sh "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
+}
+handed() { (cd "${tmp}/stub/files" 2>/dev/null && ls -A | LC_ALL=C sort | tr '\n' ' '); }
+same() { # the files root was handed are the build's
+	for f in "$@"; do cmp -s "${tmp}/stub/files/${f}" "${build}/${f}" || return 1; done
+}
+failed=0
+wrong() {
+	echo "WRONG: $1"
+	sed 's/^/      /' "${tmp}/out"
+	failed=1
+}
+verified() {
+	grep -q '^Good "file" signature for releases@denyfirst.dev' "${tmp}/out" &&
+		grep -qx 'install.sh: OK' "${tmp}/out" && grep -qx 'docker-compose.yml: OK' "${tmp}/out" &&
+		! grep -q '^STOP' "${tmp}/out"
+}
+
+release
+sign
+lines online
+if ! verified; then
+	wrong 'a good release did not verify'
+elif [ "$(cat "${tmp}/stub/command")" != "sh install.sh --version=${version}" ] ||
+	[ "$(handed)" != "docker-compose.yml install.sh " ] || ! same install.sh docker-compose.yml; then
+	wrong "a good release did not hand root its two checked files: $(handed)"
+else
+	echo 'ok    a good release reaches the install with its checked files'
+fi
+
+lines offline
+if ! verified || ! grep -qx "${image}: OK" "${tmp}/out"; then
+	wrong 'a good release did not verify without a registry'
+elif [ "$(cat "${tmp}/stub/command")" != "sh install.sh --version=${version} --image=${image}" ] ||
+	[ "$(handed)" != "docker-compose.yml install.sh ${image} " ] ||
+	! same install.sh docker-compose.yml "${image}"; then
+	wrong "a good release did not hand root its three checked files: $(handed)"
+else
+	echo 'ok    without a registry, a good release reaches the install with its checked files and image'
+fi
+
+stops() {
+	lines "${2:-online}"
+	if ! grep -qx 'STOP: the download did not verify and was removed' "${tmp}/out"; then
+		wrong "$1: no STOP"
+	elif [ -n "$(handed)" ]; then
+		wrong "$1: root was handed $(handed)"
+	else
+		echo "ok    stopped: $1"
+	fi
+}
+
+release
+sign
+printf 'x' >>"${rel}/docker-compose.yml"
+stops 'the compose file changed after signing'
+
+release
+sign
+printf 'id\n' >>"${rel}/install.sh"
+stops 'the install script changed after signing'
+
+release
+sign
+printf 'x' >>"${rel}/${image}"
+stops 'the image changed after signing' offline
+
+release
+sign "${tmp}/other"
+stops 'a list signed by another key'
+
+release
+stops 'no signature'
+
+# Another release's genuinely signed list, served as this one's: the files
+# downloaded under this version's name are not on it.
+release
+sed "s/_${version}_/_v9.9.9_/; s/_${version}\.tar/_v9.9.9.tar/" "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops "another release's list"
+
+release
+sign
+rm "${rel}/docker-compose.yml"
+stops 'the compose file missing from the release'
+
+release
+sign
+rm "${rel}/install.sh"
+stops 'the install script missing from the release'
+
+release
+sign
+rm "${rel}/${image}"
+stops 'the image missing from the release' offline
+
+[ "${failed}" -eq 0 ] || fail 'the lines did something wrong'
+echo 'The install lines did the right thing in every case.'
