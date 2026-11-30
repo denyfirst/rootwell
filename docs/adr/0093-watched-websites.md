@@ -5,7 +5,9 @@
 Accepted on 27 November 2026. It is item 2 of PRODUCT-PLAN section 3 and
 builds on Website check (ADR 0090) and alerts (ADR 0092). Amended the same
 day: a site is checked every six hours, not once a day, so a change is known
-the same working day.
+the same working day. Amended on 30 November 2026: the list has a page of its
+own, Watched sites, in the menu after Website check, where a site can also be
+added by name; Website check keeps "Watch this site" and links there.
 
 ## Context
 

@@ -50,7 +50,7 @@ func TestTheTypefaceIsPublicAndTheEngineRevalidates(t *testing.T) {
 // allowed to compile, and nothing inline.
 func TestEveryPageIsServedUnderTheStrictContentSecurityPolicy(t *testing.T) {
 	g, ready, _ := readyGate(t)
-	pages := map[string]*http.Cookie{"/login": nil, "/setup": nil, "/certificates": ready, "/website-check": ready, "/inspect": ready,
+	pages := map[string]*http.Cookie{"/login": nil, "/setup": nil, "/certificates": ready, "/website-check": ready, "/watched": ready, "/inspect": ready,
 		"/convert": ready, "/request": ready, "/account": ready}
 	for route, cookie := range pages {
 		w := call(g, "GET", route, "", cookie)
@@ -71,6 +71,28 @@ func TestEveryPageIsServedUnderTheStrictContentSecurityPolicy(t *testing.T) {
 		}
 		if w.Header().Get("X-Frame-Options") != "DENY" || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: framing, referrer or sniffing is not refused", route)
+		}
+	}
+}
+
+// Every page with the menu lists the same pages, Watched sites among them,
+// and marks itself, and only itself, as the current one.
+func TestEveryMenuListsTheSamePages(t *testing.T) {
+	g, ready, _ := readyGate(t)
+	pages := []string{"/certificates", "/website-check", "/watched", "/inspect", "/convert", "/request", "/alerts", "/account", "/installation"}
+	for _, route := range pages {
+		w := call(g, "GET", route, "", ready)
+		body := w.Body.String()
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d", route, w.Code)
+		}
+		for _, other := range pages {
+			if !strings.Contains(body, `<a class="nav-item" href="`+other+`"`) {
+				t.Errorf("%s: the menu lacks %s", route, other)
+			}
+		}
+		if strings.Count(body, `aria-current="page"`) != 1 || !strings.Contains(body, `<a class="nav-item" href="`+route+`" aria-current="page">`) {
+			t.Errorf("%s: it is not the one current page in its menu", route)
 		}
 	}
 }

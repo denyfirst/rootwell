@@ -78,6 +78,7 @@ The pages in the menu:
 |---|---|
 | Certificates | Everything kept, how long each lasts, where it is used; renew one by hand |
 | Website check | What a website really sends, what is wrong, how to fix it; watch it |
+| Watched sites | The websites Rootwell checks every six hours, and how each one is |
 | Inspect | What is inside a file; does a key match; is the chain complete |
 | Convert | A certificate, key or PFX into the format a server needs |
 | Request | A CSR for a commercial CA, whose new key Rootwell keeps until the certificate arrives |

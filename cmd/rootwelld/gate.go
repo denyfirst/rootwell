@@ -273,6 +273,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.authAsset(w, r, "auth/website-check.html", "text/html; charset=utf-8")
 	case "/website-check.js":
 		g.authAsset(w, r, "auth/website-check.js", "text/javascript; charset=utf-8")
+	case "/watched":
+		g.authAsset(w, r, "auth/watched.html", "text/html; charset=utf-8")
+	case "/watched.js":
+		g.authAsset(w, r, "auth/watched.js", "text/javascript; charset=utf-8")
 	case "/certificate-pfx.js":
 		// The Certificates page opens a PFX with these, in a worker that has no
 		// network access.
