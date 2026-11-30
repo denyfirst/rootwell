@@ -46,6 +46,16 @@ git archive --format=tar "$commit" > "$proof_root/source.tar"
 for run in first second; do
   mkdir -p "$proof_root/$run/source" "$proof_root/$run/output" "$proof_root/$run/cache"
   tar -xf "$proof_root/source.tar" -C "$proof_root/$run/source"
+  if [[ "$run" == second ]]; then
+    # The second build runs in a checkout as a maintainer's looks, where
+    # release.ps1 -Compare builds: the README's development build leaves a
+    # stale rootwell.wasm and a read-only wasm_exec.js in web/workbench, both
+    # ignored by git. The release must build regardless and take neither, so
+    # its bytes still match the clean first build.
+    printf 'a stale development build\n' > "$proof_root/$run/source/web/workbench/rootwell.wasm"
+    printf '// a stale runtime\n' > "$proof_root/$run/source/web/workbench/wasm_exec.js"
+    chmod 0444 "$proof_root/$run/source/web/workbench/wasm_exec.js"
+  fi
   (
     cd "$proof_root/$run/source"
     export PATH="${toolchain_root}/bin:${PATH}"

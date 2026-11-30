@@ -86,6 +86,12 @@ done
 # version go.mod names.
 mkdir "${work}/assets"
 cp -- web/workbench/* "${work}/assets/"
+# The engine and its runtime are made here, never taken from the checkout. A
+# development build leaves its own copies beside the pages, ignored by git
+# (README): a stale engine, and a runtime copied read-only from GOROOT. On
+# 2026-11-30 that read-only copy stopped the maintainer's -Compare of
+# v0.1.0-rc1, because the copy below could not replace it.
+rm -f -- "${work}/assets/rootwell.wasm" "${work}/assets/wasm_exec.js"
 CGO_ENABLED=0 GOOS=js GOARCH=wasm \
     go build -trimpath -buildvcs=false \
         -ldflags "${stamp}" \
