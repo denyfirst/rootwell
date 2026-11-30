@@ -17,7 +17,9 @@ GitHub runner from the signed tag, which cannot sign; the maintainer rebuilds
 on their own machine, signs `SHA256SUMS` only if every byte matches, and
 `reproduce.yml` rebuilds once more after publication and checks the
 signature against `.allowed_signers`. The signing key is never in GitHub.
-CI refuses a second copy of the build command.
+CI refuses a second copy of the build command. The browser engine and its
+runtime are always built, never taken from the checkout, so files a
+development build left there change nothing.
 
 The image is written byte by byte by `internal/ociimage`: entries sorted,
 owned by root, at a fixed time, with no time in the configuration. It holds

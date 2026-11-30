@@ -214,7 +214,16 @@ ACME and delivery to servers come after the first one.
     after publication and checks the signature;
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
-    byte; `install.sh` makes 15 since.
+    byte; `install.sh` makes 15 since;
+  - the dry run, on 30 November 2026, on the tag `v0.1.0-rc1`, which is
+    not a release: the workflow built it and pushed the image to `ghcr.io`,
+    where it read back anonymously; the maintainer's Windows rebuild made
+    the same 15 files and signed `SHA256SUMS` with the release key. The
+    first rebuild had stopped on leftover development files in the
+    maintainer's checkout, which `build.sh` now leaves out; the
+    reproducible-build check builds once beside such files. Since
+    `build.sh` changed after the dry run, `releasing.md` asks for another
+    before the first release.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -243,8 +252,12 @@ ACME and delivery to servers come after the first one.
     changed compose file, script or image, another key, no signature,
     another release's list, or a missing file stops them. Four deliberate
     breakages of the lines were each caught.
-  - Not yet tried: the image pulled from `ghcr.io`, which waits for the
-    first push.
+  - With the dry run's signed files, on the same machine: the install
+    lines as they are, with the real release key, only the download
+    address pointed at the files, verified the signature, pulled the image
+    from `ghcr.io` anonymously by its digest and started `rootwelld
+    v0.1.0-rc1`; the browser test passed, and the removal lines left the
+    machine clean.
 - Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;

@@ -370,8 +370,12 @@ release build served locally and signed with a throwaway key, the lines
 installed Docker and Rootwell in one go; setup, certificates, a restart, the
 pages, a backup, the LAN address, an upgrade, going back, a reboot and
 removal all worked, and the script's refusals changed nothing. Phase 3e is
-complete. Not yet tried: the image pulled from `ghcr.io`, which waits for
-the first push.
+complete. The dry run of the release procedure followed the same day, on the
+tag `v0.1.0-rc1`: built in public, the image on `ghcr.io`, rebuilt to the
+same bytes on the maintainer's machine and signed. Its signed files then
+installed on the same machine with the real key, the image pulled from
+`ghcr.io`. A `build.sh` fix it led to means one more dry run before the
+first release.
 
 **Next:** Phase 4 (an independent review), which the owner moved to the
 time of going to production, then the first release, with the owner's
