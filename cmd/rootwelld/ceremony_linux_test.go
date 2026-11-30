@@ -167,6 +167,9 @@ func TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := printedSetupCode(t, output)
+	if !strings.Contains(output, "\n  https://localhost:4180/setup#code="+code+"\n") || strings.Contains(output, "&name=") {
+		t.Fatalf("the first account's link: %q", output)
+	}
 	accounts, done := openAccounts(t, data, keyFile)
 	if err := accounts.CheckSetup(code, "ada"); err != nil {
 		t.Fatalf("the new setup code does not work: %v", err)
@@ -202,6 +205,9 @@ func TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset := printedSetupCode(t, output)
+	if !strings.Contains(output, "\n  https://localhost:4180/setup#code="+reset+"&name=ada\n") {
+		t.Fatalf("the reset link: %q", output)
+	}
 	accounts, done = openAccounts(t, data, keyFile)
 	if err := accounts.CheckSetup(reset, "ada"); err != nil {
 		t.Fatalf("the reset code does not work for its account: %v", err)
@@ -318,5 +324,33 @@ func TestLinuxServingNamesMakeANewAuthorityForThoseNames(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), now.Fingerprint()) || !strings.Contains(output.String(), "localhost, 127.0.0.1, ::1, rootwell.lan, 192.0.2.10") {
 		t.Fatalf("serving-names said: %q", output.String())
+	}
+}
+
+// An installer that shows the setup link last asks init for none: init then
+// makes the vault and no code, and setup-code makes the first one.
+func TestInitWithoutASetupCode(t *testing.T) {
+	data, keyFile := ceremonyPrivateDir(t), filepath.Join(ceremonyPrivateDir(t), "instance.key")
+	var output bytes.Buffer
+	if err := initializeWith(data, keyFile, strings.NewReader("SAVED\n"), &output, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(output.String(), "\n") {
+		if setupCodeLine.MatchString(strings.TrimSpace(line)) || strings.Contains(line, "#code=") {
+			t.Fatalf("init printed a setup code it was told not to make: %q", output.String())
+		}
+	}
+	if !strings.Contains(output.String(), "Installation created. Make its setup link with rootwelld setup-code.") {
+		t.Fatalf("init output: %q", output.String())
+	}
+	var made bytes.Buffer
+	if err := runOfflineCommand([]string{"setup-code", data, keyFile}, ceremonySecrets(t), &made); err != nil {
+		t.Fatal(err)
+	}
+	code := printedSetupCode(t, made.String())
+	accounts, done := openAccounts(t, data, keyFile)
+	defer done()
+	if err := accounts.CheckSetup(code, "ada"); err != nil {
+		t.Fatalf("the first setup code after init without one: %v", err)
 	}
 }

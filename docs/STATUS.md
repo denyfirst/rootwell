@@ -156,8 +156,9 @@ ACME and delivery to servers come after the first one.
   [`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md).
 
 **Access and recovery**
-- One account, kept in the vault. `rootwelld init` prints a setup code; the
-  setup page takes it with a name and a password, adds an authenticator app
+- One account, kept in the vault. The installer prints a setup link last;
+  before the first account every page leads to the setup page, which takes
+  the link's code with a name and a password, adds an authenticator app
   on the phone, and shows ten recovery codes once.
 - Sign-in on `https://localhost:4180`, or on a name added for the LAN: the
   name and password, then a six-digit code from the phone or a recovery code.

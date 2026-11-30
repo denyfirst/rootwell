@@ -42,7 +42,8 @@ class Node {
   querySelectorAll() { return this.buttons || []; }
 }
 
-function load(mode, server, { fresh = async () => true, credentials = null } = {}) {
+function load(mode, server, { fresh = async () => true, credentials = null, hash = "" } = {}) {
+  const replaced = [];
   const nodes = {};
   const $ = (id) => (nodes[id] ??= new Node("div", id));
   const requests = [];
@@ -65,8 +66,12 @@ function load(mode, server, { fresh = async () => true, credentials = null } = {
     document, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} }, Blob,
     navigator: { clipboard: { writeText: async (value) => { context.copied = value; } }, ...(credentials ? { credentials } : {}) },
     ...(credentials ? { PublicKeyCredential: function PublicKeyCredential() {} } : {}),
-    atob, btoa, Uint8Array,
-    window: { location: { assign: (url) => redirects.push(url) }, addEventListener: (name, fn) => { pageHandlers[name] = fn; } },
+    atob, btoa, Uint8Array, URLSearchParams,
+    window: {
+      location: { assign: (url) => redirects.push(url), hash, pathname: "/" + mode },
+      history: { replaceState: (_, __, url) => replaced.push(url) },
+      addEventListener: (name, fn) => { pageHandlers[name] = fn; },
+    },
     AbortController, setTimeout: (fn, delay) => { assert.ok(delay <= 30000); return 0; }, clearTimeout() {},
     fetch: async (url, options) => {
       const sent = options.body ? JSON.parse(options.body) : undefined;
@@ -83,7 +88,7 @@ function load(mode, server, { fresh = async () => true, credentials = null } = {
   vm.runInContext(scripts.passkey, context, { filename: "passkey.js" });
   context.rootwellFresh = fresh;
   vm.runInContext(scripts.auth, context, { filename: "auth.js" });
-  return { $, requests, redirects, context, pageHandlers, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
+  return { $, requests, redirects, replaced, context, pageHandlers, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
 function noSecrets(page) {
@@ -185,6 +190,40 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   await page.settle();
   await page.settle();
   assert.equal(page.$("code-form").hidden, false);
+}
+
+// ── Setup link: the code, and for a reset the name, come in the fragment ───
+{
+  const server = (url) => { throw new Error("unexpected " + url); };
+  const plain = load("setup", server);
+  assert.deepEqual(plain.replaced, [], "without a fragment the address stays");
+  assert.equal(plain.$("setup-code").value, "");
+
+  const first = load("setup", server, { hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd" });
+  assert.deepEqual(first.replaced, ["/setup"], "the fragment leaves the address bar and the history");
+  assert.equal(first.$("setup-code").value, "aaaaaa-bbbbbb-cccccc-dddddd");
+  assert.equal(first.$("setup-code-note").textContent, "Filled in from your link");
+  assert.equal(first.$("name").value, "");
+  assert.equal(first.$("name").focused, true);
+  assert.equal(first.$("title").textContent, "", "the first account keeps its title");
+
+  const reset = load("setup", server, { hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=ada" });
+  assert.equal(reset.$("name").value, "ada");
+  assert.equal(reset.$("title").textContent, "Choose a new password");
+  assert.match(reset.$("setup-intro").textContent, /replaces the password and the phone of ada\./);
+  assert.equal(reset.$("password").focused, true);
+
+  for (const hash of ["#code=<b>x</b>", "#code=AAAAAA-BBBBBB-CCCCCC-DDDDDD", "#code=aaaaaa-bbbbbb-cccccc", "#name=ada", "#code=aaaaaa-bbbbbb-cccccc-dddddd-eeeeee"]) {
+    const page = load("setup", server, { hash });
+    assert.deepEqual(page.replaced, ["/setup"], hash + ": the fragment is removed all the same");
+    assert.equal(page.$("setup-code").value, "", hash + ": nothing malformed is filled in");
+    assert.equal(page.$("name").value, "", hash);
+    assert.equal(page.$("setup-code-note").textContent, "", hash);
+  }
+  const odd = load("setup", server, { hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=not%20a%20name" });
+  assert.equal(odd.$("setup-code").value, "aaaaaa-bbbbbb-cccccc-dddddd");
+  assert.equal(odd.$("name").value, "", "a malformed name is not filled in");
+  assert.equal(odd.$("title").textContent, "");
 }
 
 // ── Setup: the code, then the phone, then the recovery codes ───────────────
