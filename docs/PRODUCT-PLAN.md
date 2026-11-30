@@ -374,8 +374,9 @@ complete. The dry run of the release procedure followed the same day, on the
 tag `v0.1.0-rc1`: built in public, the image on `ghcr.io`, rebuilt to the
 same bytes on the maintainer's machine and signed. Its signed files then
 installed on the same machine with the real key, the image pulled from
-`ghcr.io`. A `build.sh` fix it led to means one more dry run before the
-first release.
+`ghcr.io`. It led to a `build.sh` fix, so a second dry run, on
+`v0.1.0-rc2`, followed the same day: the maintainer's first rebuild matched,
+and its signed files installed the same way. The release procedure is ready.
 
 **Next:** Phase 4 (an independent review), which the owner moved to the
 time of going to production, then the first release, with the owner's

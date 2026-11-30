@@ -221,9 +221,10 @@ ACME and delivery to servers come after the first one.
     the same 15 files and signed `SHA256SUMS` with the release key. The
     first rebuild had stopped on leftover development files in the
     maintainer's checkout, which `build.sh` now leaves out; the
-    reproducible-build check builds once beside such files. Since
-    `build.sh` changed after the dry run, `releasing.md` asks for another
-    before the first release.
+    reproducible-build check builds once beside such files;
+  - a second dry run, the same day on `v0.1.0-rc2`, because `build.sh`
+    had changed: the workflow built it, and the maintainer's first rebuild
+    made the same 15 files and signed.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -252,12 +253,12 @@ ACME and delivery to servers come after the first one.
     changed compose file, script or image, another key, no signature,
     another release's list, or a missing file stops them. Four deliberate
     breakages of the lines were each caught.
-  - With the dry run's signed files, on the same machine: the install
+  - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image
     from `ghcr.io` anonymously by its digest and started `rootwelld
-    v0.1.0-rc1`; the browser test passed, and the removal lines left the
-    machine clean.
+    v0.1.0-rc1`, then `v0.1.0-rc2`; the browser test passed both times, and
+    the removal lines left the machine clean.
 - Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;
