@@ -54,7 +54,7 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // the page's code dialog does when Rootwell asks for one.
 // waiting: requests whose key Rootwell keeps. plan: what the next check says
 // a save would do (finish a request, renew or replace a saved certificate).
-const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, fresh: true, freshAnswer: true, freshAsked: 0 };
+const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, fresh: true, freshAnswer: true, freshAsked: 0 };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
 function parse(body) {
@@ -130,6 +130,7 @@ async function fetch(url, options) {
       return reply(200, listing([{ ...target, has_private_key: true, key_status: status }]));
     }
     default: {
+      if (api.separate) return reply(400, "These files hold separate certificates.", { "X-Rootwell-Refusal": "separate-certificates" });
       const { chosen, certificates, toRecord } = parse(body);
       if (api.selection && !body.primary_fingerprint) return reply(200, listing(certificates.map(toRecord)), { "X-Rootwell-Selection": "required" });
       const status = keyStatus(chosen, body);
@@ -518,6 +519,15 @@ assert.equal(lastRequest("/api/certificates/check").body.primary_fingerprint, le
 assert.equal($("add-pick").hidden, true);
 assert.equal($("add-save").disabled, false);
 api.selection = false;
+$("add-close").listeners.click();
+
+// Files that hold separate certificates are named so; no choice is offered.
+api.separate = true;
+await dropAdd(new File([bytesOf("leaf"), bytesOf("issuer")], "two.pem"));
+assert.match($("add-status").text(), /hold separate certificates. Rootwell keeps one certificate, with its own chain, at a time: add each one from its own file./);
+assert.equal($("add-pick").hidden, true);
+assert.equal($("add-save").disabled, true);
+api.separate = false;
 $("add-close").listeners.click();
 
 // A PFX opens with its password; its key travels locked.

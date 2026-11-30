@@ -146,3 +146,68 @@ func FuzzBundleMatchRefusesMalformedKey(f *testing.F) {
 		}
 	})
 }
+
+// Files that hold separate certificates are named as such, before any choice
+// is offered: no choice among them could be saved. A name-only issuer stays a
+// plain refusal, and same-key renewals still ask.
+func TestBundleSeparateCertificatesAreNamedNotOffered(t *testing.T) {
+	leaf, root, key, renewed := chainFixture(t)
+	defer clear(key)
+	other, _, otherKey, _ := chainFixture(t)
+	defer clear(otherKey)
+	selfA, _ := pairFixture(t, "ed", false)
+	selfB, _ := pairFixture(t, "ec", false)
+	for name, c := range map[string]struct {
+		input []byte
+		key   []byte
+	}{
+		"two leaves, no key":         {PublicPEM([][]byte{leaf, other}), nil},
+		"two leaves, a matching key": {PublicPEM([][]byte{leaf, other}), key},
+		"two self-signed leaves":     {PublicPEM([][]byte{selfA, selfB}), nil},
+		"a chain and a stranger":     {PublicPEM([][]byte{root, leaf, selfA}), nil},
+	} {
+		r, canonical, err := PrepareBundle(c.input, c.key, nil, "", "", "")
+		var choice *SelectionRequired
+		if !errors.Is(err, ErrSeparate) || !errors.Is(err, ErrInvalid) || errors.As(err, &choice) || len(canonical) != 0 || r.Fingerprint != "" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	// A choice made anyway is refused the same way, and still as ErrInvalid.
+	fp := func(der []byte) string {
+		records, err := Analyze(der, nil, nil)
+		if err != nil || len(records) != 1 {
+			t.Fatal("fixture fingerprint")
+		}
+		return records[0].Fingerprint
+	}
+	if _, canonical, err := PrepareBundle(PublicPEM([][]byte{leaf, other}), key, nil, "", "", fp(leaf)); !errors.Is(err, ErrSeparate) || !errors.Is(err, ErrInvalid) || len(canonical) != 0 {
+		t.Fatalf("explicit choice among separate certificates: %v", err)
+	}
+	// A certificate named as the chain's issuer that did not sign it is not
+	// "separate": it is refused plainly, with and without a choice.
+	_, falseRoot, _, _ := chainFixture(t)
+	for _, selected := range []string{"", fp(leaf)} {
+		if _, _, err := PrepareBundle(PublicPEM([][]byte{leaf, falseRoot}), key, nil, "", "", selected); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrSeparate) {
+			t.Fatalf("name-only issuer (selected %q): %v", selected, err)
+		}
+	}
+	// A certificate that names an issuer in the files, which did not sign it,
+	// is refused plainly too: both fixtures name the same issuer.
+	if _, _, err := PrepareBundle(PublicPEM([][]byte{root, leaf, other}), nil, nil, "", "", ""); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrSeparate) {
+		t.Fatalf("a certificate its named issuer did not sign: %v", err)
+	}
+	if _, _, err := PrepareBundle(PublicPEM([][]byte{leaf, leaf}), nil, nil, "", "", ""); err == nil || errors.Is(err, ErrSeparate) {
+		t.Fatalf("a duplicate is not separate certificates: %v", err)
+	}
+	// Same-key renewals from one issuer still ask, offering both.
+	_, _, err := PrepareBundle(PublicPEM([][]byte{root, renewed, leaf}), nil, nil, "", "", "")
+	var choice *SelectionRequired
+	if !errors.As(err, &choice) || len(choice.Candidates) != 2 {
+		t.Fatalf("same-key renewals: %v", err)
+	}
+	for _, candidate := range choice.Candidates {
+		if r, _, err := PrepareBundle(PublicPEM([][]byte{root, renewed, leaf}), nil, nil, "", "", candidate.Fingerprint); err != nil || r.Fingerprint != candidate.Fingerprint {
+			t.Fatalf("an offered choice was not saved: %v", err)
+		}
+	}
+}

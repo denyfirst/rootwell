@@ -119,6 +119,13 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 			keyPasswordWrong(w)
 			return
 		}
+		if errors.Is(err, certificatepair.ErrSeparate) {
+			// The header lets the page say what is wrong, rather than
+			// offer a choice that saving would refuse.
+			w.Header().Set("X-Rootwell-Refusal", "separate-certificates")
+			http.Error(w, "These files hold separate certificates. Add each one from its own file.", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "Select one certificate or a related public bundle and a supported optional key. Check the key password; CA private keys cannot be saved.", http.StatusBadRequest)
 		return
 	}

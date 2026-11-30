@@ -448,3 +448,29 @@ func TestLinuxACertificateWithoutAKeyIsDeletedWithoutAFreshCode(t *testing.T) {
 		t.Fatalf("after delete: %+v", out)
 	}
 }
+
+// Files that hold separate certificates are refused by name, with or without
+// a key, so the page can say so rather than offer a choice saving refuses.
+func TestLinuxSeparateCertificatesAreNamed(t *testing.T) {
+	_, cookie, e := readyGate(t)
+	first, key := selfSigned(t, "first.rootwell.invalid")
+	second, _ := selfSigned(t, "second.rootwell.invalid")
+	defer clear(key)
+	both := certificatepair.PublicPEM([][]byte{first, second})
+	for _, input := range []map[string]any{
+		{"certificate": both, "expected_generation": 1},
+		{"certificate": both, "private_key": key, "expected_generation": 1},
+	} {
+		w := post(t, e, cookie, "/api/certificates/check", input)
+		if w.code != http.StatusBadRequest || w.header.Get("X-Rootwell-Refusal") != "separate-certificates" || w.header.Get("X-Rootwell-Selection") != "" {
+			t.Fatalf("separate certificates: %d %q %s", w.code, w.header.Get("X-Rootwell-Refusal"), w.body)
+		}
+	}
+	// Each one on its own is accepted as ever, and other refusals carry no name.
+	if w := post(t, e, cookie, "/api/certificates/check", map[string]any{"certificate": first, "private_key": key, "expected_generation": 1}); w.code != http.StatusOK {
+		t.Fatalf("one of them alone: %d %s", w.code, w.body)
+	}
+	if w := post(t, e, cookie, "/api/certificates/check", map[string]any{"certificate": []byte("not a certificate"), "expected_generation": 1}); w.code != http.StatusBadRequest || w.header.Get("X-Rootwell-Refusal") != "" {
+		t.Fatalf("a malformed file: %d %q", w.code, w.header.Get("X-Rootwell-Refusal"))
+	}
+}
