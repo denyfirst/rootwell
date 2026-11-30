@@ -40,10 +40,17 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 			t.Fatalf("display failure leaked the code: %v", err)
 		}
 		var output bytes.Buffer
-		if err := showSetupCode(&output, code, until, name); err != nil || strings.Count(output.String(), code) != 1 || !strings.Contains(output.String(), "2026-11-25 12:00") {
-			t.Fatalf("successful display did not show the code once with its end: %v", err)
+		// The code shows twice: inside the link, after the #, and on its own
+		// for a browser that reaches Rootwell at another address.
+		link := "\n  https://localhost:4180/setup#code=" + code
+		if name != "" {
+			link += "&name=" + name
 		}
-		if name != "" && !strings.Contains(output.String(), "the name "+name) {
+		if err := showSetupCode(&output, code, until, name); err != nil || strings.Count(output.String(), code) != 2 ||
+			!strings.Contains(output.String(), link+"\n") || !strings.Contains(output.String(), "\n  "+code+"\n") || !strings.Contains(output.String(), "2026-11-25 12:00") {
+			t.Fatalf("successful display did not show the link and the code with its end: %v %q", err, output.String())
+		}
+		if name != "" && !strings.Contains(output.String(), "a new password for "+name) {
 			t.Fatal("a reset code does not say which account it replaces")
 		}
 	}

@@ -226,6 +226,26 @@
   if (mode === "setup") {
     let name = "";
     forgetOnLeave(["setup-code", "password", "confirm", "phone-code"]);
+    // A setup link carries its code, and when it replaces an account's
+    // sign-in that account's name, in the fragment: browsers never send it.
+    // Both are filled in, then the fragment leaves the address bar and the
+    // history.
+    const linked = new URLSearchParams((window.location.hash || "").slice(1));
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+    const linkedCode = linked.get("code") || "";
+    const linkedName = linked.get("name") || "";
+    if (/^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode)) {
+      $("setup-code").value = linkedCode;
+      $("setup-code-note").textContent = "Filled in from your link";
+      if (NAME.test(linkedName)) {
+        $("name").value = linkedName;
+        $("title").textContent = "Choose a new password";
+        $("setup-intro").textContent = "This link replaces the password and the phone of " + linkedName + ". Choose a new password; your phone comes next.";
+        $("password").focus();
+      } else {
+        $("name").focus();
+      }
+    }
     guard($("setup-form"), async () => {
       const code = $("setup-code").value.trim();
       name = $("name").value.trim();

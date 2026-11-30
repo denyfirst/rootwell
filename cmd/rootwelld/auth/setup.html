@@ -18,19 +18,26 @@
   <p class="wordmark">rootwell<span class="wordmark-stop">.</span></p>
   <section class="card" aria-labelledby="title"><div class="card-body">
     <div id="setup-step">
-      <h1 id="title">Set up</h1>
+      <p class="meta">Step 1 of 3</p>
+      <h1 id="title">Create your account</h1>
       <form class="stack" id="setup-form" method="post" action="/api/setup">
-        <p class="soft">The setup code comes from the server: <code>rootwelld init</code> prints one, and <code>rootwelld setup-code</code> makes a new one.</p>
-        <div class="field"><label for="setup-code">Setup code</label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus></div>
+        <p class="soft" id="setup-intro">Open the setup link the installer printed at its end: it fills in the code. Then choose the name and the password you sign in with.</p>
+        <div class="field"><label for="setup-code">Setup code<span class="muted" id="setup-code-note"></span></label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus></div>
         <div class="field"><label for="name">Name<span class="muted">Letters and digits; you sign in with it</span></label><input class="input" id="name" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></div>
         <div class="field"><label for="password">Password<span class="muted">At least 15 characters</span></label><input class="input" id="password" type="password" autocomplete="new-password" minlength="15" required></div>
         <div class="field"><label for="confirm">Password again</label><input class="input" id="confirm" type="password" autocomplete="new-password" minlength="15" required></div>
         <button class="btn btn-block" type="submit">Continue</button>
       </form>
+      <details class="more">
+        <summary>No link, or it ran out?</summary>
+        <p class="meta">On the server, this line makes a new link and prints it:</p>
+        <p class="meta mono">cd /etc/rootwell &amp;&amp; sudo docker compose stop rootwell &amp;&amp; sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell</p>
+      </details>
     </div>
     <div class="stack" id="phone-step" hidden>
+      <p class="meta">Step 2 of 3</p>
       <h1>Add Rootwell to your phone</h1>
-      <p class="soft">Scan this with an authenticator app on your phone. Then enter the six-digit code it shows.</p>
+      <p class="soft">Each sign-in asks for your password and a six-digit code from your phone. Install an authenticator app, such as Google Authenticator or Microsoft Authenticator, scan this with it, then enter the code it shows.</p>
       <svg class="qr" id="phone-qr" role="img" aria-label="QR code with the key for your phone"></svg>
       <p class="meta">Cannot scan? Type this key into the app: <span class="mono" id="phone-key"></span></p>
       <form class="stack" id="phone-form" method="post" action="/api/setup/confirm">
@@ -39,8 +46,9 @@
       </form>
     </div>
     <div class="stack" id="codes-step" hidden>
+      <p class="meta">Step 3 of 3</p>
       <h1>Save your recovery codes</h1>
-      <p class="soft">Each one signs you in once, in place of a phone code. Keep them somewhere apart from your phone, such as your password manager. They are shown only now.</p>
+      <p class="soft">If you lose your phone, each of these signs you in once in place of its code. Keep them apart from your phone, such as in your password manager. They are shown only now.</p>
       <ol class="code-list" id="codes"></ol>
       <div class="inline"><button class="btn btn-secondary" id="codes-copy" type="button">Copy</button><button class="btn btn-secondary" id="codes-download" type="button">Download</button></div>
       <a class="btn btn-block" href="/certificates" id="codes-done">I saved them</a>

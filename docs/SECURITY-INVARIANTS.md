@@ -595,7 +595,13 @@ kept only as a keyed digest; it works once, for 24 hours, and a new one
 replaces the last. Without a name it makes the first account and is refused
 once one exists. With an account's name it works only for that name,
 replaces the account's password and phone, and removes its passkeys, since
-the device that holds them may be lost. The setup page checks the code,
+the device that holds them may be lost. The code is printed as a link,
+`https://localhost:4180/setup#code=...` (with `&name=` for an account's
+reset), and on its own. The code rides in the fragment, which browsers never
+send, so it reaches no request line or log; the setup page moves it into the
+form and removes the fragment from the address bar and the history. Before
+the first account, `/login` leads to `/setup`: on a self-hosted server,
+that no account exists yet is no secret. The setup page checks the code,
 the name and the password, then shows a new phone key as a QR code and as
 text. The account is written only when the phone shows a right code, in the
 same write that spends the setup code, so no account ever signs in with a

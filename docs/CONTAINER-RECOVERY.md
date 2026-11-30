@@ -38,7 +38,7 @@ docker compose run --rm maintenance init /data /key/instance.key
 
 1. The terminal shows, once, the instance key's recovery code (`RW1-` and
    groups of letters and digits). Type `SAVED` once it is kept. Then it
-   prints a setup code for the first account, which works once, for 24 hours.
+   prints a setup link for the first account, which works once, for 24 hours.
 2. Keep the recovery code offline, apart from this host and from the backups.
    It is the key file's only backup. Losing both the key file and the code
    loses every saved certificate and key.
@@ -48,8 +48,8 @@ docker compose run --rm maintenance init /data /key/instance.key
    `docker compose logs rootwell` shows the authority's SHA-256 fingerprint.
 4. Trust that authority in your browser, checking the fingerprint, as in
    [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority).
-5. Open `https://localhost:4180/setup` on the same host. Enter the setup code,
-   a name and a password of at least 15 characters. Add Rootwell to an
+5. Open the setup link on the same host; it fills in the code. Choose a name
+   and a password of at least 15 characters. Add Rootwell to an
    authenticator app on your phone and enter the code it shows, then save the
    ten recovery codes, which are shown only once.
 
@@ -57,7 +57,7 @@ The maintenance service uses `logging.driver: none`, so the codes it prints
 never reach Docker's logs; a TTY alone would not prevent that. If you run the
 image outside Compose, pass `--log-driver none` yourself.
 
-If the setup code runs out before it is used, make a new one:
+If the setup link runs out before it is used, make a new one:
 
 ```sh
 docker compose stop rootwell
@@ -111,9 +111,9 @@ work, and why they need a DNS name rather than an IP address, is in
 - **Lost passkey device:** sign in with the phone code, or a recovery code,
   and remove its passkey on the Account page. That signs out every other
   browser.
-- **Lost password, or lost phone and recovery codes:** make a setup code for
-  the account, with its name (`ada` here), and use it on `/setup` with the
-  same name and a new password:
+- **Lost password, or lost phone and recovery codes:** make a setup link for
+  the account, with its name (`ada` here), and open it to choose a new
+  password:
 
   ```sh
   docker compose stop rootwell

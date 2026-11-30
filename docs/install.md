@@ -66,11 +66,13 @@ safe to paste on its own: one runs whether or not the one before it worked.
    **recovery code** (`RW1-` and groups of letters and digits). Write it
    down, keep it offline and away from this server, then type `SAVED`. It is
    the key file's only backup: losing both the key file and the code loses
-   every saved certificate and key. Then it shows a **setup code** for the
-   first account, which works once, for 24 hours. Nothing of this reaches
-   Docker's logs: the maintenance container has no log and no network;
+   every saved certificate and key. Nothing of this reaches Docker's logs:
+   the maintenance container has no log and no network;
 5. starts Rootwell, which comes back by itself after a reboot, and prints
-   its authority's SHA-256 fingerprint and how to open it.
+   how to open it: the SSH line with this server's address, its
+   authority's SHA-256 fingerprint and, last, a **setup link** for the first
+   account, which works once, for 24 hours. Its code is after the `#`, which
+   browsers never send, so it reaches no log either.
 
 If you do not type `SAVED`, nothing is made: run the last line again.
 
@@ -87,15 +89,23 @@ From your computer:
 ssh -L 4180:127.0.0.1:4180 you@your-server
 ```
 
+`install.sh` prints this line with your name and the server's address. Keep
+that window open while you use Rootwell.
+
 - Open `https://localhost:4180`. The browser warns once, because it does not
   know Rootwell's authority yet. Download the authority with the link on the
   sign-in page, check that its fingerprint is the one `install.sh` printed,
   and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
   shows. Reload: the warning is gone.
-- Open `https://localhost:4180/setup`. Enter the setup code, a name and a
+- Open the setup link `install.sh` printed last. Choose a name and a
   password of at least 15 characters. Add Rootwell to an authenticator app on
   your phone, enter the code it shows, and save the ten recovery codes, which
-  are shown only once.
+  are shown only once. Before the first account, every page leads there.
+- No link, or it ran out? This line, on the server, makes a new one:
+
+  ```sh
+  cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell
+  ```
 
 A server whose SSH refuses forwarding (`AllowTcpForwarding no`) answers
 `administratively prohibited`; `install.sh` says so. Allow this one address

@@ -29,7 +29,7 @@ import (
 
 const localHost = "localhost:4180"
 
-const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
+const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
 
 var errLinuxOnly = errors.New("rootwelld keeps keys only on Linux; run it there, or in its container")
 
@@ -55,12 +55,12 @@ func run(args []string) int {
 		}
 		return 0
 	}
-	if len(args) == 3 && args[0] == "init" {
+	if (len(args) == 3 || len(args) == 4 && args[3] == "--no-setup-code") && args[0] == "init" {
 		if !terminal(os.Stdin) || !terminal(os.Stdout) {
 			fmt.Fprintln(os.Stderr, "init needs an interactive local terminal; nothing was created")
 			return 2
 		}
-		if err := initialize(args[1], args[2], os.Stdin, os.Stdout); err != nil {
+		if err := initializeWith(args[1], args[2], os.Stdin, os.Stdout, len(args) == 3); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -129,6 +129,12 @@ func privateDirectory(dir string) error {
 // for the first account. The key's recovery code is shown once and must be
 // confirmed as saved before anything is written.
 func initialize(dir, keyFile string, input io.Reader, output io.Writer) error {
+	return initializeWith(dir, keyFile, input, output, true)
+}
+
+// initializeWith is initialize; without withCode it makes no setup code, for
+// an installer that makes one itself with setup-code and shows it last.
+func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, withCode bool) error {
 	if !custody() {
 		return errLinuxOnly
 	}
@@ -182,6 +188,15 @@ func initialize(dir, keyFile string, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return errors.New("the vault could not be created in the data directory; remove the new key file before trying again")
 	}
+	if !withCode {
+		if err := v.Close(); err != nil {
+			return errors.New("the vault could not be closed; make sure it is complete before using it")
+		}
+		if _, err := io.WriteString(output, "\nInstallation created. Make its setup link with rootwelld setup-code.\n"); err != nil {
+			return errors.New("the installation was created; make its setup link with rootwelld setup-code")
+		}
+		return nil
+	}
 	code, until, err := accountstore.New(v, time.Now).NewSetupCode("")
 	if closeErr := v.Close(); err == nil && closeErr != nil {
 		err = closeErr
@@ -195,14 +210,16 @@ func initialize(dir, keyFile string, input io.Reader, output io.Writer) error {
 	return showSetupCode(output, code, until, "")
 }
 
-// showSetupCode prints a setup code and what to do with it.
+// showSetupCode prints a setup code as a link that fills it in, and what to do
+// with it. The code rides in the link's fragment, which browsers never send,
+// so it reaches no request line or log.
 func showSetupCode(out io.Writer, code string, until time.Time, name string) error {
-	with := "the name and the password you want"
+	with, fragment := "a name and a password", "code="+code
 	if name != "" {
-		with = "the name " + name + " and the new password you want; this replaces its password and phone"
+		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
 	}
-	_, err := fmt.Fprintf(out, "Setup code (works once, until %s UTC):\n\n  %s\n\nWith rootwelld running, open its setup page, /setup, and enter this code with %s. If the time runs out, make a new code with rootwelld setup-code.\n",
-		until.UTC().Format("2006-01-02 15:04"), code, with)
+	_, err := fmt.Fprintf(out, "Setup link (works once, until %s UTC):\n\n  https://%s/setup#%s\n\nWith rootwelld running, open it and choose %s. On another address of Rootwell, open /setup there and enter the code instead:\n\n  %s\n\nIf the time runs out, make a new one with rootwelld setup-code.\n",
+		until.UTC().Format("2006-01-02 15:04"), localHost, fragment, with, code)
 	if err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")
 	}
@@ -293,7 +310,7 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	}
 	fmt.Fprintf(os.Stdout, "Rootwell is available at %s.\nBrowsers trust it once they trust Rootwell's certificate authority: download /rootwell-ca.pem and check that its SHA-256 fingerprint is\n  %s\n", where, serving.Fingerprint())
 	if exists, err := gate.accounts.Exists(); err == nil && !exists {
-		fmt.Fprintln(os.Stdout, "No account yet: open https://localhost:4180/setup with the setup code from rootwelld init, or a new one from rootwelld setup-code.")
+		fmt.Fprintln(os.Stdout, "No account yet: open the setup link that rootwelld init or rootwelld setup-code printed.")
 	}
 	go func() {
 		// The server certificate lasts 90 days and is replaced a month early.
