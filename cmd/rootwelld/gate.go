@@ -214,6 +214,11 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page := "auth/login.html"
 		if r.URL.Path == "/setup" {
 			page = "auth/setup.html"
+		} else if exists, err := g.accounts.Exists(); err == nil && !exists {
+			// Before the first account there is no one to sign in: the
+			// first visit goes where the account is made.
+			http.Redirect(w, r, "/setup", http.StatusSeeOther)
+			return
 		}
 		g.authAsset(w, r, page, "text/html; charset=utf-8")
 		return

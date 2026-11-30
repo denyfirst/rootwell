@@ -16,10 +16,10 @@
 #     (Ubuntu 24.04 or later, Debian 13);
 #   - makes the vault, the key and the backup directories, private to the
 #     user the container runs as;
-#   - makes the vault, showing its recovery code once (you type SAVED), and
-#     the first setup code;
-#   - starts Rootwell, and prints its authority's fingerprint and how to open
-#     it.
+#   - makes the vault, showing its recovery code once (you type SAVED);
+#   - starts Rootwell, and prints how to open it: the SSH line with this
+#     server's address, its authority's fingerprint and, last, the setup
+#     link for the first account.
 # An upgrade copies the vault into the backup directory first, then starts
 # the new release on it.
 #
@@ -232,28 +232,34 @@ printf '%s\n' "ROOTWELL_UID=${uid}" "ROOTWELL_GID=${uid}" "ROOTWELL_DATA_DIR=${d
 printf '%s\n' "${version}" >"${etc}/release"
 
 say 'Making the vault. Write its recovery code down, keep it away from this server, then type SAVED.'
-compose run --rm maintenance init /data /key/instance.key \
+compose run --rm maintenance init /data /key/instance.key --no-setup-code \
   || stopped 'the vault was not made. Run the same command again to start over'
 
 say "Starting Rootwell ${version}"
 compose up -d rootwell
 started || stopped "Rootwell did not start; see: cd ${etc} && sudo docker compose logs rootwell"
 
-printf '\n'
-compose logs --no-log-prefix rootwell
+# What the person needs, in order, with the setup link last, where it is
+# easy to find: the address they reach this server at, and the fingerprint
+# of the authority Rootwell made on its first start.
+fingerprint=$(compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is' | tail -n 1 | tr -d ' \r')
+# The address the person's SSH session reached this server at: sudo drops
+# SSH_CONNECTION, but sudo's own environment, this script's parent, keeps it.
+# Then the address of the default route, then the name.
+reached() {
+  # shellcheck disable=SC2046,SC2086 # client, its port, server, its port: split on purpose
+  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' <"/proc/${PPID}/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p')
+  if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+}
+address=$(reached)
+[ -n "${address}" ] || address=$(hostname)
+newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
+
 cat <<EOF
 
 Rootwell ${version} runs, on port 4180 of this server's loopback only.
-To open it, from your own computer:
-
-  ssh -L 4180:127.0.0.1:4180 ${SUDO_USER:-you}@$(hostname)
-
-Then open https://localhost:4180, download Rootwell's authority from the
-sign-in page, check that its fingerprint is the one above, and trust it
-(docs/RECOVERY.md). Then open https://localhost:4180/setup and enter the
-setup code shown above, a name and a password.
-
-Rootwell's settings are in ${etc}. Its commands run there:
+Its settings are in ${etc}, and its commands run there:
   cd ${etc} && sudo docker compose ...
 EOF
 if command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | grep -qix 'allowtcpforwarding no'; then
@@ -264,3 +270,32 @@ This server's SSH refuses forwarding. To allow this one address only:
   sudo sshd -t && sudo systemctl reload ssh
 EOF
 fi
+cat <<EOF
+
+To start, on your own computer:
+
+1. Open a terminal and connect with this line. Keep that window open while
+   you use Rootwell:
+
+     ssh -L 4180:127.0.0.1:4180 ${SUDO_USER:-you}@${address}
+
+2. Browsers warn about Rootwell's pages until they trust its own
+   certificate authority. Download https://localhost:4180/rootwell-ca.pem,
+   check that its fingerprint is
+
+     ${fingerprint}
+
+   and trust it (docs/RECOVERY.md).
+
+3. Open the setup link below and choose a name and a password. No link, or
+   it ran out? This line, on this server, makes a new one:
+
+     ${newlink}
+
+EOF
+# The link is made last: the vault is closed to it while Rootwell runs.
+compose stop rootwell >/dev/null 2>&1
+compose run --rm maintenance setup-code /data /key/instance.key \
+  || printf '\nThe setup link was not made. Make one with the line in step 3.\n'
+compose up -d rootwell >/dev/null 2>&1
+started || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"

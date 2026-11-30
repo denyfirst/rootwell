@@ -274,10 +274,16 @@ func TestSetupSavesTheAccountOnlyOnceThePhoneIsConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, public := range []string{"/login", "/setup"} {
-		if got := page(e.g, public, nil); got != http.StatusOK {
-			t.Fatalf("%s: %d", public, got)
-		}
+	if got := page(e.g, "/setup", nil); got != http.StatusOK {
+		t.Fatalf("/setup: %d", got)
+	}
+	// Before the first account there is no one to sign in: the sign-in page,
+	// and the home page through it, lead to setup.
+	if w := call(e.g, "GET", "/login", "", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup" {
+		t.Fatalf("/login before the first account: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := call(e.g, "GET", "/", "", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+		t.Fatalf("/ before the first account: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if w := call(e.g, "POST", "/api/setup", `{"code":"aaaaaa-bbbbbb-cccccc-dddddd","name":"ada","password":"`+testPassword+`"}`, nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("a wrong setup code: %d", w.Code)
@@ -331,6 +337,10 @@ func TestSetupSavesTheAccountOnlyOnceThePhoneIsConfirmed(t *testing.T) {
 	}
 	if w := call(e.g, "POST", "/api/setup", `{"code":"`+code+`","name":"bob","password":"`+testPassword+`"}`, nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("a spent setup code: %d", w.Code)
+	}
+	// Once the account exists, the sign-in page is the sign-in page again.
+	if got := page(e.g, "/login", nil); got != http.StatusOK {
+		t.Fatalf("/login with an account: %d", got)
 	}
 }
 

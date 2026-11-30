@@ -92,14 +92,14 @@ go run ./cmd/rootwelld serve "$HOME/rootwell-data" "$HOME/rootwell-key/instance.
 1. `init` shows the instance key's recovery code. Type `SAVED` once you have
    kept it. Keep the code away from the host and from backups: losing both the
    key file and the code loses every saved certificate and key. `init` then
-   prints a setup code, which works once, for 24 hours.
+   prints a setup link, which works once, for 24 hours.
 2. `serve` makes Rootwell's own certificate authority on its first start, and
    prints its SHA-256 fingerprint at every start. Trust that authority in
    your browser once, after checking the fingerprint
    ([how](docs/RECOVERY.md#trust-rootwells-certificate-authority)).
-3. Open `https://localhost:4180/setup` on the same machine. Enter the setup
-   code, a name and a password, add Rootwell to an authenticator app on your
-   phone, and save the ten recovery codes.
+3. Open the setup link on the same machine. Choose a name and a password,
+   add Rootwell to an authenticator app on your phone, and save the ten
+   recovery codes.
 4. From then on, sign in with the name, the password and a code from the
    phone. A passkey added on the Account page can stand in for the code
    ([recovery](docs/RECOVERY.md#passkeys)).

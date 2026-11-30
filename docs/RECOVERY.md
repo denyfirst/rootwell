@@ -41,7 +41,9 @@ rootwelld init /private/rootwell-data /private/rootwell-key/instance.key
    digits. Type `SAVED` once it is kept. Only then does `init` write the key
    file (`0600`) and create the vault. It never replaces an existing key file
    or installation.
-2. a **setup code** for the first account. It works once, for 24 hours.
+2. a **setup link** for the first account. It works once, for 24 hours.
+   The code in it, after the `#`, is printed on its own as well, for a
+   browser that reaches Rootwell at another address.
 
 Keep the recovery code offline, apart from this host and from every backup. It
 is the key file's only backup. **Losing both the key file and the code loses
@@ -58,10 +60,11 @@ every start it prints where it answers and the authority's SHA-256
 fingerprint. An installation from before HTTPS keeps its accounts and
 certificates, and gets its authority at its next start. Trust the authority
 in your browser first ([below](#trust-rootwells-certificate-authority)), then
-open `https://localhost:4180/setup` on the same host:
+open the setup link on the same host. Before the first account, every page
+leads to `/setup`, where the code can be typed too.
 
-1. Enter the setup code, a name, and a password of at least 15 characters,
-   twice.
+1. Choose a name, and a password of at least 15 characters, twice. The link
+   has filled in the code.
 2. Scan the QR code with an authenticator app on your phone, or type the key
    shown under it. Enter the six-digit code the app shows. Only now is the
    account saved.
@@ -71,7 +74,7 @@ open `https://localhost:4180/setup` on the same host:
 You are then signed in. Each later sign-in takes the name, the password and a
 code from the phone.
 
-If the setup code runs out first, stop the service and make a new one:
+If the setup link runs out first, stop the service and make a new one:
 
 ```text
 rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key
@@ -184,9 +187,9 @@ account's name; `ada` is an example:
 rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key ada
 ```
 
-- Start the service, open `/setup`, and enter the code with the same name and
-  a new password. Then add the phone and save the new recovery codes, as at
-  the first setup.
+- Start the service and open the link it printed: it fills in the code and
+  the name. Choose a new password. Then add the phone and save the new
+  recovery codes, as at the first setup.
 - This replaces the password, the phone and the recovery codes, removes
   every passkey, since the device that holds one may be lost too, and signs
   out every other browser. Certificates are not touched. Add passkeys again
