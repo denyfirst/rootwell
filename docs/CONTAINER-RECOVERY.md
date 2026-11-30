@@ -3,7 +3,8 @@
 **Status:** development design.
 
 - `compose.yaml` is for local use and testing on a Linux host.
-- Phase 3e of `PRODUCT-PLAN.md` replaces these steps with an install script.
+- A release starts the same container from its own `docker-compose.yml`,
+  which names the image by digest (ADR 0094, [`verify.md`](verify.md)).
 
 The daemon answers over HTTPS on port 4180 of the host's loopback addresses,
 `127.0.0.1` and `[::1]`, and on a LAN address only when you add one

@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-27 November 2026. Rootwell is in development and has not been released: use
+29 November 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -14,7 +14,9 @@ followed, and its findings are fixed. On 27 November 2026 renewal by hand
 landed: a request keeps its new key in Rootwell, and the certificate that
 comes back takes the old one's place. Alerts by e-mail and Telegram
 followed the same day, then downloads named by the server and watched
-websites, checked every six hours. Install scripts and the independent review
+websites, checked every six hours. On 29 November the release procedure
+landed, the same as Porch's (ADR 0094). The install from a release on a
+clean host and the independent review
 come next; renewal through ACME and delivery to servers come
 after the first release. The independent review that a release needs
 (Phase 4) comes before any release.
@@ -200,21 +202,37 @@ after the first release. The independent review that a release needs
   browser test signed in and found everything again. Ten deliberate
   breakages of the code were each caught by their own test.
 - Signed commits only, checked against the base branch's signer list.
-- Thirteen CI checks:
+- **Releases**, the same procedure as Porch's, with the same Denyfirst
+  release key ([`releasing.md`](releasing.md), [`verify.md`](verify.md),
+  ADR 0094):
+  - `scripts/build.sh` makes every release file: `rootwell` and
+    `rootwell-probe` for Linux, macOS and Windows, `rootwelld` for Linux on
+    amd64 and arm64, the container image and the compose file that starts
+    it by digest;
+  - a workflow builds from the signed tag and cannot sign; the maintainer
+    rebuilds, compares and signs `SHA256SUMS`; another workflow rebuilds
+    after publication and checks the signature;
+  - on 29 November 2026 a build on Windows and two on Linux, one with a
+    fetched and one with an installed Go, made the same 14 files to the
+    byte.
+- Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;
   - pinned staticcheck, gosec and govulncheck;
   - fuzzing;
-  - a reproducible-build check;
+  - a reproducible-build check: scripts/build.sh twice, every release file
+    the same to the byte;
+  - one build command, and a release script that parses;
   - a container volume drill: seed, reopen, serve over HTTPS, refusals and
-    restart.
+    restart; the release image's roots and compose boundary.
 
 ## What does not exist yet
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- An install script and signed releases (Phase 3e), and the independent
-  review (Phase 4).
+- A release: none has been made. The install from a release on a clean
+  host (the rest of Phase 3e) and the independent review (Phase 4) come
+  before the first one.
 - Renewal through ACME, and delivery to servers: after the first release.
 - More than one account.
 

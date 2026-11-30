@@ -111,7 +111,8 @@ page while Rootwell runs, never carries the instance key, and is put back
 with `rootwelld restore`. A Docker profile is in
 [container recovery](docs/CONTAINER-RECOVERY.md). Phase 3b, with backups and
 key rotation, is done. Next comes an independent review, then Phase 3c,
-renewal; an install script follows later.
+renewal. Releases will be made and checked as Porch's are:
+[releasing](docs/releasing.md) and [verify](docs/verify.md).
 
 ## Documents
 

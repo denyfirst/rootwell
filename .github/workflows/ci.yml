@@ -84,6 +84,116 @@ jobs:
           node scripts/test-release-guards.mjs
           bash scripts/test-container-volume.sh
 
+      # The release image is built without Docker (ADR 0094), so its public
+      # roots come from the repository. They have to be the bundle the
+      # Dockerfile's pinned Go image carries, the one the development image
+      # and its drills use: moving the pin then fails here until the file
+      # moves with it.
+      - name: The release image carries the roots of the Dockerfile's Go image
+        run: |
+          set -euo pipefail
+          image="$(sed -n 's/^FROM \(golang:[^ ]*\) AS build$/\1/p' Dockerfile)"
+          test -n "${image}"
+          docker run --rm --network none --entrypoint cat "${image}" \
+            /etc/ssl/certs/ca-certificates.crt > "${RUNNER_TEMP}/roots.crt"
+          if ! cmp -s "${RUNNER_TEMP}/roots.crt" deploy/ca-certificates.crt; then
+            echo "deploy/ca-certificates.crt is not the bundle ${image} carries." >&2
+            echo "Copy it out of that image, read the diff, and commit it with the pin." >&2
+            exit 1
+          fi
+          echo "deploy/ca-certificates.crt is the bundle of ${image}"
+          sha256sum deploy/ca-certificates.crt
+
+      # A release starts the image with deploy/docker-compose.yml, so it keeps
+      # every boundary compose.yaml keeps, read by the same check.
+      - name: The release compose file keeps the development file's boundary
+        env:
+          ROOTWELL_UID: "1000"
+          ROOTWELL_GID: "1000"
+          ROOTWELL_DATA_DIR: /srv/rootwell/data
+          ROOTWELL_KEY_DIR: /srv/rootwell/key
+          ROOTWELL_BACKUP_DIR: /srv/rootwell/backup
+        run: |
+          set -euo pipefail
+          docker compose -f deploy/docker-compose.yml -p rootwell-release-ci --profile maintenance config --format json \
+            | node scripts/check-container-config.mjs
+          echo "deploy/docker-compose.yml keeps the boundary"
+
+  # A release is only reproducible if there is one build command to reproduce
+  # (ADR 0094, from Porch, where a second copy in a document drifted and made
+  # every honest release look tampered with). scripts/build.sh is that copy;
+  # build-release.yml, reproduce.yml, release.ps1 -Compare and
+  # test-reproducible-build.sh all run it.
+  #
+  # Also parses release.ps1, which nothing else does. It runs once per
+  # release, on the machine holding the signing key, and a syntax error in it
+  # surfaces at the single worst moment to be improvising.
+  build-command:
+    name: One build command, and a release script that parses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit under test
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - name: Only scripts/build.sh carries the release build command
+        run: |
+          set -eu
+
+          # -buildvcs is the marker: it appears in the release build and
+          # nowhere else. The Dockerfile and CI's `go build -trimpath ./...`
+          # are development builds, not releases, and do not set it.
+          copies="$(grep -rlE 'go build[^#]*-buildvcs' \
+            --include='*.sh' --include='*.ps1' --include='*.yml' \
+            --include='*.md' --include='*.go' --include='*.mjs' . | sort || true)"
+
+          if [ "${copies}" != "./scripts/build.sh" ]; then
+            echo "The release build command appears in more than one place:"
+            while IFS= read -r copy; do echo "  ${copy}"; done <<< "${copies}"
+            echo
+            echo "Call scripts/build.sh instead of restating its flags. The flags"
+            echo "decide the bytes, so a second copy is a second answer to what the"
+            echo "release should hash to, and the copy that is wrong is the one"
+            echo "nobody runs until it matters."
+            exit 1
+          fi
+
+          echo "One copy: scripts/build.sh"
+
+      - name: docs/verify.md points at that script
+        run: |
+          set -eu
+          grep -q 'scripts/build\.sh' docs/verify.md || {
+            echo "docs/verify.md no longer tells a verifier to run scripts/build.sh."
+            echo "Whatever it tells them to run instead is a second build command."
+            exit 1
+          }
+          echo "verify.md points at scripts/build.sh"
+
+      - name: The release script parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/release.ps1'), [ref]$null, [ref]$errors) | Out-Null
+
+          if ($errors) {
+            $errors | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }
+            Write-Host ''
+            Write-Host 'scripts/release.ps1 does not parse. It runs once per release, on the'
+            Write-Host 'machine holding the signing key; that is not where to discover this.'
+            exit 1
+          }
+
+          Write-Host 'scripts/release.ps1 parses.'
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04

@@ -1,0 +1,300 @@
+name: Build release artifacts
+
+# Builds the binaries and the image for a tag on a machine the maintainer does
+# not control, in a log anyone can read, and leaves them in a draft release
+# for signing. This is Porch's workflow with Rootwell's files (ADR 0094).
+#
+# # Why the build is not done on the maintainer's machine
+#
+# A signature says a release came from whoever holds the key. It says nothing
+# about whether the binaries correspond to the source anyone can read, and
+# that is the more valuable claim: a compromised laptop could sign a subtly
+# altered rootwelld, and one that quietly copied private keys out of the vault
+# would be worth more to an attacker than anything else here and far harder
+# to notice.
+#
+# So the two are done by different parties. The build happens here and the
+# maintainer signs the result rather than producing it: this workflow builds
+# and cannot sign, the maintainer signs and does not build, and compromising
+# either alone yields nothing. Before signing, the maintainer rebuilds every
+# artifact from the tag on their own machine and signs only if every byte
+# matches (scripts/release.ps1 -Compare); Porch measured on 2026-08-23 that a
+# build from Windows matches this one, and Rootwell's did on 2026-11-29.
+#
+# # Why a draft release rather than an artifact
+#
+# upload-artifact is a third-party action and this repository uses none:
+# every step in every workflow here is a shell command, so the only thing to
+# audit is this repository.
+#
+# A draft is invisible to anyone but the maintainer until published, so the
+# binaries wait here until every hash has been checked and the list signed.
+# Nothing reaches a user unsigned.
+#
+# Nothing here signs anything. The key is deliberately absent from GitHub: one
+# stored in these secrets would let whoever took the account sign a release,
+# which is the attack the signature exists to prevent.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build"
+        required: true
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    # Rootwell's tests keep the production password and recovery-key
+    # iterations, which take most of this.
+    timeout-minutes: 60
+
+    # Write, because this creates a draft release. Narrower is not possible:
+    # the release API has no read-only way to stage assets.
+    #
+    # Packages, because this publishes the release's container image. It can
+    # push an image and do nothing with it: an image is reached only through
+    # the compose file that names its digest, and that file reaches nobody
+    # until the maintainer has rebuilt the image, compared the digest and
+    # signed the list that covers it.
+    #
+    # Pull requests, read, to see whether one is still waiting on main.
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
+
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Check out the tagged source
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${TAG}"
+          git checkout -q FETCH_HEAD
+          echo "commit $(git rev-parse HEAD)"
+          # Every Go step uses exactly the toolchain go.mod names, fetched into
+          # the module cache, never the runner's, as CI does.
+          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_ENV"
+
+      # A release cut one merge early.
+      #
+      # Porch's procedure made any pull request open against main a stop,
+      # because releases had twice been cut before the change they were for
+      # was merged. On 2026-10-11 it happened a third time there: a tag was
+      # put on the commit the previous release came from, three minutes
+      # before the pull request it was meant to release was merged, and it
+      # shipped signed and reproduced, holding none of that change. Every
+      # check after this one passed, because the tagged source was good; it
+      # was only not the source anybody meant. A sentence in a procedure is
+      # read in a hurry and a step here is not, so a tag pushed while a pull
+      # request waits on main is built by nobody. Tags cannot be moved or
+      # deleted here, so the cure is the next number.
+      #
+      # Only for a pushed tag. A dispatched rebuild is of a tag that already
+      # passed this, and a pull request opened since is not a reason to leave
+      # it unbuilt.
+      - name: Refuse to build while a pull request waits on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main \
+            --json number,title --jq '.[] | "#\(.number) \(.title)"')"
+          if [ -n "${open}" ]; then
+            echo "::error::A pull request is open against main. Nothing is built for ${TAG}." >&2
+            echo "${open}" >&2
+            echo "Merge or close it, then cut the next number." >&2
+            exit 1
+          fi
+          echo "no pull request waits on main"
+
+      - name: Settle which build script is used
+        run: |
+          set -euo pipefail
+
+          # The tag's own script, and only that.
+          #
+          # Porch once fetched it from the default branch, and that was a hole:
+          # the tagged source was checked out honestly and then built by a
+          # procedure taken from a branch anybody with write access can move,
+          # so a pushed commit could decide what the signed bytes were, and the
+          # reproduction read the same mutable file and agreed. Porch keeps a
+          # fallback for one release cut before its script existed; every
+          # Rootwell tag has one, so there is none here.
+          if [ ! -f scripts/build.sh ]; then
+            echo "::error::${TAG} has no scripts/build.sh, so nothing says how it is built." >&2
+            exit 1
+          fi
+          chmod +x scripts/build.sh
+          echo "buildscript $(sha256sum scripts/build.sh | cut -d' ' -f1)"
+
+      - name: Report the toolchain
+        run: |
+          go version
+          go env GOROOT
+
+      - name: Build
+        run: ./scripts/build.sh "${TAG}" dist
+
+      - name: Write the checksums and the build record
+        run: |
+          set -euo pipefail
+
+          # The record exists so a reproduction that fails can say why. Two Go
+          # versions produce different bytes from identical source, and so do
+          # two build scripts; without this, a mismatch is indistinguishable
+          # from tampering.
+          script_hash=$(sha256sum scripts/build.sh | cut -d' ' -f1)
+          commit=$(git rev-parse HEAD)
+          toolchain=$(go version)
+          goroot=$(go env GOROOT)
+
+          cd dist
+
+          # BUILD is written before the checksums are taken, so it is listed
+          # in SHA256SUMS and therefore covered by the signature over that
+          # file. The other order would leave the provenance record unsigned
+          # while reproduce.yml used it to decide whether a mismatch was
+          # tampering or a different toolchain, so anyone able to replace an
+          # asset could write the excuse for their own mismatch.
+          {
+            echo "tag ${TAG}"
+            echo "commit ${commit}"
+            echo "toolchain ${toolchain}"
+            echo "goroot ${goroot}"
+            echo "runner ${RUNNER_OS} ${RUNNER_ARCH}"
+            echo "buildscript ${script_hash}"
+            echo "cgo disabled"
+            echo "workflow ${GITHUB_RUN_ID}"
+          } > BUILD
+
+          # sha256sum's own format, so a reader can check it with sha256sum -c
+          # and nothing else. Sorted by name for a stable file.
+          #
+          # Written outside this directory and moved in. `sha256sum * >
+          # SHA256SUMS` is a race: the shell creates the redirection target and
+          # expands the glob in two different children, so some runs list the
+          # list itself with the hash of an empty file, and release.ps1 then
+          # refuses to sign for no reason visible in the log.
+          sha256sum -- * | sort -k2 > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+
+          echo "── SHA256SUMS ──"
+          cat SHA256SUMS
+          echo
+          echo "── BUILD ──"
+          cat BUILD
+
+      - name: Refuse to stage a build that does not pass its own tests
+        run: |
+          set -euo pipefail
+
+          # A tag can be put on any commit. CI runs on pushes and pull
+          # requests, so the default branch is green; nothing checked that the
+          # commit being released was one of those, and a tag placed on an
+          # older or an unmerged commit would produce a draft release with no
+          # gate in front of it at all.
+          #
+          # Run after the build rather than before it. Nothing a gate installs
+          # or compiles can then have influenced the bytes that were produced,
+          # which keeps the reproduction comparing like with like.
+          go vet ./...
+          go test -timeout=40m ./...
+
+      - name: Refuse to stage a build with a known vulnerability
+        run: |
+          set -euo pipefail
+
+          # Known vulnerabilities block a release, and the check that runs on
+          # pushes and pull requests is not the same claim: govulncheck's
+          # answer changes when Go publishes a security release, without a
+          # line of this repository changing, so a commit that was clean when
+          # it merged can be shipped weeks later carrying a known reachable
+          # vulnerability with every check green.
+          #
+          # Pinned to the version CI uses. Two pins that drift apart mean a
+          # release gate and a merge gate that disagree about what is known.
+          toolchain="$(go env GOVERSION)"
+          GOTOOLCHAIN="${toolchain:?the toolchain go.mod names could not be fetched}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Publish the image by digest, and read it back as a stranger would
+        env:
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          archive="dist/rootwell-image_${TAG}.tar"
+          if [ ! -f "${archive}" ]; then
+            echo "::error::The build made no image for ${TAG}." >&2
+            exit 1
+          fi
+
+          # By digest and with no tag. A tag is a name a registry can point at
+          # anything, and the compose file does not use one, so publishing one
+          # would offer a way to run this image that the signature does not
+          # cover. The token is read from the environment by the tool and
+          # sent to ghcr.io alone.
+          go run ./internal/ociimage/rootwell-image push -archive "${archive}"
+
+          # Then anonymously, as an installation pulls. A package GHCR made
+          # private on its first publication fails here, before a release can
+          # name an image nobody can fetch: make it public under the
+          # package's settings and run this workflow again.
+          REGISTRY_USERNAME='' REGISTRY_PASSWORD='' \
+            go run ./internal/ociimage/rootwell-image check -archive "${archive}"
+
+      - name: Stage a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # A draft is replaced rather than added to, so a rerun after a failed
+          # build does not leave half of one attempt beside half of another.
+          #
+          # A published release is not. `gh release view` finds those too, so
+          # Porch's first version of this deleted a signed release, signature
+          # and all, whenever somebody dispatched it with a tag that had
+          # already shipped. Rebuilding is a recovery step; deleting what
+          # users are verifying against is not.
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "replacing the existing draft for ${TAG}"
+              gh release delete "${TAG}" --yes
+            else
+              echo "::error::${TAG} is already published. Refusing to delete a released tag." >&2
+              echo "Cut a new tag, or delete this release by hand if it really is wrong." >&2
+              exit 1
+            fi
+          fi
+
+          gh release create "${TAG}" dist/* \
+            --draft \
+            --title "${TAG}" \
+            --notes "Built by workflow run ${GITHUB_RUN_ID} from $(git rev-parse HEAD).
+
+          This draft has no signature yet. It becomes a release once the
+          maintainer has checked every hash against SHA256SUMS, signed that
+          file, and uploaded SHA256SUMS.sig."
+
+          echo
+          echo "Draft staged. The maintainer signs it with:"
+          # The child-process form, because the bare path does not work: a
+          # default Windows installation refuses to run a script file at all.
+          # The procedure is docs/releasing.md.
+          printf '%s\n' "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG} -Compare"
+          echo
+          echo "The procedure, including the dry run, is docs/releasing.md."

@@ -1,6 +1,8 @@
 # Build output
 /rootwell
 /dist/
+# release.ps1 -Compare rebuilds here and removes it (docs/releasing.md).
+/dist-local/
 /bin/
 /web/workbench/rootwell.wasm
 /web/workbench/wasm_exec.js

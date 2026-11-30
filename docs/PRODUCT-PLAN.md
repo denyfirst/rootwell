@@ -132,10 +132,11 @@ it were deleted from the code too, ahead of Phase 3c (section 7).
 
 ## 4. Architecture
 
-- One Go service, `rootwelld`, on Linux with systemd under its own user.
-  - It is installed from source with `scripts/install.sh`, with matching
-    upgrade and uninstall scripts.
-  - Docker Compose stays as a development profile.
+- One Go service, `rootwelld`, on Linux, in its container.
+  - A server runs a release's container image by its digest, from the
+    release's `docker-compose.yml`, which the signature covers (ADR 0094, as
+    Porch's servers do).
+  - `compose.yaml` builds the Dockerfile for development.
 - HTTPS only. It listens on loopback by default and can also listen on named
   LAN or VPN addresses. For its own certificate it makes a local certificate
   authority at its first start, which a browser trusts once; later it can use
@@ -247,7 +248,7 @@ These follow Keybash:
 | 3a — Accounts | HTTPS, accounts, TOTP, instance key | They replace the password-derived unlock, loopback HTTP and the offline-only ceremonies |
 | 3b — Store | Rolling history, online backup and restore from the Installation page, instance key rotation; the bbolt vault with sealing per record itself landed in 3a | Restore to a clean instance is verified |
 | 3b+ — Certificate lifecycle | Renewal by hand, with the new key kept in Rootwell and the new certificate taking the old one's place (ADR 0091); alerts by e-mail and Telegram; watched websites; downloads for the server | A renewal made from a sheet finishes with its key and replaces the old certificate; a test alert arrives; a watched site that changes certificate raises one |
-| 3e — Package | Install, upgrade and uninstall scripts; signed reproducible releases | Install on a clean host is verified |
+| 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; install, upgrade and removal documented | Install on a clean host from a release build is verified |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
 | 3c — Renewals, after the first release | Production and staging, an unattended scheduler, Cloudflare DNS-01, a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
 | 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
@@ -349,8 +350,19 @@ Apache, a PFX for Windows and IIS. Last came watched websites (ADR 0093):
 checked every six hours, with an alert when one serves another certificate or
 has a problem. Phase 3b+ is complete.
 
-**Next:** Phase 3e (install scripts and signed releases) and Phase 4 (an
-independent review), then the first release, with the owner's go-ahead.
+**Phase 3e, where it stands.** On 29 November 2026 the owner asked for
+releases made exactly as Porch's are, signed with the same Denyfirst release
+key (ADR 0094). `scripts/build.sh` makes every release file, the container
+image included, the same to the byte on any machine; a workflow builds from
+the signed tag and cannot sign, the maintainer rebuilds, compares and signs,
+and another workflow rebuilds after publication. A server runs the image by
+digest from the release's compose file, as Porch's do, so the systemd
+install, upgrade and uninstall scripts the plan named are dropped. Left in
+3e: the install, upgrade and removal steps for a release, verified on a
+clean host.
+
+**Next:** the rest of Phase 3e and Phase 4 (an independent review), then the
+first release, with the owner's go-ahead.
 
 **Later:**
 - roles and invites;

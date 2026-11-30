@@ -2,7 +2,11 @@
 set -euo pipefail
 
 # Development proof only: never publishes, signs, tags or reads an instance.
-# Build committed source twice in different directories with independent caches.
+# Runs the release's own build script (scripts/build.sh, ADR 0094) twice on
+# committed source, in different directories with independent caches, and
+# requires every artifact — binaries, image and compose file — to match. A
+# second copy of the build command here would be a second answer to what a
+# release hashes to, so there is none: CI refuses one.
 if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ||
       -z "${RUNNER_TEMP:-}" || ! -d "$RUNNER_TEMP" ]]; then
   echo "An isolated Linux amd64 runner with RUNNER_TEMP is required" >&2
@@ -36,53 +40,65 @@ if [[ "$("$go_tool" env GOVERSION)" != "go${expected_go}" ]]; then
   exit 1
 fi
 module_cache="$(go env GOMODCACHE)"
+# The image tool is the one build step go run compiles; fetch its modules now.
+go mod download
 git archive --format=tar "$commit" > "$proof_root/source.tar"
 for run in first second; do
   mkdir -p "$proof_root/$run/source" "$proof_root/$run/output" "$proof_root/$run/cache"
   tar -xf "$proof_root/source.tar" -C "$proof_root/$run/source"
   (
     cd "$proof_root/$run/source"
+    export PATH="${toolchain_root}/bin:${PATH}"
     export GOTOOLCHAIN=local GOROOT="$toolchain_root" GOENV=off GOWORK=off
-    export GOPROXY=off GOSUMDB=off GOFLAGS= CGO_ENABLED=0
+    export GOPROXY=off GOSUMDB=off GOFLAGS=
     export GOCACHE="$proof_root/$run/cache" GOMODCACHE="$module_cache"
-    export GOOS=linux GOARCH=amd64 GOEXPERIMENT= GOAMD64=v1
     "$go_tool" mod verify
-    "$go_tool" build -trimpath -buildvcs=false -ldflags=-buildid= -o "../output/rootwell" ./cmd/rootwell
-    "$go_tool" build -trimpath -buildvcs=false -ldflags=-buildid= -o "../output/rootwelld" ./cmd/rootwelld
-    GOOS=js GOARCH=wasm "$go_tool" build -trimpath -buildvcs=false -ldflags=-buildid= -o "../output/rootwell.wasm" ./cmd/rootwell-browser
-    cp "$toolchain_root/lib/wasm/wasm_exec.js" ../output/wasm_exec.js
+    bash scripts/build.sh v0.0.0-ci ../output > /dev/null
   )
 done
 
 compare_outputs() {
   local name
-  for name in rootwell rootwelld rootwell.wasm wasm_exec.js; do
+  if [[ "$(cd "$proof_root/first/output" && ls -A)" != "$(cd "$proof_root/second/output" && ls -A)" ]]; then
+    echo "Independent builds made different sets of files" >&2
+    return 1
+  fi
+  for name in $(cd "$proof_root/first/output" && ls -A); do
     if ! cmp -s -- "$proof_root/first/output/$name" "$proof_root/second/output/$name"; then
-      echo "Independent build outputs differ" >&2
+      echo "Independent build outputs differ: $name" >&2
       return 1
     fi
   done
 }
 compare_outputs
 
+# Every artifact a release carries is there: the two offline tools for five
+# platforms, rootwelld for two, the image and its compose file.
+count="$(cd "$proof_root/first/output" && ls -A | wc -l)"
+if [[ "$count" != 14 ]]; then
+  echo "The build made ${count} artifacts, not the release's 14" >&2
+  exit 1
+fi
+
 # Exercise the actual comparison in both directions without disabling it or
 # changing product source/KDFs: a modified output and a missing output must fail.
-cp "$proof_root/second/output/rootwelld" "$proof_root/second/original"
-printf '\000' >> "$proof_root/second/output/rootwelld"
+image="rootwell-image_v0.0.0-ci.tar"
+cp "$proof_root/second/output/$image" "$proof_root/second/original"
+printf '\000' >> "$proof_root/second/output/$image"
 if compare_outputs >/dev/null 2>&1; then
   echo "Changed-output sabotage escaped comparison" >&2
   exit 1
 fi
-mv "$proof_root/second/original" "$proof_root/second/output/rootwelld"
-mv "$proof_root/second/output/rootwell.wasm" "$proof_root/second/original-wasm"
+mv "$proof_root/second/original" "$proof_root/second/output/$image"
+mv "$proof_root/second/output/rootwelld_v0.0.0-ci_linux_amd64" "$proof_root/second/original-daemon"
 if compare_outputs >/dev/null 2>&1; then
   echo "Missing-output sabotage escaped comparison" >&2
   exit 1
 fi
-mv "$proof_root/second/original-wasm" "$proof_root/second/output/rootwell.wasm"
+mv "$proof_root/second/original-daemon" "$proof_root/second/output/rootwelld_v0.0.0-ci_linux_amd64"
 compare_outputs
 (
   cd "$proof_root/first/output"
-  sha256sum rootwell rootwelld rootwell.wasm wasm_exec.js
+  sha256sum -- *
 )
-echo "Independent development builds match for committed source ${commit}. No release was published."
+echo "Two builds by scripts/build.sh match for committed source ${commit}. No release was published."
