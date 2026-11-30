@@ -79,12 +79,14 @@ sha256sum --ignore-missing -c SHA256SUMS
 On macOS, `shasum -a 256 --ignore-missing -c SHA256SUMS`. Every file it
 prints must say `OK`; a file it does not print was not downloaded.
 
-**A server needs one file from the release:** `docker-compose.yml`, which
-names the release's container image by its digest. Docker fetches the image
-from `ghcr.io/denyfirst/rootwell` by that digest, and a digest is the image's
-own SHA-256: Docker refuses any bytes that do not hash to it, so a registry
-cannot hand over anything else under that name. Check the compose file
-against the list, as above, before you start it.
+**A server needs two files from the release:** `install.sh`, which installs
+and upgrades it, and `docker-compose.yml`, which names the release's
+container image by its digest. Docker fetches the image from
+`ghcr.io/denyfirst/rootwell` by that digest, and a digest is the image's own
+SHA-256: Docker refuses any bytes that do not hash to it, so a registry
+cannot hand over anything else under that name. The install lines in
+[`install.md`](install.md) check both against the list, as above, before
+root runs either.
 
 `rootwell-image_<version>.tar` in the release is the same image, for a
 machine that should not reach a registry: `docker load -i

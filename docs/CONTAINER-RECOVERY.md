@@ -5,6 +5,10 @@
 - `compose.yaml` is for local use and testing on a Linux host.
 - A release starts the same container from its own `docker-compose.yml`,
   which names the image by digest (ADR 0094, [`verify.md`](verify.md)).
+  Installing it is in [`install.md`](install.md). On such a server, run the
+  commands below with `sudo`, in `/etc/rootwell`, without the `export`
+  lines: its `.env` file sets them. `docker compose build` is not needed
+  there; the image comes from the release.
 
 The daemon answers over HTTPS on port 4180 of the host's loopback addresses,
 `127.0.0.1` and `[::1]`, and on a LAN address only when you add one

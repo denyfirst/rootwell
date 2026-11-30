@@ -73,10 +73,10 @@ compare_outputs() {
 compare_outputs
 
 # Every artifact a release carries is there: the two offline tools for five
-# platforms, rootwelld for two, the image and its compose file.
+# platforms, rootwelld for two, the image, its compose file and install.sh.
 count="$(cd "$proof_root/first/output" && ls -A | wc -l)"
-if [[ "$count" != 14 ]]; then
-  echo "The build made ${count} artifacts, not the release's 14" >&2
+if [[ "$count" != 15 ]]; then
+  echo "The build made ${count} artifacts, not the release's 15" >&2
   exit 1
 fi
 
@@ -101,4 +101,8 @@ compare_outputs
   cd "$proof_root/first/output"
   sha256sum -- *
 )
+# The install lines of docs/install.md, run on this build as an operator
+# pastes them: a good release reaches root with exactly its checked files,
+# and every wrong one stops before root is handed anything.
+sh scripts/install-lines-test.sh "$proof_root/first/output"
 echo "Two builds by scripts/build.sh match for committed source ${commit}. No release was published."

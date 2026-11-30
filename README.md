@@ -66,6 +66,15 @@ The contracts for these commands:
 - [verify](docs/VERIFY-TLS.md)
 - [formats](docs/FORMAT-MATRIX.md)
 
+## Run it on a server
+
+One block of lines on a Linux server downloads a release, checks its
+signature, and runs the checked `install.sh`. That script installs Docker if
+it is missing, makes the vault, starts the image the compose file names by
+digest, and prints how to open it. The same lines with a newer version
+upgrade it. Install, upgrade, going back and removal are in
+[`docs/install.md`](docs/install.md). No release has been made yet.
+
 ## Run the web service for development
 
 `rootwelld` runs on Linux, or in its container. `init` and `serve` take a
@@ -95,8 +104,8 @@ go run ./cmd/rootwelld serve "$HOME/rootwell-data" "$HOME/rootwell-key/instance.
    phone. A passkey added on the Account page can stand in for the code
    ([recovery](docs/RECOVERY.md#passkeys)).
 
-The menu has seven pages: **Certificates** (the home page), **Website
-check**, **Inspect**, **Convert**, **Request**, **Account** and
+The menu has eight pages: **Certificates** (the home page), **Website
+check**, **Inspect**, **Convert**, **Request**, **Alerts**, **Account** and
 **Installation**. Inspect, Convert and Request work on files only inside the
 browser ([the pages](web/workbench/README.md)).
 
@@ -109,10 +118,9 @@ or password, a lost key file, backups and a new instance key are covered in
 [recovery](docs/RECOVERY.md): a backup is downloaded from the Installation
 page while Rootwell runs, never carries the instance key, and is put back
 with `rootwelld restore`. A Docker profile is in
-[container recovery](docs/CONTAINER-RECOVERY.md). Phase 3b, with backups and
-key rotation, is done. Next comes an independent review, then Phase 3c,
-renewal. Releases will be made and checked as Porch's are:
-[releasing](docs/releasing.md) and [verify](docs/verify.md).
+[container recovery](docs/CONTAINER-RECOVERY.md). Releases will be made and
+checked as Porch's are: [releasing](docs/releasing.md) and
+[verify](docs/verify.md).
 
 ## Documents
 

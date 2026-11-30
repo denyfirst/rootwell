@@ -1,0 +1,233 @@
+# Running Rootwell from a release
+
+**Nothing has been released yet.** These are the steps for every release.
+One block of lines downloads the release, checks its signature, and hands
+the checked `install.sh` to root, which installs Docker if it is missing and
+then Rootwell. The same lines with a newer version upgrade it. It is Mohur's
+way, on Porch's release (ADR 0094).
+
+Rootwell holds private keys. Run it on a machine only you administer, and do
+not expose it to the internet.
+
+## What the server needs
+
+- Linux on x86-64 or arm64. On Ubuntu 24.04 or later and Debian 13 or later,
+  `install.sh` installs Docker from the system's own packages. Anywhere else,
+  install Docker 25 or later with `docker compose` first, as
+  [Docker's guide](https://docs.docker.com/engine/install/) says.
+- `curl` and `ssh-keygen`, which Ubuntu has.
+- A user who may use `sudo`.
+
+No Go, no source and no binaries: the image holds `rootwelld`, the pages it
+serves and the public roots, with no shell, no package manager and no libc,
+built byte for byte the same wherever it is built.
+
+## Install
+
+On the server, paste these lines. First set `V` to the release, as it is
+written on the [releases page](https://github.com/denyfirst/rootwell/releases):
+
+<!-- scripts/install-lines-test.sh runs these lines as they are here. -->
+```sh
+V=vX.Y.Z
+mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
+for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS && grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml || { rm -f install.sh docker-compose.yml; echo 'STOP: the download did not verify and was removed'; }
+rm -f allowed_signers SHA256SUMS SHA256SUMS.sig
+sudo sh install.sh --version="${V}"
+```
+
+The check has to print `Good "file" signature for releases@denyfirst.dev with
+ED25519 key SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y`, then
+`docker-compose.yml: OK` and `install.sh: OK`. Otherwise it prints `STOP` and
+removes what it downloaded, so the last line has nothing to run. Each line is
+safe to paste on its own: one runs whether or not the one before it worked.
+
+- The key is written out, not fetched: a key fetched from GitHub comes from
+  the same place as the release, and whoever could replace one could replace
+  the other.
+- The release is named, not taken as GitHub's *latest*: a signature says who
+  made a release, not that it is the newest. The `grep` checks that the
+  signed list is `V`'s.
+- [`verify.md`](verify.md) says what each part proves.
+
+`install.sh` checks everything before it changes anything. Then it:
+
+1. installs Docker from the system's packages, if `docker compose` is
+   missing;
+2. fetches the image the compose file names by its digest, from `ghcr.io`,
+   anonymously; Docker refuses any bytes that do not hash to that digest;
+3. makes the vault's, the key's and the backups' directories,
+   `/srv/rootwell/data`, `/etc/rootwell/key` and `/srv/rootwell/backup`,
+   private to the user the container runs as, `65532`, and writes the
+   compose file and its settings to `/etc/rootwell`;
+4. makes the vault. The terminal shows, once, the instance key's
+   **recovery code** (`RW1-` and groups of letters and digits). Write it
+   down, keep it offline and away from this server, then type `SAVED`. It is
+   the key file's only backup: losing both the key file and the code loses
+   every saved certificate and key. Then it shows a **setup code** for the
+   first account, which works once, for 24 hours. Nothing of this reaches
+   Docker's logs: the maintenance container has no log and no network;
+5. starts Rootwell, which comes back by itself after a reboot, and prints
+   its authority's SHA-256 fingerprint and how to open it.
+
+If you do not type `SAVED`, nothing is made: run the last line again.
+
+Every `docker` command runs with `sudo`. Adding yourself to the `docker`
+group instead is root without a password: anyone with your login could start
+a container that reads the vault.
+
+## Open it
+
+Rootwell answers over HTTPS on port 4180 of the server's own loopback only.
+From your computer:
+
+```sh
+ssh -L 4180:127.0.0.1:4180 you@your-server
+```
+
+- Open `https://localhost:4180`. The browser warns once, because it does not
+  know Rootwell's authority yet. Download the authority with the link on the
+  sign-in page, check that its fingerprint is the one `install.sh` printed,
+  and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
+  shows. Reload: the warning is gone.
+- Open `https://localhost:4180/setup`. Enter the setup code, a name and a
+  password of at least 15 characters. Add Rootwell to an authenticator app on
+  your phone, enter the code it shows, and save the ten recovery codes, which
+  are shown only once.
+
+A server whose SSH refuses forwarding (`AllowTcpForwarding no`) answers
+`administratively prohibited`; `install.sh` says so. Allow this one address
+and nothing else:
+
+```sh
+printf 'AllowTcpForwarding local\nPermitOpen 127.0.0.1:4180\n' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell.conf
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+## Without a registry
+
+A server that should not reach `ghcr.io` takes the image from the release
+instead. These are the same lines, with the image file downloaded, checked on
+the same list, and handed to `install.sh`:
+
+<!-- scripts/install-lines-test.sh runs these lines too, without a registry. -->
+```sh
+V=vX.Y.Z
+mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
+for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS && grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml && test -f "rootwell-image_${V}.tar" || { rm -f install.sh docker-compose.yml rootwell-image_*.tar; echo 'STOP: the download did not verify and was removed'; }
+rm -f allowed_signers SHA256SUMS SHA256SUMS.sig
+sudo sh install.sh --version="${V}" --image="rootwell-image_${V}.tar"
+```
+
+`install.sh` loads the image and checks that it is the one the compose file
+names, then goes on as above.
+
+## Where it lives
+
+| What | Where |
+| --- | --- |
+| Compose file, its settings (`.env`) and the release it runs (`release`) | `/etc/rootwell` |
+| Instance key | `/etc/rootwell/key` |
+| Vault | `/srv/rootwell/data` |
+| Backups to restore from | `/srv/rootwell/backup` |
+
+Rootwell's commands run in `/etc/rootwell`, with `sudo`:
+
+```sh
+cd /etc/rootwell
+sudo docker compose logs rootwell
+```
+
+## Reach it from another machine
+
+To open Rootwell from the LAN or a VPN without SSH, add the server's address,
+and any DNS name that leads to it, to Rootwell's names. `192.168.1.5` is an
+example:
+
+```sh
+cd /etc/rootwell
+sudo docker compose stop rootwell
+sudo docker compose run --rm -T maintenance serving-names /data /key/instance.key 192.168.1.5
+printf 'services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n' | sudo tee docker-compose.override.yml
+sudo docker compose up -d rootwell
+```
+
+- `serving-names` makes a **new certificate authority** and prints its
+  fingerprint. Trust the new one on every computer and remove the old one.
+- Docker Compose reads `docker-compose.override.yml` beside the compose file,
+  and an upgrade leaves it alone.
+- Then open `https://192.168.1.5:4180`. The rules for names are in
+  [`RECOVERY.md`](RECOVERY.md#reach-rootwell-from-another-machine).
+
+## Backups and recovery
+
+Backups, restore, a lost phone or password, a lost key file and a new
+instance key are in [`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Run its
+commands with `sudo`, in `/etc/rootwell`: the `.env` file there already sets
+what that page exports.
+
+Make a backup from the **Installation** page and keep it off this server,
+apart from the recovery code.
+
+## Upgrading
+
+Download a backup from the Installation page first. Then paste the install
+lines again, in your home directory, with `V` set to the release you are
+moving to. `install.sh` finds the vault and upgrades it instead:
+
+1. it fetches the new image before it stops anything, so a failed fetch
+   changes nothing;
+2. it stops Rootwell and copies the vault to
+   `/srv/rootwell/backup/rootwell-before-V.db`;
+3. it keeps the compose file of the release it leaves, as
+   `/etc/rootwell/docker-compose-OLD.yml`, puts the new one in its place and
+   starts it;
+4. once the new release runs, it removes every Rootwell image no container
+   uses, picked by the label each one carries, so no other image on the
+   server is touched.
+
+The data, the key, the account and `docker-compose.override.yml` stay.
+Sessions live in memory, so everyone signs in again. `install.sh` refuses a
+release older than the one running: go back as below instead.
+
+## Going back
+
+Never start an older release on a vault a newer one has opened. Go back from
+the copy the upgrade made, into a new, empty data directory. Set `BACK` to
+the release you go back to, the one the upgrade left:
+
+```sh
+cd /etc/rootwell
+LEFT=$(cat release) BACK=vX.Y.Z
+sudo docker compose stop rootwell && test -f "docker-compose-${BACK}.yml" && sudo install -d -m 0700 -o 65532 -g 65532 "/srv/rootwell/data-${BACK}" && sudo cp "docker-compose-${BACK}.yml" docker-compose.yml && sudo sed -i "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=/srv/rootwell/data-${BACK}|" .env && sudo docker compose run --rm maintenance restore "/backup/rootwell-before-${LEFT}.db" /data /key/instance.key && echo "${BACK}" | sudo tee release && sudo docker compose up -d rootwell
+```
+
+- `restore` writes the copy into the new, empty `data-BACK` directory, and
+  keeps it only if it opens with the key file.
+- The certificates come back as they were before the upgrade; anything done
+  after it is not in the copy.
+- The upgrade removed the older image: Docker fetches it again by its
+  digest. Without a registry, `sudo docker load -i` its image file first.
+- The data directory the newer release used stays. Remove it once you are
+  sure.
+
+## Removing it
+
+**This deletes every certificate and private key Rootwell holds.** Download a
+backup first and keep the recovery code if you may want them again:
+
+```sh
+cd /etc/rootwell && sudo docker compose down
+sudo docker image prune -a -f --filter label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
+cd && sudo rm -rf /srv/rootwell /etc/rootwell && rm -rf rootwell-v*
+```
+
+That removes the container, every Rootwell image (an older or newer one
+left by going back too, picked by the label each one carries), the vault,
+the key file, the backups on this server and the downloads. Nothing else on
+the server holds them. Docker stays. Then remove Rootwell's authority from
+every computer that trusted it.
