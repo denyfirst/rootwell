@@ -9,9 +9,9 @@ Do not collapse the two because one is inconvenient.
 Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
-**Nothing has been released.** The first release waits for the install on a
-clean host (Phase 3e), the independent review (Phase 4) and the owner's
-go-ahead.
+**Nothing has been released.** The install on a clean host (Phase 3e) and
+the dry runs are done; the first release waits for the independent review
+(Phase 4) and the owner's go-ahead.
 
 ---
 
