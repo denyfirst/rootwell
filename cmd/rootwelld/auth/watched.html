@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Watched sites · Rootwell</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/rootwell.css">
+  <script src="/theme.js"></script>
+  <script src="/session.js" defer></script>
+  <script src="/passkey.js" defer></script>
+  <script src="/fresh.js" defer></script>
+  <script src="/watched.js" defer></script>
+</head>
+<body>
+<div class="shell">
+<aside class="rail" aria-label="Menu">
+  <a class="wordmark" href="/certificates" aria-label="Rootwell, certificates">rootwell<span class="wordmark-stop">.</span></a>
+  <div class="rail-pages">
+    <nav class="nav" aria-label="Pages"><a class="nav-item" href="/certificates"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M5 3.5h10l4 4v13H5z"/><path d="M15 3.5v4h4M8.5 11h7M8.5 14.5h4.5"/></svg>Certificates</a><a class="nav-item" href="/website-check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle class="soft-fill" cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.3 3.5 5.1 3.5 8.5s-1.2 6.2-3.5 8.5c-2.3-2.3-3.5-5.1-3.5-8.5s1.2-6.2 3.5-8.5z"/></svg>Website check</a><a class="nav-item" href="/watched" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M2.5 12c2.2-4.3 5.4-6.5 9.5-6.5s7.3 2.2 9.5 6.5c-2.2 4.3-5.4 6.5-9.5 6.5S4.7 16.3 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>Watched sites</a><a class="nav-item" href="/inspect"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle class="soft-fill" cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg>Inspect</a><a class="nav-item" href="/convert"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 8h15l-3.5-3.5M20 16H5l3.5 3.5"/></svg>Convert</a><a class="nav-item" href="/request"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4M12 11v6M9 14h6"/></svg>Request</a></nav>
+    <nav class="nav" aria-label="You"><a class="nav-item" href="/alerts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Alerts</a><a class="nav-item" href="/account"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle class="soft-fill" cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.7 18.2c1.3-1.9 3.1-2.9 5.3-2.9s4 1 5.3 2.9"/></svg>Account</a><a class="nav-item" href="/installation"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M5 4.5h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/><path d="M5 13.5h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM7.5 7.5h1M7.5 16.5h1"/></svg>Installation</a></nav>
+  </div>
+  <div class="rail-foot">
+    <button class="nav-item" id="theme-toggle" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg><span class="label-text">Theme</span></button>
+    <button class="nav-item" id="rail-sign-out" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 4.5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/></svg><span class="label-text">Sign out</span></button>
+    <p class="credit">rootwell, by denyfirst<span class="credit-stop">.</span></p>
+  </div>
+</aside>
+<main class="page"><div class="page-inner">
+<div class="page-head"><div><h1>Watched sites</h1><p>Rootwell checks these websites every six hours, and writes to you when one sends another certificate or has a problem. It looks at what each site really sends; nothing is kept here. The certificates you keep, with their keys, are on <a href="/certificates">Certificates</a>.</p></div></div>
+<div class="stack">
+  <form class="input-row" id="watch-form" novalidate>
+    <input class="input" id="watch-site" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="example.com or 10.0.0.5:8443" aria-label="Website or server to watch">
+    <button class="btn" id="watch-add" type="submit">Watch</button>
+  </form>
+  <p id="watch-status" role="status" aria-live="polite"></p>
+  <section class="card" id="watched" aria-labelledby="watched-title">
+    <div class="card-head"><h3 id="watched-title">Watched</h3><span class="pill pill-plain" id="watched-count"></span></div>
+    <div class="card-body stack" id="watched-list"></div>
+    <p class="card-body meta" id="watched-empty" hidden>No website is watched yet. Add one above, or check one on <a href="/website-check">Website check</a> and choose Watch this site.</p>
+  </section>
+</div>
+</div></main>
+</div>
+</body>
+</html>

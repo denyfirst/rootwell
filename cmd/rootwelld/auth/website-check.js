@@ -2,8 +2,9 @@
 
 // Website check: one connection from this Rootwell to an HTTPS website or
 // internal server, drawn as a verdict, the chain, and what to fix. A check
-// saves nothing; a site the person chooses to watch is checked every six hours. The page builds every element with textContent; no server or
-// certificate text is ever parsed as HTML.
+// saves nothing; a site the person chooses to watch is checked every six
+// hours, and listed on Watched sites. The page builds every element with
+// textContent; no server or certificate text is ever parsed as HTML.
 (function () {
   const form = document.getElementById("site-form");
   const input = document.getElementById("site");
@@ -220,26 +221,18 @@
   }
 
 
-  // ── Watched websites ───────────────────────────────────────────────────
-  // Rootwell checks these every six hours and writes when one serves another
-  // certificate or has a problem. Watching needs a signed-in session;
-  // stopping silences a watch, so it needs a code from the phone.
+  // ── Watching ───────────────────────────────────────────────────────────
+  // A checked site can be watched from here; the Watched sites page lists
+  // them, adds them and stops watching them.
 
-  const watchedCard = document.getElementById("watched");
-  const watchedList = document.getElementById("watched-list");
-  const watchedCount = document.getElementById("watched-count");
   let watchedSites = [];
 
-  async function watchCall(path, body, asked) {
+  async function watchCall(path, body) {
     const response = await fetch(path, {
       method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: body ? { "Content-Type": "application/json", "X-Rootwell-Request": "1" } : { "X-Rootwell-Request": "1" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (response.status === 428 && !asked && typeof rootwellFresh === "function") {
-      if (await rootwellFresh()) return watchCall(path, body, true);
-      throw new Error("Nothing changed. That needs a code from your phone.");
-    }
     const text = await response.text();
     if (!response.ok) {
       let said = "";
@@ -249,54 +242,6 @@
     return text ? JSON.parse(text) : null;
   }
 
-  const watchState = {
-    verified: ["pill pill-good", "Good"], attention: ["pill pill-soon", "Needs a look"],
-    failed: ["pill pill-bad", "Problem"], unreachable: ["pill pill-bad", "No answer"],
-  };
-
-  function dateOf(value) {
-    const when = new Date(value);
-    return Number.isFinite(when.getTime()) ? when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
-  }
-
-  function drawWatched() {
-    watchedCard.hidden = !watchedSites.length;
-    watchedCount.textContent = watchedSites.length === 1 ? "1 website" : watchedSites.length + " websites";
-    watchedList.replaceChildren(...watchedSites.map((site) => {
-      const row = el("div", "file-chip");
-      const words = el("div");
-      const name = el("button", "link-button", site.target);
-      name.type = "button";
-      name.addEventListener("click", () => { input.value = site.target; form.requestSubmit ? form.requestSubmit() : check({ preventDefault() {} }); });
-      words.appendChild(name);
-      const facts = [];
-      if (site.checked_at) facts.push("Checked " + dateOf(site.checked_at));
-      else facts.push("Checked within the hour");
-      if (site.not_after) facts.push("its certificate lasts until " + dateOf(site.not_after));
-      words.appendChild(el("small", "", facts.join(" · ")));
-      if (site.problem) words.appendChild(el("small", "error-text", site.problem));
-      row.appendChild(words);
-      const [pillClass, pillText] = watchState[site.state] || ["pill pill-plain", "Not checked yet"];
-      row.appendChild(el("span", pillClass, pillText));
-      const stop = el("button", "btn btn-ghost btn-sm", "Stop watching");
-      stop.type = "button";
-      stop.addEventListener("click", async () => {
-        stop.disabled = true;
-        try {
-          await watchCall("/api/watch/remove", { target: site.target });
-          await loadWatched();
-        } catch (failure) {
-          status.textContent = failure.message;
-          status.className = "error-text";
-        } finally {
-          stop.disabled = false;
-        }
-      });
-      row.appendChild(stop);
-      return row;
-    }));
-  }
-
   async function loadWatched() {
     try {
       const answer = await watchCall("/api/watch");
@@ -304,16 +249,20 @@
     } catch {
       watchedSites = [];
     }
-    drawWatched();
   }
 
   // Under a result: watch this site, or say it is watched. The site is named
   // as the server wrote it, as the watched list names it.
   function watchRow(site) {
     const row = el("div", "inline");
+    const listed = () => {
+      const link = el("a", "", "Watched sites");
+      link.href = "/watched";
+      return link;
+    };
     const draw = () => {
       if (watchedSites.some((s) => s.target === site)) {
-        return row.replaceChildren(el("span", "pill pill-plain", "Watched"), el("span", "meta", "Rootwell checks it every six hours."));
+        return row.replaceChildren(el("span", "pill pill-plain", "Watched"), el("span", "meta", "Rootwell checks it every six hours. It is listed on"), listed());
       }
       const watch = el("button", "btn btn-secondary", "Watch this site");
       watch.type = "button";
@@ -329,7 +278,7 @@
           status.className = "error-text";
         }
       });
-      row.replaceChildren(watch, el("span", "meta", "Rootwell checks it every six hours and writes to you when it changes certificate or has a problem."));
+      row.replaceChildren(watch, el("span", "meta", "Rootwell then checks it every six hours and writes to you when it changes certificate or has a problem."));
     };
     draw();
     return row;

@@ -102,10 +102,11 @@ ACME and delivery to servers come after the first one.
   sends a test. The mail password and the bot token are sealed apart and
   never shown; saving or turning off a channel needs a phone code.
 - **Watched websites:** after a check, Website check offers to watch the
-  site. Rootwell checks each watched site every six hours, as a person's check,
-  and writes through the alert channels when it serves another certificate
-  or has a problem, once per change. Up to 50 sites; stopping needs a phone
-  code.
+  site; the Watched sites page lists them, adds one by name and stops
+  watching one. Rootwell checks each watched site every six hours, as a
+  person's check, and writes through the alert channels when it serves
+  another certificate or has a problem, once per change. Up to 50 sites;
+  stopping needs a phone code.
 - `rootwelld` runs only on Linux, in practice in its container.
 
 **Website check (Linux only)**

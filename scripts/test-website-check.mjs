@@ -10,9 +10,9 @@ for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "docume
   assert.ok(!source.includes(forbidden), `website-check.js must not use ${forbidden}`);
 }
 assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/api/website-check"]);
-// Besides the check, the page asks only for the watched sites, to watch one,
-// and to stop watching one.
-assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/watch", "/api/watch/add", "/api/watch/remove", "/api/website-check"]);
+// Besides the check, the page asks only for the watched sites and to watch
+// one; stopping is on Watched sites.
+assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/watch", "/api/watch/add", "/api/website-check"]);
 assert.match(html, /<link rel="stylesheet" href="\/rootwell\.css">/);
 assert.match(html, /<a class="nav-item" href="\/website-check" aria-current="page">/);
 assert.doesNotMatch(html, /type="checkbox"|demo|see an example|website-examples|synthetic/i, "no consent box, examples or demos on the page");
@@ -229,39 +229,29 @@ for (const bad of ["", "   ", "shop example.com"]) {
   assert.equal(f.ids.site.value, "mail.example.com");
 }
 
-// Watching: the list shows each site's state; a checked site can be watched,
-// is then named Watched, and stopping asks for a phone code first.
+// Watching: a checked site can be watched, is then named Watched with a link
+// to Watched sites, and the list itself lives on that page, not here.
 {
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
-  const watch = { sites: [{ target: "intranet.lab:8443", added_at: "2026-11-26T10:00:00Z", checked_at: "2026-11-27T08:00:00Z", state: "failed",
-    problem: "The chain is incomplete", not_after: days(40) }], fresh: false, freshAsked: 0, calls: [] };
+  const watch = { sites: [{ target: "intranet.lab:8443", added_at: "2026-11-26T10:00:00Z", state: "failed" }], fresh: true, freshAsked: 0, calls: [] };
   const f = fixture({ reply: () => answer(200, healthy), watch });
   await settle();
-  assert.equal(f.ids.watched.hidden, false);
-  assert.equal(f.ids["watched-count"].textContent, "1 website");
-  assert.match(f.ids["watched-list"].text(), /^intranet\.lab:8443 Checked .+ · its certificate lasts until .+ The chain is incomplete Problem Stop watching$/);
+  assert.equal(f.ids["watched-list"], undefined, "no watched list on Website check");
   await f.submit("shop.example.com");
   await settle();
   const row = f.ids["site-result"].children[1];
-  assert.match(row.text(), /^Watch this site Rootwell checks it every six hours/);
+  assert.match(row.text(), /^Watch this site Rootwell then checks it every six hours/);
   await row.children[0].listeners.click();
   await settle();
   assert.deepEqual(watch.calls.filter((c) => c.url === "/api/watch/add").map((c) => c.body), [{ target: "shop.example.com" }]);
-  assert.match(row.text(), /^Watched Rootwell checks it every six hours\.$/);
-  assert.equal(f.ids["watched-count"].textContent, "2 websites");
+  assert.match(row.text(), /^Watched Rootwell checks it every six hours\. It is listed on Watched sites$/);
+  assert.equal(row.children.at(-1).href, "/watched");
   assert.equal(f.requests.length, 1, "watching sends no second check");
-  // Stopping: Rootwell asks for a phone code, then the site leaves the list.
-  const stop = f.ids["watched-list"].children[0].children.at(-1);
-  await stop.listeners.click();
+  assert.equal(watch.calls.filter((c) => c.url === "/api/watch/remove").length, 0, "nothing is stopped from here");
+  // A site watched already says so at once.
+  await f.submit("intranet.lab:8443");
   await settle();
-  assert.equal(watch.freshAsked, 1);
-  assert.deepEqual(watch.calls.filter((c) => c.url === "/api/watch/remove").map((c) => c.body), [{ target: "intranet.lab:8443" }, { target: "intranet.lab:8443" }]);
-  assert.equal(f.ids["watched-count"].textContent, "1 website");
-  // Clicking a watched site checks it again.
-  f.ids["watched-list"].children[0].children[0].children[0].listeners.click();
-  await settle();
-  assert.equal(f.requests.length, 2);
-  assert.deepEqual(JSON.parse(f.requests[1].options.body), { target: "shop.example.com", confirm: true });
+  assert.match(f.ids["site-result"].children[1].text(), /^Watched /);
 }
 
 console.log("Website check draws the verdict, chain and fix, refuses empty or failed checks plainly, and watches sites.");
