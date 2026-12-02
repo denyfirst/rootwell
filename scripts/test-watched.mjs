@@ -14,7 +14,13 @@ assert.match(html, /<a class="nav-item" href="\/watched" aria-current="page">/);
 assert.match(html, /<script src="\/fresh\.js" defer><\/script>/, "stopping may ask for a phone code");
 assert.match(html, /nothing is kept here/, "the page says how it differs from Certificates");
 assert.match(html, /<a href="\/certificates">Certificates<\/a>/);
-assert.doesNotMatch(html, / style="|<script>/, "no inline style or script");
+// No inline style, and every script is a file from this server: read without
+// regard to case, from each opening of a script element.
+const lower = html.toLowerCase();
+assert.ok(!lower.includes(" style="), "no inline style");
+const scripts = lower.split("<script").slice(1);
+assert.equal(scripts.length, 5);
+for (const tag of scripts) assert.ok(tag.startsWith(" src=\"/") && tag.slice(0, tag.indexOf(">")).includes(".js\""), "every script is a file: " + tag.slice(0, 40));
 
 class Node {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.className = ""; this.hidden = false; this.disabled = false; this.value = ""; this.listeners = {}; this.type = ""; this.href = ""; }
