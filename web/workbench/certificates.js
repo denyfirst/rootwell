@@ -33,6 +33,7 @@
     503: "Rootwell is busy. Try again in a moment.",
   };
   const wrongKeyPassword = "That password does not open the key.";
+  const separate = "These files hold separate certificates. Rootwell keeps one certificate, with its own chain, at a time: add each one from its own file.";
   // Refusals the server names, in the page's words.
   const refusals = {
     "renewal-waiting": "A renewal of this certificate is waiting already.",
@@ -57,6 +58,7 @@
     if (!response.ok) {
       if (response.status === 409 && response.headers.get("X-Rootwell-Refusal") === "duplicate-certificate") throw new Plain("This certificate is already saved.");
       if (response.status === 422 && response.headers.get("X-Rootwell-Refusal") === "key-password-wrong") throw new Plain(wrongKeyPassword);
+      if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "separate-certificates") throw new Plain(separate);
       const named = response.status === 409 && refusals[response.headers.get("X-Rootwell-Refusal")];
       if (named) throw new Plain(named);
       if (response.status === 409) void load();

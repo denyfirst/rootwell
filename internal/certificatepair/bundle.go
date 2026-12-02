@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
 	"github.com/denyfirst/rootwell/internal/keymatch"
@@ -15,8 +16,8 @@ const MaxBundleBytes = 768 << 10
 const MaxBundleCertificates = 16
 const MaxBundleDERBytes = 512 << 10
 
-// SelectionRequired contains public candidates only. No candidate is silently
-// discarded, and a preview grants no authority to save.
+// SelectionRequired contains public candidates only: each one that saving
+// would accept. A preview grants no authority to save.
 type SelectionRequired struct{ Candidates []publicinventory.Record }
 
 func (*SelectionRequired) Error() string { return "choose the primary certificate" }
@@ -81,11 +82,19 @@ func analyze(input, key, password []byte, owner, location string) ([]publicinven
 	return records, canonical, nil
 }
 
+// ErrSeparate refuses files that hold separate certificates: no choice among
+// them could be saved, since one saved certificate keeps only its own chain
+// and its same-key renewals. It is ErrInvalid to any caller that does not
+// ask for it.
+var ErrSeparate = fmt.Errorf("%w: the files hold separate certificates", ErrInvalid)
+
 // PrepareBundle selects one primary record while preserving all supplied public
 // certificates. Issuer signatures are checked, but no included root is trusted.
 // Unrelated, ambiguous, cyclic or name-only issuer collections are refused.
 // A valid unrelated key may be retained only with explicit acknowledgement by
 // the writer; callers receive its computed status, never a client-supplied one.
+// Without a selection, it offers only the choices saving would accept, and
+// answers ErrSeparate when there is none.
 func PrepareBundle(input, key, password []byte, owner, location, selected string) (publicinventory.Record, []byte, error) {
 	records, canonical, err := analyze(input, key, password, owner, location)
 	if err != nil {
@@ -123,19 +132,56 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 			choices = matching
 		}
 		if len(choices) != 1 {
-			return publicinventory.Record{}, nil, &SelectionRequired{Candidates: choices}
+			// Asking for a choice that saving then refuses helps no one.
+			var savable []publicinventory.Record
+			refusal := ErrSeparate
+			for _, choice := range choices {
+				i := indexOf(records, choice.Fingerprint)
+				if i < 0 || (len(key) != 0 && certs[i].IsCA) {
+					continue
+				}
+				_, err := assemble(records, certs, i)
+				if err == nil {
+					savable = append(savable, choice)
+				} else if !errors.Is(err, ErrSeparate) {
+					refusal = ErrInvalid
+				}
+			}
+			if len(savable) == 0 {
+				return publicinventory.Record{}, nil, refusal
+			}
+			return publicinventory.Record{}, nil, &SelectionRequired{Candidates: savable}
 		}
 		selected = choices[0].Fingerprint
 	}
-	index := -1
-	for i, r := range records {
-		if r.Fingerprint == selected {
-			index = i
-		}
-	}
+	index := indexOf(records, selected)
 	if index < 0 || (len(key) != 0 && certs[index].IsCA) {
 		return publicinventory.Record{}, nil, ErrInvalid
 	}
+	r, err := assemble(records, certs, index)
+	if err != nil {
+		return publicinventory.Record{}, nil, err
+	}
+	ok = true
+	return r, canonical, nil
+}
+
+// indexOf finds the last record with this fingerprint, or -1.
+func indexOf(records []publicinventory.Record, fingerprint string) int {
+	index := -1
+	for i, r := range records {
+		if r.Fingerprint == fingerprint {
+			index = i
+		}
+	}
+	return index
+}
+
+// assemble builds the record for records[index]: its issuers found in the
+// collection by name and signature, then the whole collection, which may
+// hold besides only same-key, same-issuer certificates (renewals). Anything
+// else is refused.
+func assemble(records []publicinventory.Record, certs []*x509.Certificate, index int) (publicinventory.Record, error) {
 	r := records[index]
 	seen := map[int]bool{index: true}
 	current := index
@@ -150,7 +196,7 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 				continue
 			}
 			if parent != -1 {
-				return publicinventory.Record{}, nil, ErrInvalid
+				return publicinventory.Record{}, ErrInvalid
 			}
 			parent = i
 		}
@@ -158,27 +204,33 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 			break
 		} // partial chain; no trust claim
 		if seen[parent] {
-			return publicinventory.Record{}, nil, ErrInvalid
+			return publicinventory.Record{}, ErrInvalid
 		}
 		seen[parent] = true
 		r.IssuerDER = append(r.IssuerDER, bytes.Clone(records[parent].DER))
 		current = parent
 	}
 	for i, cert := range certs {
-		if !seen[i] && (cert.IsCA || !bytes.Equal(cert.RawSubjectPublicKeyInfo, certs[index].RawSubjectPublicKeyInfo) || !bytes.Equal(cert.RawIssuer, certs[index].RawIssuer)) {
-			return publicinventory.Record{}, nil, ErrInvalid
-		}
 		if !seen[i] {
+			// A CA named as an issuer of the chain that did not sign it: a
+			// name-only issuer, never merely a separate certificate.
+			for j := range certs {
+				if cert.IsCA && seen[j] && bytes.Equal(certs[j].RawIssuer, cert.RawSubject) {
+					return publicinventory.Record{}, ErrInvalid
+				}
+			}
 			for j, issuer := range certs {
 				if i != j && issuer.IsCA && bytes.Equal(cert.RawIssuer, issuer.RawSubject) && cert.CheckSignatureFrom(issuer) != nil {
-					return publicinventory.Record{}, nil, ErrInvalid
+					return publicinventory.Record{}, ErrInvalid
 				}
+			}
+			if cert.IsCA || !bytes.Equal(cert.RawSubjectPublicKeyInfo, certs[index].RawSubjectPublicKeyInfo) || !bytes.Equal(cert.RawIssuer, certs[index].RawIssuer) {
+				return publicinventory.Record{}, ErrSeparate
 			}
 		}
 		r.BundleDER = append(r.BundleDER, bytes.Clone(records[i].DER))
 	}
-	ok = true
-	return r, canonical, nil
+	return r, nil
 }
 
 // PublicPEM reconstructs only public CERTIFICATE blocks; passwords, file names
