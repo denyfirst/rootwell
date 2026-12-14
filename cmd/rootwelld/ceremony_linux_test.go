@@ -340,7 +340,7 @@ func TestInitWithoutASetupCode(t *testing.T) {
 			t.Fatalf("init printed a setup code it was told not to make: %q", output.String())
 		}
 	}
-	if !strings.Contains(output.String(), "Installation created. Make its setup link with rootwelld setup-code.") {
+	if !strings.Contains(output.String(), "Installation created. Its setup link comes once Rootwell runs.") {
 		t.Fatalf("init output: %q", output.String())
 	}
 	var made bytes.Buffer

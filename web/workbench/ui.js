@@ -249,6 +249,71 @@
     return typeof value === "string" && value.length >= 20 && value.length <= 128 && /^[!-~]+$/.test(value);
   }
 
+  // The password a made file is locked with. Generate shows one in clear, to
+  // copy and keep. A typed one stays hidden and is typed twice: a slip nobody
+  // can see would lock the file for good. changed() runs on every change, so
+  // a page can drop a message that spoke of the password before.
+  function newPassword({ field, again, againField, generate, copy, note, changed }) {
+    let made = false;
+    const twice = () => {
+      againField.hidden = made || field.value === "";
+      if (againField.hidden) again.value = "";
+    };
+    generate.addEventListener("click", () => {
+      field.value = strongPassword();
+      field.type = "text";
+      made = true;
+      twice();
+      // Once made, the one button copies it; typing brings Generate back.
+      const canCopy = !!(navigator.clipboard && navigator.clipboard.writeText);
+      copy.hidden = !canCopy;
+      generate.hidden = canCopy;
+      note.hidden = false;
+      changed();
+    });
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(field.value);
+        copy.textContent = "Copied";
+        setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+      } catch {
+        copy.hidden = true;
+        generate.hidden = false;
+      }
+    });
+    field.addEventListener("input", () => {
+      // A changed password is the person's own, even one that began as made.
+      made = false;
+      field.type = "password";
+      note.hidden = true;
+      copy.hidden = true;
+      generate.hidden = false;
+      twice();
+      changed();
+    });
+    again.addEventListener("input", changed);
+    return {
+      reset() {
+        made = false;
+        field.value = "";
+        again.value = "";
+        field.type = "password";
+        againField.hidden = true;
+        note.hidden = true;
+        copy.hidden = true;
+        generate.hidden = false;
+      },
+      // Why this password cannot lock the file, or "" when it can.
+      problem(required) {
+        const value = field.value;
+        if (!value) return required ? "Use 20 to 128 letters, digits or symbols, or press Generate." : "";
+        if (!isStrongPassword(value)) return "Use 20 to 128 letters, digits or symbols, " + (required ? "or press Generate." : "press Generate, or leave it empty.");
+        if (!made && again.value !== value) return again.value ? "The two passwords differ. Type the same one twice." : "Type the password again.";
+        return "";
+      },
+    };
+  }
+
   // A plain ZIP (stored, not compressed) of a few small files, so one
   // download carries a certificate, its chain and its key together.
   const crcTable = new Uint32Array(256).map((_, n) => {
@@ -324,7 +389,7 @@
 
   Object.defineProperty(globalThis, "rootwellUI", {
     value: Object.freeze({ icon, el, lifetime, pill, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
-      chainOrder, concat, strongPassword, isStrongPassword, zip, fileProblem, pfxProblem }),
+      chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem }),
     writable: false, configurable: false, enumerable: false,
   });
 })();

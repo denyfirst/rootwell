@@ -192,7 +192,7 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 		if err := v.Close(); err != nil {
 			return errors.New("the vault could not be closed; make sure it is complete before using it")
 		}
-		if _, err := io.WriteString(output, "\nInstallation created. Make its setup link with rootwelld setup-code.\n"); err != nil {
+		if _, err := io.WriteString(output, "\nInstallation created. Its setup link comes once Rootwell runs.\n"); err != nil {
 			return errors.New("the installation was created; make its setup link with rootwelld setup-code")
 		}
 		return nil
@@ -218,7 +218,7 @@ func showSetupCode(out io.Writer, code string, until time.Time, name string) err
 	if name != "" {
 		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
 	}
-	_, err := fmt.Fprintf(out, "Setup link (works once, until %s UTC):\n\n  https://%s/setup#%s\n\nWith rootwelld running, open it and choose %s. On another address of Rootwell, open /setup there and enter the code instead:\n\n  %s\n\nIf the time runs out, make a new one with rootwelld setup-code.\n",
+	_, err := fmt.Fprintf(out, "Setup link (works once, until %s UTC):\n\n  https://%s/setup#%s\n\nWith rootwelld running, open it and choose %s. On another address of Rootwell, open /setup there and enter the code instead:\n\n  %s\n\nIf the time runs out, make a new one: the setup page shows the line, under “No link, or it ran out?”.\n",
 		until.UTC().Format("2006-01-02 15:04"), localHost, fragment, with, code)
 	if err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")

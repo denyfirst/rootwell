@@ -249,7 +249,11 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   fill();
   await page.submit("setup-form");
   assert.deepEqual(page.requests.at(-1).body, { code: "aaaaaa-bbbbbb-cccccc-dddddd", name: "ada", password: "an account password for testing" });
-  assert.match(page.$("status").textContent, /setup code does not work/);
+  // A refused code points at the line that makes a new link, on this page,
+  // and opens it: no command the person cannot run as typed.
+  assert.equal(page.$("status").textContent, "That setup code does not work, or it has run out. Make a new link with the line under “No link, or it ran out?”.");
+  assert.equal(page.$("setup-more").open, true, "the new-link line is opened");
+  assert.doesNotMatch(page.$("status").textContent, /rootwelld|this name/);
   assert.equal(page.$("phone-step").hidden, true);
   noSecrets(page);
   setupAnswer = json(200, { name: "ada", key, qr: rows });
@@ -286,6 +290,30 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   assert.equal(page.$("codes-step").hidden, true);
 }
 {
+  // A reset link's refused code names the account it was for; a code spent
+  // or replaced while the phone was being added says so the same way.
+  let confirmAnswer = empty(500);
+  const page = load("setup", (url) => {
+    if (url === "/api/setup") return page.$("password").value === "first try for the reset" ? text(401, "no") : json(200, { name: "ada", key, qr: rows });
+    if (url === "/api/setup/confirm") return confirmAnswer;
+    throw new Error("unexpected " + url);
+  }, { hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=ada" });
+  page.$("password").value = page.$("confirm").value = "first try for the reset";
+  await page.submit("setup-form");
+  assert.equal(page.$("status").textContent, "That setup code does not work for ada, or it has run out. Make a new link with the line under “No link, or it ran out?”.");
+  page.$("setup-more").open = false;
+  page.$("setup-code").value = "aaaaaa-bbbbbb-cccccc-dddddd";
+  page.$("password").value = page.$("confirm").value = "an account password for testing";
+  await page.submit("setup-form");
+  assert.equal(page.$("phone-step").hidden, false);
+  confirmAnswer = text(409, "spent");
+  page.$("phone-code").value = "123456";
+  await page.submit("phone-form");
+  assert.equal(page.$("status").textContent, "That setup code no longer works. Make a new link with the line under “No link, or it ran out?”.");
+  assert.equal(page.$("setup-more").open, true);
+  assert.equal(page.$("setup-step").hidden, false);
+}
+{
   // A QR that is not modules is refused, and nothing is drawn.
   const page = load("setup", () => json(200, { name: "ada", key, qr: ["0101", "x"] }));
   page.$("setup-code").value = "aaaaaa-bbbbbb-cccccc-dddddd";
@@ -313,6 +341,8 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   await page.settle();
   await page.settle();
   assert.equal(page.$("account-name").textContent, "ada");
+  // The line that makes a setup link for this account is ready to paste.
+  assert.equal(page.$("lost-line").textContent, "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key ada; sudo docker compose up -d rootwell");
   assert.equal(page.$("codes-left").textContent, "4 are left.");
   await page.$("codes-new").fire("click");
   assert.equal(asked, 1);

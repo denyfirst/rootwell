@@ -88,6 +88,12 @@ func analyze(input, key, password []byte, owner, location string) ([]publicinven
 // ask for it.
 var ErrSeparate = fmt.Errorf("%w: the files hold separate certificates", ErrInvalid)
 
+// ErrAuthorityKey refuses a private key offered with a certificate authority:
+// Rootwell keeps the keys of the certificates websites use, never a key that
+// can sign certificates for any name. The authority's certificate alone is
+// accepted. It is ErrInvalid to any caller that does not ask for it.
+var ErrAuthorityKey = fmt.Errorf("%w: a private key is never kept with a certificate authority", ErrInvalid)
+
 // PrepareBundle selects one primary record while preserving all supplied public
 // certificates. Issuer signatures are checked, but no included root is trusted.
 // Unrelated, ambiguous, cyclic or name-only issuer collections are refused.
@@ -114,7 +120,7 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 			return publicinventory.Record{}, nil, ErrInvalid
 		}
 		if len(key) != 0 && certs[i].IsCA && r.KeyStatus == "matched" {
-			return publicinventory.Record{}, nil, ErrInvalid
+			return publicinventory.Record{}, nil, ErrAuthorityKey
 		}
 		if !certs[i].IsCA {
 			candidates = append(candidates, r)
@@ -137,7 +143,13 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 			refusal := ErrSeparate
 			for _, choice := range choices {
 				i := indexOf(records, choice.Fingerprint)
-				if i < 0 || (len(key) != 0 && certs[i].IsCA) {
+				if i < 0 {
+					continue
+				}
+				if len(key) != 0 && certs[i].IsCA {
+					// Only authorities are offered when the files hold
+					// nothing else, so this names every choice.
+					refusal = ErrAuthorityKey
 					continue
 				}
 				_, err := assemble(records, certs, i)
@@ -155,8 +167,11 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 		selected = choices[0].Fingerprint
 	}
 	index := indexOf(records, selected)
-	if index < 0 || (len(key) != 0 && certs[index].IsCA) {
+	if index < 0 {
 		return publicinventory.Record{}, nil, ErrInvalid
+	}
+	if len(key) != 0 && certs[index].IsCA {
+		return publicinventory.Record{}, nil, ErrAuthorityKey
 	}
 	r, err := assemble(records, certs, index)
 	if err != nil {

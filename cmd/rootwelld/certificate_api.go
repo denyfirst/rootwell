@@ -126,6 +126,11 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 			http.Error(w, "These files hold separate certificates. Add each one from its own file.", http.StatusBadRequest)
 			return
 		}
+		if errors.Is(err, certificatepair.ErrAuthorityKey) {
+			w.Header().Set("X-Rootwell-Refusal", "authority-key")
+			http.Error(w, "This is a certificate authority. Rootwell never keeps its private key; add the certificate without the key.", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "Select one certificate or a related public bundle and a supported optional key. Check the key password; CA private keys cannot be saved.", http.StatusBadRequest)
 		return
 	}
@@ -384,6 +389,9 @@ func (g *gate) attachCertificateKey(w http.ResponseWriter, r *http.Request, s se
 			http.Error(w, "enter the selected key's current password", http.StatusUnprocessableEntity)
 		case errors.Is(err, browserprivateconvert.ErrInputPasswordWrong):
 			keyPasswordWrong(w)
+		case errors.Is(err, certificatepair.ErrAuthorityKey):
+			w.Header().Set("X-Rootwell-Refusal", "authority-key")
+			http.Error(w, "This is a certificate authority. Rootwell never keeps its private key.", http.StatusBadRequest)
 		case errors.Is(err, certificatepair.ErrInvalid):
 			http.Error(w, "key or acknowledgement not accepted; no key was attached", http.StatusBadRequest)
 		default:

@@ -265,10 +265,16 @@
         if (!showPhone(answer.value)) say(failed);
         return;
       }
+      // A code that does not work needs a new link: the line that makes one
+      // is on this page, so it opens rather than naming a command.
+      if (answer.status === 401) return codeRefused("That setup code does not work" + (linkedName && name === linkedName ? " for " + linkedName : "") + ", or it has run out.");
       say(answer.status === 429 ? tooMany :
-        answer.status === 401 ? "That setup code does not work for this name. Make a new one on the server with rootwelld setup-code." :
         answer.status === 400 ? "Choose a password of at least 15 characters that is not a common one." : failed);
     });
+    function codeRefused(text) {
+      $("setup-more").open = true;
+      say(text + " Make a new link with the line under “No link, or it ran out?”.");
+    }
     guard($("phone-form"), async () => {
       const code = $("phone-code").value.trim();
       $("phone-code").value = "";
@@ -282,8 +288,7 @@
       if (answer.status === 409 || (answer.status === 401 && /start the setup again/i.test(answer.text))) {
         $("phone-step").hidden = true;
         $("setup-step").hidden = false;
-        return say(answer.status === 409 ? "That setup code no longer works. Make a new one on the server with rootwelld setup-code." :
-          "Too many wrong codes, or the time ran out. Start again.");
+        return answer.status === 409 ? codeRefused("That setup code no longer works.") : say("Too many wrong codes, or the time ran out. Start again.");
       }
       say(answer.status === 429 ? tooMany : "That code does not match. Check the phone's clock, then enter the code it shows now.");
       $("phone-code").focus();
@@ -298,6 +303,9 @@
       if (!answer.ok || !answer.value || answer.value.stage !== "ready") return window.location.assign("/login");
       name = String(answer.value.name || "");
       $("account-name").textContent = name;
+      // The server line that makes a setup link for this account, ready to
+      // paste: a name is letters, digits, dots, dashes and underscores only.
+      if (NAME.test(name)) $("lost-line").textContent = "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key " + name + "; sudo docker compose up -d rootwell";
       left(Number(answer.value.recovery_left) || 0);
     }).catch(() => {});
     guard($("password-form"), async () => {

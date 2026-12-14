@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-30 November 2026. Rootwell is in development and has not been released: use
+14 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -71,7 +71,9 @@ ACME and delivery to servers come after the first one.
 - The list holds up to 500 certificates, with no limit on how often it
   changes.
 - What a user can do:
-  - add certificates, a bundle, a key or a PFX, several files at once;
+  - add certificates, a bundle, a key or a PFX, several files at once; a
+    certificate authority is kept without its key, and the page says so
+    ([ADR 0096](adr/0096-authority-keys-are-refused-by-name.md));
   - add a key later to a certificate saved without one;
   - renew one by hand: Renew makes a request for the same names with a new
     key Rootwell keeps; the certificate that comes back finds its key and
@@ -88,8 +90,9 @@ ACME and delivery to servers come after the first one.
     **for Windows and IIS**, one PFX with the certificate, its intermediates
     and its key, AES-256 by default or TripleDES for Windows Server 2016 and
     older; or the certificate or the full chain alone;
-  - download the key locked with a password. A key never leaves unlocked; Convert
-    can unlock a downloaded key in the browser.
+  - download the key locked with a password, made by Generate or typed
+    twice. A key never leaves unlocked; Convert can unlock a downloaded
+    key in the browser.
 - Downloading a key, deleting a certificate that has one, or giving up a
   request with its new key, needs a code
   from the phone, or a passkey, in the last ten minutes; the page asks for it
@@ -161,6 +164,9 @@ ACME and delivery to servers come after the first one.
   before the first account every page leads to the setup page, which takes
   the link's code with a name and a password, adds an authenticator app
   on the phone, and shows ten recovery codes once.
+  A code that does not work, or has run out, points to the line under
+  "No link, or it ran out?", which makes a new link on the server; the
+  Account page shows the same line with the account's name.
 - Sign-in on `https://localhost:4180`, or on a name added for the LAN: the
   name and password, then a six-digit code from the phone or a recovery code.
   After a recovery code, the page says how many are left and offers to make

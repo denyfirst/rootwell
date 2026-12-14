@@ -176,17 +176,32 @@ assert.equal(lock(), "Key not locked pill pill-soon");
   assert.match(zip.status, /Downloaded shop\.test\.zip/);
 }
 {
+  // Changing the password drops the message about the file made before it:
+  // it would seem to name the new password.
+  assert.match($("convert-status").text(), /Downloaded shop\.test\.zip/);
   $("convert-secret").value = "too-short";
+  $("convert-secret").listeners.input();
+  assert.equal($("convert-status").text(), "", "a changed password drops the last download's message");
   assert.match((await save()).status, /20 to 128/);
   const password = "Separate-Key-Password-2026-zz";
   $("convert-secret").value = password;
   $("convert-secret").listeners.input();
+  assert.equal($("convert-secret").type, "password", "a typed password stays hidden");
+  assert.equal($("convert-secret-again-field").hidden, false, "a typed password is asked twice");
   assert.equal(lock(), "Key locked pill pill-good");
+  assert.match((await save()).status, /Type the password again/, "one typing is not enough");
+  $("convert-secret-again").value = password.slice(0, -1) + "y";
+  $("convert-secret-again").listeners.input();
+  assert.match((await save()).status, /two passwords differ/, "a slip is caught before the file is made");
+  $("convert-secret-again").value = password;
+  $("convert-secret-again").listeners.input();
   const files = unzip((await save()).bytes);
   assert.match(text(files["privkey.pem"]), /^-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
   assert.equal(createPrivateKey({ key: Buffer.from(files["privkey.pem"]), passphrase: password }).asymmetricKeyType, "ec");
   $("convert-secret").value = "";
   $("convert-secret").listeners.input();
+  assert.equal($("convert-secret-again-field").hidden, true, "no password, nothing to type twice");
+  assert.equal($("convert-secret-again").value, "", "the second typing is forgotten with the first");
   assert.equal(lock(), "Key not locked pill pill-soon");
 }
 pick("crt");
@@ -209,12 +224,16 @@ assert.equal($("convert-secret-row").hidden, false);
 assert.equal($("convert-secret-optional").hidden, true);
 assert.match((await save()).status, /20 to 128/, "a new PFX needs a password");
 $("convert-secret").value = fixture.pfx_password;
+$("convert-secret").listeners.input();
+$("convert-secret-again").value = fixture.pfx_password;
+$("convert-secret-again").listeners.input();
 assert.match((await save()).status, /different from the current one/);
 $("convert-generate").listeners.click();
 const generated = $("convert-secret").value;
 assert.match(generated, /^[A-HJ-NP-Za-km-z2-9]{24}$/);
 assert.equal($("convert-secret").type, "text");
 assert.equal($("convert-secret-note").hidden, false);
+assert.equal($("convert-secret-again-field").hidden, true, "a made password, shown to copy, is not typed twice");
 assert.equal($("convert-generate").hidden, true, "Generate turns into Copy");
 await $("convert-copy").listeners.click();
 assert.deepEqual(clipboard, [generated]);
@@ -226,11 +245,23 @@ assert.deepEqual(clipboard, [generated]);
   assert.equal(opened.ok, true);
   assert.deepEqual(opened.result.certificates.map((c) => c.subject + (c.matching_key ? " +key" : "")), ["CN=shop.test +key", "CN=Synthetic Convert Issuing CA"]);
 }
+// A made password changed by hand is the person's own: hidden, typed twice,
+// and the message about the file made with the old one goes.
+$("convert-secret").value = "Test12345";
+$("convert-secret").listeners.input();
+assert.equal($("convert-secret").type, "password", "an edited password is hidden again");
+assert.equal($("convert-secret-again-field").hidden, false);
+assert.equal($("convert-secret-note").hidden, true);
+assert.equal($("convert-generate").hidden, false, "Copy turns back into Generate");
+assert.equal($("convert-status").text(), "", "Downloaded no longer shows beside another password");
+assert.match((await save()).status, /20 to 128/);
 
 // A certificate with its chain and key, dropped together.
 again();
 assert.equal($("convert-card").hidden, true);
 assert.equal($("convert-secret").value, "", "other files forget the password");
+assert.equal($("convert-secret-again").value, "", "and its second typing");
+assert.equal($("convert-secret-again-field").hidden, true);
 await drop(new File([bytesOf("leaf"), bytesOf("issuer")], "fullchain.pem"), file("root.pem", "root"), file("shop.test.key", "key"));
 assert.equal($("convert-error").hidden, true, $("convert-error").textContent);
 assert.equal($("convert-chip-info").textContent, "3 files · Certificate, 1 intermediate, the root and the private key");
@@ -311,9 +342,15 @@ await unlock(fixture.key_password);
 assert.equal($("convert-chip-info").textContent, "Private key · ECDSA P-256 · protected");
 assert.deepEqual(choices(), ["key-pem", "key-der", "key-traditional"]);
 assert.match(text((await save()).bytes), /^-----BEGIN PRIVATE KEY-----\n/);
-$("convert-secret").value = fixture.key_password;
+const typeTwice = (value) => {
+  $("convert-secret").value = value;
+  $("convert-secret").listeners.input();
+  $("convert-secret-again").value = value;
+  $("convert-secret-again").listeners.input();
+};
+typeTwice(fixture.key_password);
 assert.match((await save()).status, /different from the current one/);
-$("convert-secret").value = "Another-Strong-Password-2026";
+typeTwice("Another-Strong-Password-2026");
 assert.match(text((await save()).bytes), /^-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
 pick("key-traditional");
 assert.match(text((await save()).bytes), /^-----BEGIN EC PRIVATE KEY-----\n/);

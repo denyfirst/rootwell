@@ -28,9 +28,13 @@
   const secretLabel = $("convert-secret-label");
   const secretOptional = $("convert-secret-optional");
   const secret = $("convert-secret");
-  const generate = $("convert-generate");
-  const copy = $("convert-copy");
-  const secretNote = $("convert-secret-note");
+  // A message about the last file no longer holds once the password changes:
+  // it would seem to name the new one.
+  const secretPassword = ui.newPassword({
+    field: secret, again: $("convert-secret-again"), againField: $("convert-secret-again-field"),
+    generate: $("convert-generate"), copy: $("convert-copy"), note: $("convert-secret-note"),
+    changed: () => { if (source && !source.pending) { mark(); say(); } touch(); },
+  });
   const go = $("convert-go");
   const download = $("convert-download");
   const downloadName = $("convert-download-name");
@@ -72,11 +76,7 @@
     options = [];
     choices.replaceChildren();
     unlockPassword.value = "";
-    secret.value = "";
-    secret.type = "password";
-    secretNote.hidden = true;
-    copy.hidden = true;
-    generate.hidden = false;
+    secretPassword.reset();
     keyFile.value = "";
   }
 
@@ -581,8 +581,8 @@
     if (!source || source.pending || busy) return;
     const choice = selected();
     const typed = choice.secret ? secret.value : "";
-    if (choice.secret === "required" && !ui.isStrongPassword(typed)) return say("bad", "Use 20 to 128 letters, digits or symbols, or press Generate.");
-    if (choice.secret === "optional" && typed && !ui.isStrongPassword(typed)) return say("bad", "Use 20 to 128 letters, digits or symbols, press Generate, or leave it empty.");
+    const problem = choice.secret ? secretPassword.problem(choice.secret === "required") : "";
+    if (problem) return say("bad", problem);
     const current = source.pfx ? source.pfx.password : source.key && source.key.password;
     const password = encoder.encode(typed);
     if (current && password.byteLength && current.byteLength === password.byteLength && current.every((b, i) => b === password[i])) {
@@ -609,36 +609,6 @@
       if (ticket === generation) { busy = false; download.disabled = false; controller = null; touch(); }
     }
   }
-
-  // ── Passwords a person does not have to think up ───────────────────────
-
-  generate.addEventListener("click", () => {
-    secret.value = ui.strongPassword();
-    secret.type = "text";
-    mark();
-    // Once made, the one button copies it; typing brings Generate back.
-    const canCopy = !!(navigator.clipboard && navigator.clipboard.writeText);
-    copy.hidden = !canCopy;
-    generate.hidden = canCopy;
-    secretNote.hidden = false;
-    touch();
-  });
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(secret.value);
-      copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
-    } catch {
-      copy.hidden = true;
-      generate.hidden = false;
-    }
-  });
-  secret.addEventListener("input", () => {
-    copy.hidden = true;
-    generate.hidden = false;
-    if (!secret.value) { secret.type = "password"; secretNote.hidden = true; }
-    if (source && !source.pending) mark();
-  });
 
   ui.dropZone(zone, input, open);
   again.addEventListener("click", () => { reset(); input.click(); });

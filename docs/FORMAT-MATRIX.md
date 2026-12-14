@@ -10,8 +10,9 @@ The Linux ready-session library accepts one strict PEM/DER certificate
 (.pem/.crt/.cer/.der, content determines encoding), <=96 KiB encoded /64 KiB
 DER, and optionally its matching leaf private key <=64 KiB. Key inputs reuse
 the PKCS#8, RSA PKCS#1, EC SEC1 and bounded encrypted-PKCS#8 profiles below.
-CA private keys and PFX input are refused here; use the separate Workbench PFX
-workflow. A certificate without a key can still be stored.
+CA private keys and PFX input are refused here, a CA key by name (ADR 0096);
+use the separate Workbench PFX workflow. A certificate without a key can
+still be stored.
 
 Library download initially supports certificate PEM or an unencrypted ZIP
 containing certificate PEM and password-encrypted PKCS#8 PEM key. Private
