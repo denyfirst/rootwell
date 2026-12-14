@@ -750,7 +750,12 @@ about; failures name only the canonical target and the dialed address. Path,
 hostname and current dates remain separate facts. No result is published
 after the original session is lost; nothing is persisted. The page has no
 sample websites; each press of Check sends one request with the fixed
-confirmation the API requires, and an empty entry sends nothing.
+confirmation the API requires, and an empty entry sends nothing. After a
+check the page reads the kept certificates with the signed-in list request
+Certificates makes, and calls one the certificate the site sends only by its
+whole SHA-256 fingerprint; a name only finds the kept certificate the site
+should send, and an unreadable or late list leaves the result as it is
+(ADR 0097).
 
 Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestSameIssuerNameCannotForgeSignatureLinkOrTrust`,

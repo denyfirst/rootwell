@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -353,4 +354,51 @@ func equalStrings(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+// The public key's pin is the base64 SHA-256 of its SubjectPublicKeyInfo, the
+// form curl takes as sha256//; its PEM is that key alone. A renewal that keeps
+// the key keeps the pin; another key changes it.
+func TestPublicKeyPinAndPEM(t *testing.T) {
+	seed := bytes.Repeat([]byte{0x42}, ed25519.SeedSize)
+	key := ed25519.NewKeyFromSeed(seed)
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(serial int64, signer ed25519.PrivateKey) []byte {
+		template := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "pin.example.test"},
+			NotBefore: time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC), NotAfter: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, signer.Public(), signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	inspect := func(der []byte) Result {
+		result, err := Inspect(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first, renewed, another := inspect(issue(1, key)), inspect(issue(2, key)), inspect(issue(3, other))
+	spki, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(spki)
+	if want := base64.StdEncoding.EncodeToString(sum[:]); first.PublicKeySHA256 != want {
+		t.Fatalf("pin = %q, want %q", first.PublicKeySHA256, want)
+	}
+	if renewed.PublicKeySHA256 != first.PublicKeySHA256 || renewed.SHA256Fingerprint == first.SHA256Fingerprint {
+		t.Fatal("a renewal with the same key must keep the pin and change the fingerprint")
+	}
+	if another.PublicKeySHA256 == first.PublicKeySHA256 {
+		t.Fatal("another key must change the pin")
+	}
+	block, rest := pem.Decode([]byte(first.PublicKeyPEM))
+	if block == nil || block.Type != "PUBLIC KEY" || len(rest) != 0 || !bytes.Equal(block.Bytes, spki) {
+		t.Fatalf("public key PEM = %q", first.PublicKeyPEM)
+	}
 }

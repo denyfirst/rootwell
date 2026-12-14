@@ -17,7 +17,7 @@ requires a new schema identifier and an explicit migration note.
 | `subject`, `issuer`, `serial` | Certificate identity metadata |
 | `validity` | RFC 3339 `not_before` and `not_after` values; not a trust verdict |
 | `time_window` | Evaluation instant, interval status, and nullable relative-second values |
-| `public_key` | Algorithm, bit size when known, and curve name when applicable |
+| `public_key` | Algorithm, bit size when known, and curve name when applicable; `pin_sha256`, the base64 SHA-256 of the SubjectPublicKeyInfo (the `curl --pinnedpubkey sha256//` form), and `pem`, the public key alone (ADR 0097) |
 | `signature_algorithm` | Algorithm declared by the certificate |
 | `basic_constraints` | Presence, CA flag, and nullable path-length constraint |
 | `key_usage` | Stable Rootwell names for key-usage bits |

@@ -6,9 +6,11 @@ No independent security audit is claimed.
 
 The signed-in owner asks for one check of a website or internal server. The site's name is sent to the configured DNS resolver and
 as TLS SNI; the peer sees the Rootwell server's connection address. Neither
-private keys nor certificate files enter the API. ADR 0085 adds an optional
-public file comparison entirely within the browser; only the original target
-and consent JSON are sent. The page does not save the target, file or results,
+private keys nor certificate files enter the API; only the target and
+consent JSON are sent. The uploaded-file comparison of ADR 0085 was retired
+on 22 November 2026. Since ADR 0097 the page reads the kept certificates with
+the signed-in list request Certificates makes, and names one as the
+certificate the site sends only by its whole SHA-256 fingerprint. The page does not save the target, file or results,
 use browser storage for them, or add a server history record. The
 operator's network, resolver, peer and local host may retain their own records.
 

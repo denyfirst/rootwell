@@ -31,6 +31,9 @@ for (const script of ["/wasm_exec.js", "/wasm-loader.js", "/ui.js", "/csr-worker
   assert.ok(html.includes(`<script src="${script}" defer></script>`), `request.html loads ${script}`);
 }
 assert.doesNotMatch(html, /style="|demo|example\.com|request-secret/i, "no inline style, no demo material, no key password");
+// A key Rootwell makes is kept; the person's own key is only used.
+assert.match(html, /<strong>ECDSA P-256<\/strong><span>Recommended · kept in Rootwell<\/span>/);
+assert.match(html, /<strong>My own key<\/strong><span>Used here, not kept in Rootwell<\/span>/);
 const radios = [...html.matchAll(/<input type="radio" name="request-key" value="([a-z0-9-]+)"( checked)?>/g)].map((m) => m[1] + (m[2] ? "*" : ""));
 assert.deepEqual(radios, ["ec-p256*", "rsa-2048", "own"]);
 

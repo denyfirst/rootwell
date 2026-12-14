@@ -284,14 +284,95 @@
     return row;
   }
 
+  // ── The certificate you keep ───────────────────────────────────────────
+  // After a check, the website certificate the site sent is compared with the
+  // ones kept in Certificates, by its whole SHA-256 fingerprint. A name alone
+  // never makes a match: it only finds the kept certificate the site should
+  // be sending. The list is read with the same request Certificates makes.
+
+  const plainFingerprint = (value) => String(value || "").replace(/:/g, "").toLowerCase();
+  const shortDate = (value) => {
+    const when = new Date(value);
+    return Number.isFinite(when.getTime()) ? when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  };
+
+  // A kept certificate covers the checked name when it lists it, or a
+  // wildcard one label above it, or the address itself.
+  function covers(record, hostname) {
+    const name = hostname.toLowerCase();
+    if ((record.ip_addresses || []).includes(hostname)) return true;
+    return (record.dns_names || []).some((entry) => {
+      const listed = String(entry).toLowerCase();
+      if (listed === name) return true;
+      if (!listed.startsWith("*.")) return false;
+      const dot = name.indexOf(".");
+      return dot > 0 && name.slice(dot + 1) === listed.slice(2);
+    });
+  }
+
+  function keptLink(record, words) {
+    const link = el("a", "", words);
+    link.href = "/certificates#" + plainFingerprint(record.fingerprint);
+    return link;
+  }
+
+  function keptNotice(kind, text, link) {
+    const box = el("div", "notice " + kind);
+    const mark = svg(kind === "good" ? glyph.ok : glyph.alert);
+    box.appendChild(mark);
+    const words = el("span", "", text + " ");
+    if (link) words.appendChild(link);
+    box.appendChild(words);
+    return box;
+  }
+
+  function keptRow(report, records) {
+    const leaf = report.presented.find((c) => c.role === "leaf");
+    if (!leaf) return null;
+    const sent = plainFingerprint(leaf.fingerprint);
+    const same = records.find((r) => plainFingerprint(r.fingerprint) === sent);
+    if (same && !same.replaced_by) return keptNotice("good", "This is the certificate you keep in Rootwell.", keptLink(same, "See it in Certificates"));
+    if (same) {
+      const newer = records.find((r) => plainFingerprint(r.fingerprint) === plainFingerprint(same.replaced_by));
+      return keptNotice("weak", "The site still sends a certificate you have replaced. Put the newer one on the server.", keptLink(newer || same, newer ? "See the newer one" : "See it in Certificates"));
+    }
+    const kept = records.filter((r) => !r.replaced_by && covers(r, report.hostname))
+      .sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
+    if (!kept) return el("p", "meta", "You keep no certificate for this name in Rootwell.");
+    if (Date.parse(kept.not_after) > Date.parse(leaf.not_after)) {
+      return keptNotice("weak", `The site does not send the certificate you keep for this name. Yours ends ${shortDate(kept.not_after)}, later than the one the site sends: put yours on the server.`, keptLink(kept, "See yours"));
+    }
+    return keptNotice("info", `The site sends a different certificate from the one you keep for this name, and it ends later than yours (${shortDate(kept.not_after)}). If it is yours, add it in Certificates so Rootwell watches it.`, keptLink(kept, "See the one you keep"));
+  }
+
+  // The kept list, or null when it cannot be read; the check stands either way.
+  async function loadKept() {
+    try {
+      const answer = await watchCall("/api/inventory");
+      return answer && Array.isArray(answer.records) ? answer.records.filter((r) => r && typeof r.fingerprint === "string") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  let shown = 0;
   function show(report) {
     const now = Date.now();
+    const turn = ++shown;
     const split = el("div", "split");
     split.appendChild(chainCard(report, now));
     split.appendChild(fixCard(report));
-    result.replaceChildren(verdict(report), watchRow(siteName(report)), split);
+    const kept = el("div");
+    kept.hidden = true;
+    result.replaceChildren(verdict(report), kept, watchRow(siteName(report)), split);
     result.hidden = false;
     result.classList.add("result-enter");
+    void loadKept().then((records) => {
+      const row = records && turn === shown ? keptRow(report, records) : null;
+      if (!row) return;
+      kept.replaceChildren(row);
+      kept.hidden = false;
+    });
   }
 
   async function check(event) {

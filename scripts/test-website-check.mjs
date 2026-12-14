@@ -10,9 +10,9 @@ for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "docume
   assert.ok(!source.includes(forbidden), `website-check.js must not use ${forbidden}`);
 }
 assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/api/website-check"]);
-// Besides the check, the page asks only for the watched sites and to watch
-// one; stopping is on Watched sites.
-assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/watch", "/api/watch/add", "/api/website-check"]);
+// Besides the check, the page asks only for the watched sites, to watch one,
+// and for the kept certificates to compare with; stopping is on Watched sites.
+assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/inventory", "/api/watch", "/api/watch/add", "/api/website-check"]);
 assert.match(html, /<link rel="stylesheet" href="\/rootwell\.css">/);
 assert.match(html, /<a class="nav-item" href="\/website-check" aria-current="page">/);
 assert.doesNotMatch(html, /type="checkbox"|demo|see an example|website-examples|synthetic/i, "no consent box, examples or demos on the page");
@@ -30,7 +30,8 @@ class Node {
 
 // watch is the stand-in for /api/watch: the sites, and whether a phone code
 // was entered lately.
-function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAsked: 0, calls: [] } } = {}) {
+// inventory is the stand-in for /api/inventory: the kept certificates.
+function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAsked: 0, calls: [] }, inventory = { status: 200, records: [], calls: 0 } } = {}) {
   const ids = {}; const byId = (id) => ids[id] ??= new Node("div");
   const requests = []; const docListeners = {};
   const watchReply = (url, options) => {
@@ -46,7 +47,9 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
     addEventListener: (name, fn) => { docListeners[name] = fn; } };
   vm.runInNewContext(source, {
     document, location: { hash }, setTimeout: () => 1, clearTimeout() {}, AbortController, Date, JSON, Number, URL, decodeURIComponent,
-    fetch: async (url, options) => { if (url.startsWith("/api/watch")) return watchReply(url, options); requests.push({ url, options }); return reply(); },
+    fetch: async (url, options) => { if (url.startsWith("/api/watch")) return watchReply(url, options);
+      if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET"); assert.equal(options.headers["X-Rootwell-Request"], "1");
+        await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
   return { ids, requests, watch, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
@@ -239,7 +242,7 @@ for (const bad of ["", "   ", "shop example.com"]) {
   assert.equal(f.ids["watched-list"], undefined, "no watched list on Website check");
   await f.submit("shop.example.com");
   await settle();
-  const row = f.ids["site-result"].children[1];
+  const row = f.ids["site-result"].children[2];
   assert.match(row.text(), /^Watch this site Rootwell then checks it every six hours/);
   await row.children[0].listeners.click();
   await settle();
@@ -251,7 +254,92 @@ for (const bad of ["", "   ", "shop example.com"]) {
   // A site watched already says so at once.
   await f.submit("intranet.lab:8443");
   await settle();
-  assert.match(f.ids["site-result"].children[1].text(), /^Watched /);
+  assert.match(f.ids["site-result"].children[2].text(), /^Watched /);
 }
 
-console.log("Website check draws the verdict, chain and fix, refuses empty or failed checks plainly, and watches sites.");
+// The certificate you keep: the website certificate the site sent is found in
+// Certificates by its whole fingerprint; a name alone only finds the kept
+// certificate the site should be sending.
+{
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  const sentHex = "ab".repeat(32);
+  const colons = (hex) => hex.toUpperCase().match(/../g).join(":");
+  const sent = { ...leaf, fingerprint: sentHex, not_after: days(74) };
+  const report = { ...healthy, presented: [sent, inter], path: [sent, inter, root] };
+  const record = (hex, extra) => ({ fingerprint: colons(hex), subject: "CN=shop.example.com", dns_names: ["shop.example.com"], ip_addresses: [], not_after: days(74), ...extra });
+  const kept = async (records, site = "shop.example.com", answerOf = report, status = 200) => {
+    const inventory = { status, records, calls: 0 };
+    const f = fixture({ reply: () => answer(200, { ...answerOf, hostname: site }), inventory });
+    await f.submit(site);
+    await settle();
+    assert.equal(inventory.calls, 1, "the kept list is read once per check");
+    assert.equal(f.requests.length, 1, "reading the kept list is not a second check");
+    return f.ids["site-result"].children[1];
+  };
+  const linkOf = (row) => row.all((n) => n.tag === "a")[0];
+
+  // The same certificate.
+  let row = await kept([record("cd".repeat(32), { dns_names: ["other.example.com"] }), record(sentHex)]);
+  assert.equal(row.hidden, false);
+  assert.equal(row.children[0].className, "notice good");
+  assert.match(row.text(), /^This is the certificate you keep in Rootwell. See it in Certificates$/);
+  assert.equal(linkOf(row).href, "/certificates#" + sentHex);
+
+  // One that was replaced: the newer one is named.
+  const newerHex = "ef".repeat(32);
+  row = await kept([record(sentHex, { replaced_by: colons(newerHex) }), record(newerHex, { not_after: days(400) })]);
+  assert.equal(row.children[0].className, "notice weak");
+  assert.match(row.text(), /^The site still sends a certificate you have replaced. Put the newer one on the server. See the newer one$/);
+  assert.equal(linkOf(row).href, "/certificates#" + newerHex);
+
+  // Another certificate for this name that ends later: put it on the server.
+  // A wildcard one label above counts; the latest kept one is named.
+  row = await kept([record("01".repeat(32), { dns_names: ["*.example.com"], not_after: days(200) }), record("02".repeat(32), { dns_names: ["*.example.com"], not_after: days(300) })]);
+  assert.equal(row.children[0].className, "notice weak");
+  assert.match(row.text(), /^The site does not send the certificate you keep for this name. Yours ends .+, later than the one the site sends: put yours on the server. See yours$/);
+  assert.equal(linkOf(row).href, "/certificates#" + "02".repeat(32));
+
+  // The site's own ends later: perhaps renewed elsewhere.
+  row = await kept([record("03".repeat(32), { not_after: days(10) })]);
+  assert.equal(row.children[0].className, "notice info");
+  assert.match(row.text(), /^The site sends a different certificate from the one you keep for this name, and it ends later than yours \(.+\)\. If it is yours, add it in Certificates so Rootwell watches it\. See the one you keep$/);
+
+  // Replaced ones are not offered; a wildcard covers one label only, never
+  // the name it sits on or two labels below; other names do not count.
+  for (const [records, site] of [
+    [[record("04".repeat(32), { replaced_by: colons("05".repeat(32)) })], "shop.example.com"],
+    [[record("06".repeat(32), { dns_names: ["*.example.com"] })], "example.com"],
+    [[record("07".repeat(32), { dns_names: ["*.example.com"] })], "a.shop.example.com"],
+    [[record("08".repeat(32), { dns_names: ["shop.example.org"] })], "shop.example.com"],
+    [[], "shop.example.com"],
+  ]) {
+    row = await kept(records, site);
+    assert.equal(row.text(), "You keep no certificate for this name in Rootwell.", site);
+    assert.equal(row.children[0].className, "meta");
+  }
+
+  // An address is matched as an address.
+  row = await kept([record("09".repeat(32), { dns_names: [], ip_addresses: ["10.0.0.5"], not_after: days(300) })], "10.0.0.5");
+  assert.match(row.text(), /^The site does not send the certificate you keep for this name./);
+
+  // A list that cannot be read leaves the check as it is, without a row.
+  row = await kept([record(sentHex)], "shop.example.com", report, 401);
+  assert.equal(row.hidden, true);
+  assert.equal(row.children.length, 0);
+
+  // A late list never lands under a newer check.
+  let release;
+  const inventory = { status: 200, records: [record(sentHex)], calls: 0, wait: new Promise((r) => { release = r; }) };
+  const f = fixture({ reply: () => answer(200, report), inventory });
+  await f.submit("shop.example.com");
+  const first = f.ids["site-result"].children[1];
+  inventory.wait = null;
+  await f.submit("shop.example.com");
+  release();
+  await settle();
+  assert.equal(first.hidden, true, "the first check's row stays empty");
+  assert.equal(first.children.length, 0);
+  assert.match(f.ids["site-result"].children[1].text(), /^This is the certificate you keep in Rootwell./);
+}
+
+console.log("Website check draws the verdict, chain and fix, refuses empty or failed checks plainly, watches sites and names the certificate you keep.");

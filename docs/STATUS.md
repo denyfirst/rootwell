@@ -36,7 +36,8 @@ ACME and delivery to servers come after the first one.
 - Selected files stay in the browser; the command makes no network requests.
 - What they do:
   - **Inspect** a certificate or a chain: who it is for, who issued it, how
-    long it lasts, whether the chain is complete, and whether a private key
+    long it lasts, whether the chain is complete, its public key (the pin to
+    copy and the key as a PEM file, ADR 0097) and whether a private key
     belongs to it. A certificate request shows the names it asks for and its
     key.
   - **Convert** a certificate, key or PFX into PEM files, a single
@@ -44,6 +45,8 @@ ACME and delivery to servers come after the first one.
   - **Request** a CSR. A new key is made and kept by `rootwelld`, which
     puts it with the certificate when that is added; a key you already have
     stays in the browser, and only the request comes out.
+  - Each page says so: a key used on Inspect, Convert or Request stays in the
+    browser and is forgotten; only Certificates keeps keys, sealed.
 - They read files as other tools write them, by content, not name
   ([ADR 0089](adr/0089-real-world-file-formats.md)):
   - PFX files from Windows, .NET, OpenSSL (old and new) and Java, with or
@@ -117,6 +120,9 @@ ACME and delivery to servers come after the first one.
   port; never this machine, link-local or metadata addresses) and explains its
   chain: missing or wrong intermediates, older chains for old devices, roots,
   dates and names, each naming its certificate.
+- Says whether the site sends the certificate you keep in Certificates, one
+  you have replaced, or another one than you keep for its name, and which
+  ends later (ADR 0097).
 - Trusts public roots and the roots saved in Certificates.
 - Does not check revocation.
 

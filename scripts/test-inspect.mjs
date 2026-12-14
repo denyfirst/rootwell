@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import vm from "node:vm";
 
@@ -26,6 +27,7 @@ for (const script of ["/wasm_exec.js", "/wasm-loader.js", "/ui.js", "/csr-worker
   assert.ok(html.includes(`<script src="${script}" defer></script>`), `inspect.html loads ${script}`);
 }
 assert.doesNotMatch(html, /style="|demo|example\.com/i, "no inline style and no demo material");
+assert.match(html, /The key stays in this browser and is forgotten when you leave; Rootwell keeps keys only in <a href="\/certificates">Certificates<\/a>, sealed\./);
 
 // The real engine.
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
@@ -79,6 +81,7 @@ class Node {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   addEventListener(name, fn) { this.listeners[name] = fn; }
   click() { this.listeners.click?.(); }
+  remove() {}
   all() { return [this, ...this.children.flatMap((c) => c.all())]; }
   querySelector(selector) { return this.all().find((n) => n.tag === selector) || null; }
   find(tag, className) { return this.all().filter((n) => n.tag === tag && (!className || n.className.split(" ").includes(className))); }
@@ -93,6 +96,14 @@ const document = { getElementById: $, createElement: (tag) => new Node(tag), cre
 const load = (src, filename) => vm.runInThisContext("(function (globalThis, document) {" + src + "\n})", { filename })(win, document);
 load(uiSource, "ui.js");
 load(source, "inspect.js");
+
+// The clipboard and downloads, seen: what was copied, and each file saved.
+const copied = [];
+Object.defineProperty(globalThis.navigator, "clipboard", { value: { writeText: async (text) => { copied.push(text); } }, configurable: true });
+const saved = [];
+URL.createObjectURL = (blob) => { saved.push(blob); return "blob:test"; };
+URL.revokeObjectURL = () => {};
+win.setTimeout = setTimeout;
 
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 const file = (name, fixtureName) => new File([bytesOf(fixtureName)], name);
@@ -117,9 +128,9 @@ assert.equal($("inspect-drop").hidden, true);
 assert.equal($("inspect-chip").hidden, false);
 assert.equal($("inspect-chip-name").textContent, "3 files");
 assert.equal($("inspect-chip-info").textContent, "3 certificates");
-assert.equal(cards().length, 2, "a hero card and a chain card");
+assert.equal(cards().length, 3, "a hero card, the public key and a chain card");
 {
-  const [hero, chain] = cards();
+  const [hero, publicKey, chain] = cards();
   assert.equal(hero.find("h2")[0].textContent, "shop.test");
   assert.equal(hero.find("p")[0].textContent, "Issued by Synthetic Convert Issuing CA");
   const pill = hero.find("span", "pill")[0];
@@ -130,6 +141,24 @@ assert.equal(cards().length, 2, "a hero card and a chain card");
   assert.match(hero.text(), /Key ECDSA/);
   const fingerprint = hero.find("strong", "mono")[0];
   assert.match(fingerprint.textContent, /^[0-9A-F:…. ]+$/);
+  // The public key: its pin is the base64 SHA-256 of the website
+  // certificate's SubjectPublicKeyInfo, and the file is that key alone.
+  const key = new crypto.X509Certificate(Buffer.from(bytesOf("leaf"))).publicKey;
+  const spki = key.export({ type: "spki", format: "der" });
+  const pin = crypto.createHash("sha256").update(spki).digest("base64");
+  assert.equal(publicKey.find("h3")[0].textContent, "Public key");
+  assert.match(publicKey.text(), /safe to share/);
+  assert.equal(publicKey.find("strong", "mono")[0].textContent, pin);
+  const [save, copy] = publicKey.find("button");
+  assert.equal(save.text(), "shop.test-public-key.pem");
+  save.click();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].type, "application/x-pem-file");
+  assert.equal(await saved[0].text(), key.export({ type: "spki", format: "pem" }));
+  assert.equal(copy.textContent, "Copy pin");
+  await copy.listeners.click();
+  assert.deepEqual(copied, [pin]);
+  assert.equal(copy.textContent, "Copied");
   assert.equal(chain.find("h3")[0].textContent, "Chain");
   const status = chain.find("span", "pill")[0];
   assert.equal(status.textContent, "Complete");
@@ -185,7 +214,8 @@ await drop(file("shop.test.crt", "leaf"));
 assert.ok(shown());
 assert.equal($("inspect-chip-name").textContent, "shop.test.crt");
 assert.equal($("inspect-chip-info").textContent, "1 certificate");
-assert.equal(cards().length, 1, "no chain card for one certificate");
+assert.equal(cards().length, 2, "no chain card for one certificate");
+assert.equal(cards()[1].find("h3")[0].textContent, "Public key");
 assert.equal(cards()[0].find("h2")[0].textContent, "shop.test");
 
 // Leaving the page forgets the certificate too.
