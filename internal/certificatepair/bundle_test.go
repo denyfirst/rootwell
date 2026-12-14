@@ -211,3 +211,68 @@ func TestBundleSeparateCertificatesAreNamedNotOffered(t *testing.T) {
 		}
 	}
 }
+
+// A private key offered with a certificate authority is refused by name:
+// Rootwell keeps the keys of the certificates websites use, never one that
+// can sign for any name. The authority's certificate alone is still kept.
+func TestBundleAuthorityKeyIsNamed(t *testing.T) {
+	rp, rk, _ := ed25519.GenerateKey(rand.Reader)
+	lp, lk, _ := ed25519.GenerateKey(rand.Reader)
+	_, sk, _ := ed25519.GenerateKey(rand.Reader)
+	rt := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "Synthetic authority"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	root, err := x509.CreateCertificate(rand.Reader, rt, rt, rp, rk)
+	if err != nil {
+		t.Fatal("fixture authority failed")
+	}
+	lt := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "site.rootwell.invalid"}, DNSNames: []string{"site.rootwell.invalid"}, NotBefore: rt.NotBefore, NotAfter: rt.NotAfter}
+	leaf, err := x509.CreateCertificate(rand.Reader, lt, rt, lp, rk)
+	if err != nil {
+		t.Fatal("fixture leaf failed")
+	}
+	ip, _, _ := ed25519.GenerateKey(rand.Reader)
+	it := &x509.Certificate{SerialNumber: big.NewInt(10), Subject: pkix.Name{CommonName: "Synthetic intermediate"}, NotBefore: rt.NotBefore, NotAfter: rt.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	intermediate, err := x509.CreateCertificate(rand.Reader, it, rt, ip, rk)
+	if err != nil {
+		t.Fatal("fixture intermediate failed")
+	}
+	pkcs8 := func(k ed25519.PrivateKey) []byte {
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatal("fixture key failed")
+		}
+		return der
+	}
+	authorityKey, leafKey, strayKey := pkcs8(rk), pkcs8(lk), pkcs8(sk)
+	defer clear(authorityKey)
+	defer clear(leafKey)
+	defer clear(strayKey)
+	for name, c := range map[string]struct{ input, key []byte }{
+		"the authority with its key":               {PublicPEM([][]byte{root}), authorityKey},
+		"the authority with a key of nothing here": {PublicPEM([][]byte{root}), strayKey},
+		"a chain with the authority's key":         {PublicPEM([][]byte{leaf, root}), authorityKey},
+		"two authorities with a key of neither":    {PublicPEM([][]byte{root, intermediate}), strayKey},
+		"two authorities with the upper one's key": {PublicPEM([][]byte{intermediate, root}), authorityKey},
+	} {
+		r, canonical, err := PrepareBundle(c.input, c.key, nil, "", "", "")
+		if !errors.Is(err, ErrAuthorityKey) || !errors.Is(err, ErrInvalid) || errors.Is(err, ErrSeparate) || len(canonical) != 0 || r.Fingerprint != "" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	// The same refusal when the authority is chosen by hand.
+	records, err := Analyze(root, nil, nil)
+	if err != nil || len(records) != 1 {
+		t.Fatal("fixture fingerprint")
+	}
+	if _, canonical, err := PrepareBundle(PublicPEM([][]byte{root}), authorityKey, nil, "", "", records[0].Fingerprint); !errors.Is(err, ErrAuthorityKey) || len(canonical) != 0 {
+		t.Fatalf("authority chosen by hand: %v", err)
+	}
+	// The authority alone, and a site's chain with the site's own key, are kept.
+	if r, _, err := PrepareBundle(PublicPEM([][]byte{root}), nil, nil, "", "", ""); err != nil || r.Fingerprint != records[0].Fingerprint || r.HasPrivateKey {
+		t.Fatalf("the authority alone: %v", err)
+	}
+	r, canonical, err := PrepareBundle(PublicPEM([][]byte{leaf, root}), leafKey, nil, "", "", "")
+	defer clear(canonical)
+	if err != nil || r.KeyStatus != "matched" || len(canonical) == 0 {
+		t.Fatalf("a site's chain with its own key: %v", err)
+	}
+}

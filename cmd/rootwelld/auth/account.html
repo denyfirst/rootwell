@@ -82,7 +82,7 @@
   </section>
   <section class="card" aria-labelledby="lost-heading">
     <div class="card-head"><h3 id="lost-heading">If you lose the phone and the codes</h3></div>
-    <div class="card-body"><p class="soft">On the server, <code>rootwelld setup-code</code> with your name makes a setup code. On the setup page it sets a new password and phone for this account.</p></div>
+    <div class="card-body stack"><p class="soft">This line, on the server, makes a setup link for this account. The link sets a new password and phone.</p><p class="meta mono" id="lost-line">cd /etc/rootwell &amp;&amp; sudo docker compose stop rootwell &amp;&amp; sudo docker compose run --rm maintenance setup-code /data /key/instance.key YOUR-NAME; sudo docker compose up -d rootwell</p></div>
   </section>
 </div>
 </div></main>

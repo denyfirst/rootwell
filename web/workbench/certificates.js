@@ -34,6 +34,7 @@
   };
   const wrongKeyPassword = "That password does not open the key.";
   const separate = "These files hold separate certificates. Rootwell keeps one certificate, with its own chain, at a time: add each one from its own file.";
+  const authorityKey = "This is a certificate authority (CA). Rootwell never keeps a CA's private key: it could sign a certificate for any website. Add the CA certificate alone, without its key.";
   // Refusals the server names, in the page's words.
   const refusals = {
     "renewal-waiting": "A renewal of this certificate is waiting already.",
@@ -59,6 +60,7 @@
       if (response.status === 409 && response.headers.get("X-Rootwell-Refusal") === "duplicate-certificate") throw new Plain("This certificate is already saved.");
       if (response.status === 422 && response.headers.get("X-Rootwell-Refusal") === "key-password-wrong") throw new Plain(wrongKeyPassword);
       if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "separate-certificates") throw new Plain(separate);
+      if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "authority-key") throw new Plain(authorityKey);
       const named = response.status === 409 && refusals[response.headers.get("X-Rootwell-Refusal")];
       if (named) throw new Plain(named);
       if (response.status === 409) void load();
@@ -265,14 +267,31 @@
   const sheetFacts = $("sheet-facts");
   const places = $("sheet-places");
   const placeInput = $("sheet-place");
+  const placeAdd = $("sheet-place-add");
   const owner = $("sheet-owner");
   const ownerSave = $("sheet-owner-save");
+  const editStatus = $("sheet-edit-status");
   const sheetStatus = $("sheet-status");
   const website = $("sheet-website");
   const sheetNote = $("sheet-note");
   const renewButton = $("sheet-renew");
   const downloadPanel = $("download-panel");
   const keyPanel = $("key-panel");
+  const sheetHead = $("sheet-head");
+  const sheetFoot = $("sheet-foot");
+
+  // Brings a section of the sheet whole into the space between its sticky
+  // head and foot. The foot wraps to two rows on a narrow sheet, so no fixed
+  // margin fits; a section taller than the space shows from its top.
+  function reveal(section) {
+    const space = 16;
+    const box = section.getBoundingClientRect();
+    const top = sheetHead.getBoundingClientRect().bottom + space;
+    const bottom = sheetFoot.getBoundingClientRect().top - space;
+    let by = Math.max(0, box.bottom - bottom);
+    if (box.top - by < top) by = box.top - top;
+    sheet.scrollTop += by;
+  }
 
   function say(target, kind, text) {
     if (!text) return target.replaceChildren();
@@ -355,7 +374,15 @@
     else {
       addKey = ui.el("button", "btn btn-secondary btn-sm gap-top", "Add the key");
       addKey.type = "button";
-      addKey.addEventListener("click", () => { downloadPanel.hidden = true; keyPanel.hidden = false; resetKeyPanel(); });
+      // The key panel sits below the edits: bring it into view and start at
+      // its file field, or the click looks like it did nothing.
+      addKey.addEventListener("click", () => {
+        downloadPanel.hidden = true;
+        keyPanel.hidden = false;
+        resetKeyPanel();
+        reveal(keyPanel);
+        keyFile.focus({ preventScroll: true });
+      });
     }
     const before = record.replaces && recordOf(record.replaces);
     const fingerprint = fact("Fingerprint", ui.shortFingerprint(record.fingerprint));
@@ -374,15 +401,17 @@
       !((record.dns_names || []).length || (record.ip_addresses || []).length);
     drawPlaces(record);
     if (!same || document.activeElement !== owner) owner.value = record.owner || "";
-    ownerSave.hidden = owner.value.trim() === (record.owner || "");
     const host = (record.dns_names || []).find((n) => !n.startsWith("*.")) || ((record.dns_names || [])[0] || "").replace(/^\*\./, "") || (record.ip_addresses || [])[0] || "";
     website.href = "/website-check" + (host ? "#" + encodeURIComponent(host) : "");
     website.hidden = !host;
     if (!same) {
       say(sheetStatus);
+      say(editStatus);
+      placeInput.value = "";
       downloadPanel.hidden = true;
       keyPanel.hidden = true;
     }
+    editButtons();
     sheet.hidden = false;
     sheetScrim.hidden = false;
     if (location.hash !== "#" + hashOf(record)) history.replaceState(null, "", "#" + hashOf(record));
@@ -443,21 +472,27 @@
   // Small edits: where it is used, and who looks after it. One at a time: a
   // second click while one is saving would carry the same list generation and
   // be refused as if someone else had changed the list.
+  // Their answer shows right under them, not at the foot of the sheet.
   let editing = false;
+  // Save and Add stay in sight; each is ready once there is something to save.
+  function editButtons() {
+    ownerSave.disabled = editing || !open || owner.value.trim() === (open.owner || "");
+    placeAdd.disabled = editing || !open || !placeInput.value.trim();
+  }
   async function edit(path, body, done) {
     if (!open || editing) return;
     editing = true;
-    ownerSave.disabled = true;
-    say(sheetStatus, "plain", "Saving…");
+    editButtons();
+    say(editStatus, "plain", "Saving…");
     try {
       await call(path, { fingerprint: open.fingerprint, expected_generation: generation, ...body }, "That change was not saved.");
       await load();
-      say(sheetStatus, "good", done);
+      say(editStatus, "good", done);
     } catch (failure) {
-      say(sheetStatus, "bad", failure instanceof Plain ? failure.message : "That change was not saved.");
+      say(editStatus, "bad", failure instanceof Plain ? failure.message : "That change was not saved.");
     } finally {
       editing = false;
-      ownerSave.disabled = false;
+      editButtons();
     }
   }
 
@@ -473,46 +508,61 @@
       return chip;
     });
     places.replaceChildren(...chips, placeInput);
-    placeInput.placeholder = chips.length ? "" : "Add a server or service, press Enter";
+    placeInput.placeholder = chips.length ? "Add another" : "Such as nginx on web-1";
   }
 
+  function addUsedOn() {
+    const place = placeInput.value.trim();
+    if (!place || !open || editing) return;
+    if ((open.locations || []).includes(place)) {
+      placeInput.value = "";
+      editButtons();
+      return say(editStatus, "plain", place + " is on the list already.");
+    }
+    placeInput.value = "";
+    return edit("/api/inventory/locations", { location: place }, "Added " + place + ".");
+  }
   placeInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const place = placeInput.value.trim();
-    if (!place || !open || editing) return;
-    if ((open.locations || []).includes(place)) { placeInput.value = ""; return; }
-    placeInput.value = "";
-    void edit("/api/inventory/locations", { location: place }, "Added " + place + ".");
+    void addUsedOn();
   });
-  owner.addEventListener("input", () => { ownerSave.hidden = !open || owner.value.trim() === (open.owner || ""); });
-  ownerSave.addEventListener("click", () => {
+  placeInput.addEventListener("input", editButtons);
+  placeAdd.addEventListener("click", addUsedOn);
+  owner.addEventListener("input", editButtons);
+  owner.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (!ownerSave.disabled) void saveOwner();
+  });
+  function saveOwner() {
     const value = owner.value.trim();
-    if (!open || value === (open.owner || "")) { ownerSave.hidden = true; return; }
+    if (!open || value === (open.owner || "")) return editButtons();
     return edit("/api/inventory/owner", { owner: value }, "Owner saved.");
-  });
+  }
+  ownerSave.addEventListener("click", saveOwner);
 
   // ── Download ───────────────────────────────────────────────────────────
 
   const downloadChoices = $("download-choices");
   const downloadSecret = $("download-secret");
   const keyPassword = $("download-key-password");
-  const generate = $("download-generate");
-  const copy = $("download-copy");
-  const note = $("download-note");
   const downloadGo = $("download-go");
   const downloadName = $("download-go-name");
   const olderField = $("download-older-field");
   const older = $("download-older");
   let downloadOptions = [];
+  // A message about the last download no longer holds once the password
+  // changes: it would seem to name the new one.
+  const downloadPassword = ui.newPassword({
+    field: keyPassword, again: $("download-key-password-again"), againField: $("download-again-field"),
+    generate: $("download-generate"), copy: $("download-copy"), note: $("download-note"),
+    changed: () => say(sheetStatus),
+  });
 
   function resetDownload() {
     older.checked = false;
-    keyPassword.value = "";
-    keyPassword.type = "password";
-    note.hidden = true;
-    copy.hidden = true;
-    generate.hidden = false;
+    downloadPassword.reset();
   }
 
   function downloadChoice() {
@@ -559,7 +609,7 @@
     say(sheetStatus);
     downloadPanel.hidden = false;
     updateDownload();
-    downloadPanel.scrollIntoView({ block: "nearest" });
+    reveal(downloadPanel);
   }
 
   async function download() {
@@ -568,7 +618,8 @@
     const body = { fingerprint: open.fingerprint, expected_generation: generation, pair: false, ...choice.body };
     if (choice.older && older.checked) body.older_windows = true;
     if (choice.secret) {
-      if (!ui.isStrongPassword(keyPassword.value)) return say(sheetStatus, "bad", "Use 20 to 128 letters, digits or symbols for the key file, or press Generate.");
+      const problem = downloadPassword.problem(true);
+      if (problem) return say(sheetStatus, "bad", problem);
       const bytes = encoder.encode(keyPassword.value);
       body.output_password = base64(bytes);
       bytes.fill(0);
@@ -593,29 +644,6 @@
 
   $("sheet-download").addEventListener("click", openDownload);
   downloadGo.addEventListener("click", download);
-  generate.addEventListener("click", () => {
-    keyPassword.value = ui.strongPassword();
-    keyPassword.type = "text";
-    const canCopy = !!(navigator.clipboard && navigator.clipboard.writeText);
-    copy.hidden = !canCopy;
-    generate.hidden = canCopy;
-    note.hidden = false;
-  });
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(keyPassword.value);
-      copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
-    } catch {
-      copy.hidden = true;
-      generate.hidden = false;
-    }
-  });
-  keyPassword.addEventListener("input", () => {
-    copy.hidden = true;
-    generate.hidden = false;
-    if (!keyPassword.value) { keyPassword.type = "password"; note.hidden = true; }
-  });
 
   // ── A key for a saved certificate ──────────────────────────────────────
 

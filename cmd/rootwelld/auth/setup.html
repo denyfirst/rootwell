@@ -28,7 +28,7 @@
         <div class="field"><label for="confirm">Password again</label><input class="input" id="confirm" type="password" autocomplete="new-password" minlength="15" required></div>
         <button class="btn btn-block" type="submit">Continue</button>
       </form>
-      <details class="more">
+      <details class="more" id="setup-more">
         <summary>No link, or it ran out?</summary>
         <p class="meta">On the server, this line makes a new link and prints it:</p>
         <p class="meta mono">cd /etc/rootwell &amp;&amp; sudo docker compose stop rootwell &amp;&amp; sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell</p>

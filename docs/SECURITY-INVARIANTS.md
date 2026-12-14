@@ -1925,7 +1925,11 @@ belongs to another certificate is not saved; Save revalidates on the server.
 Errors are fixed messages, never server or file text. A key password that
 does not open the key gets 422 with `X-Rootwell-Refusal: key-password-wrong`,
 apart from a key that still needs one, so the page says the password is
-wrong; the password field goes once the key opened or needs none.
+wrong; the password field goes once the key opened or needs none. A key
+offered with a certificate authority, on adding or later, gets 400 with
+`X-Rootwell-Refusal: authority-key`, so the page says a CA's key is never
+kept and the CA certificate can be added alone (ADR 0096); what is refused
+is unchanged.
 Key/bundle/notes/trust
 are never auto-transferred to another page; key/PFX conversion needs explicit
 file selection in Convert. No CA/network/production claim follows.
@@ -1935,6 +1939,8 @@ Guarded by `TestAKeyAddedLaterIsCheckedFirstAndNeverReplaced`,
 `TestKeyAttachmentRequestModesAreStrict`,
 `TestLinuxAKeyAddedLaterIsCheckedAndNeverReplaced`,
 `TestLinuxAWrongKeyPasswordIsNamed`,
+`TestBundleAuthorityKeyIsNamed`,
+`TestLinuxAuthorityKeysAreRefusedByName`,
 `TestEncryptedKeyPairRequiresCorrectPassword`, and
 `scripts/test-certificates.mjs`.
 
@@ -2191,6 +2197,8 @@ exact displayed generation and fingerprint, and a final check that the same
 signed-in session is still there. Only an encrypted PKCS#8 key, alone or with
 the certificate in an unencrypted ZIP, is exposed here; there is no plaintext
 custody export or reveal. The output password must meet the export policy.
+A password typed by hand, here and on Convert, stays hidden and is typed
+twice; only a generated one is shown, to be copied.
 The Certificates page checks each selection before Save and
 forgets it on leaving the page. Untrusted parser, network and file error text
 is never rendered. Copies of the data directory, compromised hosts and runtime

@@ -289,7 +289,7 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(in.Code)
 	switch err := g.accounts.CheckSetup(code, name); {
 	case errors.Is(err, accountstore.ErrRefused):
-		http.Error(w, "That setup code does not work for this name. Make a new one on the server with rootwelld setup-code.", http.StatusUnauthorized)
+		http.Error(w, "That setup code does not work, or it has run out. Make a new setup link on the server.", http.StatusUnauthorized)
 		return
 	case err != nil:
 		g.refund(keys...)
@@ -377,7 +377,7 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, accountstore.ErrRefused):
 		g.end(w, id)
-		http.Error(w, "That setup code no longer works. Make a new one on the server with rootwelld setup-code.", http.StatusConflict)
+		http.Error(w, "That setup code no longer works. Make a new setup link on the server.", http.StatusConflict)
 		return
 	case err != nil:
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)

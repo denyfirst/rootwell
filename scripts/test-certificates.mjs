@@ -54,7 +54,7 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // the page's code dialog does when Rootwell asks for one.
 // waiting: requests whose key Rootwell keeps. plan: what the next check says
 // a save would do (finish a request, renew or replace a saved certificate).
-const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, fresh: true, freshAnswer: true, freshAsked: 0 };
+const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, fresh: true, freshAnswer: true, freshAsked: 0 };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
 function parse(body) {
@@ -131,6 +131,7 @@ async function fetch(url, options) {
     }
     default: {
       if (api.separate) return reply(400, "These files hold separate certificates.", { "X-Rootwell-Refusal": "separate-certificates" });
+      if (api.authority) return reply(400, "This is a certificate authority.", { "X-Rootwell-Refusal": "authority-key" });
       const { chosen, certificates, toRecord } = parse(body);
       if (api.selection && !body.primary_fingerprint) return reply(200, listing(certificates.map(toRecord)), { "X-Rootwell-Selection": "required" });
       const status = keyStatus(chosen, body);
@@ -161,7 +162,7 @@ async function fetch(url, options) {
 class Node {
   constructor(tag) {
     Object.assign(this, { tag, children: [], textContent: "", className: "", attributes: {}, hidden: false, disabled: false, value: "",
-      type: "", checked: false, name: "", placeholder: "", files: null, listeners: {}, download: "", href: "", title: "", id: "", style: {} });
+      type: "", checked: false, name: "", placeholder: "", files: null, listeners: {}, download: "", href: "", title: "", id: "", style: {}, scrollTop: 0 });
     this.classList = { add: (c) => { this.className = (this.className + " " + c).trim(); }, remove() {} };
   }
   appendChild(child) { this.children.push(child); return child; }
@@ -170,7 +171,7 @@ class Node {
   addEventListener(name, fn) { this.listeners[name] = fn; }
   focus() {}
   remove() {}
-  scrollIntoView() {}
+  getBoundingClientRect() { return this.rect || { top: 0, bottom: 0 }; }
   click() { if (this.tag === "a" && this.download) downloads.push({ name: this.download, blob: lastBlob }); else this.listeners.click?.(); }
   all() { return [this, ...this.children.flatMap((c) => c.all())]; }
   querySelector(selector) { return selector === "input:checked" ? this.all().find((n) => n.tag === "input" && n.checked) || null : this.all().find((n) => n.tag === selector) || null; }
@@ -210,6 +211,7 @@ const rowText = (r) => r.children[0].text();
 const go = async (record) => { location_.hash = "#" + record.fingerprint.replace(/:/g, "").toLowerCase(); win.listeners.hashchange(); await settle(); };
 const lastRequest = (url) => api.requests.filter((r) => r.url === url).at(-1);
 const status = () => $("sheet-status").text();
+const editStatus = () => $("sheet-edit-status").text();
 
 // An empty list invites the first certificate.
 load(uiSource, "ui.js");
@@ -251,19 +253,42 @@ assert.equal($("sheet-chain").text(), "shop.test This certificate 80 days left S
 assert.deepEqual($("sheet-chain").children.map((n) => n.className), ["link ok", "link gap"], "an issuer not saved is a quiet gap, not an error");
 assert.equal($("sheet-website").href, "/website-check#shop.test");
 assert.equal($("sheet-owner").value, "Web team");
+// Save and Add are always in sight, ready once there is something to save;
+// their answer shows right under them.
+assert.equal($("sheet-owner-save").hidden, false, "Save is in sight before anything is typed");
+assert.equal($("sheet-owner-save").disabled, true, "an unchanged owner has nothing to save");
+assert.equal($("sheet-place-add").hidden, false, "Add is in sight before anything is typed");
+assert.equal($("sheet-place-add").disabled, true, "an empty place has nothing to add");
+assert.equal($("sheet-place").placeholder, "Add another");
 $("sheet-owner").value = "Platform team";
 $("sheet-owner").listeners.input();
-assert.equal($("sheet-owner-save").hidden, false);
+assert.equal($("sheet-owner-save").disabled, false);
 await $("sheet-owner-save").listeners.click();
 await settle();
 assert.deepEqual(lastRequest("/api/inventory/owner").body, { fingerprint: shop.fingerprint, expected_generation: 2, owner: "Platform team" });
-assert.match(status(), /Owner saved/);
-assert.equal($("sheet-owner-save").hidden, true);
+assert.match(editStatus(), /Owner saved/);
+assert.equal(status(), "", "the answer is not at the foot of the sheet");
+assert.equal($("sheet-owner-save").disabled, true, "nothing left to save");
 $("sheet-place").value = "IIS on win-2";
-$("sheet-place").listeners.keydown({ key: "Enter", preventDefault() {} });
+$("sheet-place").listeners.input();
+assert.equal($("sheet-place-add").disabled, false);
+await $("sheet-place-add").listeners.click();
 await settle();
 assert.deepEqual(lastRequest("/api/inventory/locations").body, { fingerprint: shop.fingerprint, expected_generation: 3, location: "IIS on win-2" });
 assert.deepEqual($("sheet-places").children.filter((n) => n.className === "chip").map((n) => n.textContent), ["nginx on web-1", "IIS on win-2"]);
+assert.match(editStatus(), /Added IIS on win-2/);
+assert.equal($("sheet-place-add").disabled, true, "the field is empty again");
+// Enter does what Add does; a place on the list already is named, not sent.
+const placeSaves = () => api.requests.filter((r) => r.url === "/api/inventory/locations").length;
+const placeSavesBefore = placeSaves();
+$("sheet-place").value = "IIS on win-2";
+$("sheet-place").listeners.input();
+$("sheet-place").listeners.keydown({ key: "Enter", preventDefault() {} });
+await settle();
+assert.equal(placeSaves(), placeSavesBefore, "a place on the list already is not sent");
+assert.match(editStatus(), /IIS on win-2 is on the list already/);
+assert.equal($("sheet-place").value, "");
+assert.equal($("sheet-place-add").disabled, true);
 await $("sheet-places").children[0].children[0].listeners.click();
 await settle();
 assert.deepEqual(lastRequest("/api/inventory/locations/change").body, { fingerprint: shop.fingerprint, expected_generation: 4, old_location: "nginx on web-1", action: "remove" });
@@ -284,19 +309,35 @@ await $("sheet-owner-save").listeners.click();
 await firstSave;
 await settle();
 assert.equal(ownerSaves(), ownerSavesBefore + 1, "a double click saves the owner once");
-assert.match(status(), /Owner saved/);
-assert.equal($("sheet-owner-save").disabled, false);
+assert.match(editStatus(), /Owner saved/);
+assert.equal($("sheet-owner-save").disabled, true, "the saved owner leaves nothing to save");
+assert.equal($("sheet-place-add").disabled, false, "the place typed meanwhile can be added");
 $("sheet-place").value = "";
-// An owner that has not changed is not sent again.
+$("sheet-place").listeners.input();
+// An owner that has not changed is not sent again, even by a stray click.
 $("sheet-owner-save").listeners.click();
 await settle();
 assert.equal(ownerSaves(), ownerSavesBefore + 1, "an unchanged owner is not sent");
-assert.equal($("sheet-owner-save").hidden, true);
-assert.match(status(), /Owner saved/);
+assert.equal($("sheet-owner-save").disabled, true);
+assert.match(editStatus(), /Owner saved/);
+// Enter in the owner field saves it, as the button does.
+$("sheet-owner").value = "Ops team 2";
+$("sheet-owner").listeners.input();
+$("sheet-owner").listeners.keydown({ key: "Enter", preventDefault() {} });
+await settle();
+assert.equal(ownerSaves(), ownerSavesBefore + 2, "Enter saves the owner");
+assert.deepEqual(lastRequest("/api/inventory/owner").body.owner, "Ops team 2");
 
 // Downloads: the certificate plainly; the key locked with its own password, and
 // only after a code from the phone in the last ten minutes.
+// Download opens its panel whole above the sheet's foot.
+$("sheet-head").rect = { top: 0, bottom: 73 };
+$("sheet-foot").rect = { top: 767, bottom: 900 };
+$("download-panel").rect = { top: 500, bottom: 900 };
+$("sheet").scrollTop = 0;
 $("sheet-download").listeners.click();
+assert.equal($("sheet").scrollTop, 900 - (767 - 16), "the download panel clears the sheet's foot");
+$("download-panel").rect = null;
 // With a key, the server's own downloads come first.
 assert.deepEqual($("download-choices").children.map((c) => c.children[1].textContent), ["For nginx and Apache", "For Windows and IIS", "Certificate", "Full chain", "Key only"]);
 assert.equal($("download-choices").children[0].children[0].checked, true);
@@ -309,7 +350,7 @@ choose($("download-choices"), "certificate");
 assert.equal($("download-secret").hidden, true);
 await $("download-go").listeners.click();
 await settle();
-assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 6, pair: false });
+assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 7, pair: false });
 assert.equal(downloads.at(-1).name, "shop.test.pem");
 choose($("download-choices"), "pair");
 assert.equal($("download-secret").hidden, false);
@@ -331,7 +372,7 @@ api.freshAnswer = true;
 await $("download-go").listeners.click();
 await settle();
 assert.equal(api.freshAsked, 2);
-assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 6, pair: true,
+assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 7, pair: true,
   output_password: Buffer.from(keyPassword).toString("base64") });
 assert.equal(downloads.at(-1).name, "shop.test.zip");
 assert.equal(downloads.at(-1).blob.type, "application/zip");
@@ -342,19 +383,64 @@ assert.equal($("download-go-name").textContent, "Download shop.test.pfx");
 $("download-older").checked = true;
 await $("download-go").listeners.click();
 await settle();
-assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 6, pair: false, pfx: true,
+assert.deepEqual(lastRequest("/api/certificates/download").body, { fingerprint: shop.fingerprint, expected_generation: 7, pair: false, pfx: true,
   older_windows: true, output_password: Buffer.from(keyPassword).toString("base64") });
 assert.equal(downloads.at(-1).name, "shop.test.pfx");
 assert.equal(downloads.at(-1).blob.type, "application/x-pkcs12");
 choose($("download-choices"), "pair");
 assert.equal($("download-older-field").hidden, true, "the older-Windows box is for a PFX only");
+// A password typed by hand stays hidden and is typed twice; changing it drops
+// the message about the download made with the one before.
+assert.match(status(), /Downloaded shop\.test\.pfx/);
+assert.equal($("download-again-field").hidden, true, "a made password is not typed twice");
+$("download-key-password").value = "My-Own-Strong-Password-2026";
+$("download-key-password").listeners.input();
+assert.equal(status(), "", "Downloaded no longer shows beside another password");
+assert.equal($("download-key-password").type, "password");
+assert.equal($("download-again-field").hidden, false);
+const downloadsTyped = downloads.length;
+await $("download-go").listeners.click();
+await settle();
+assert.match(status(), /Type the password again/);
+$("download-key-password-again").value = "My-Own-Strong-Password-2025";
+$("download-key-password-again").listeners.input();
+await $("download-go").listeners.click();
+await settle();
+assert.match(status(), /two passwords differ/);
+assert.equal(downloads.length, downloadsTyped, "nothing is made with a password typed differently twice");
+$("download-key-password-again").value = "My-Own-Strong-Password-2026";
+$("download-key-password-again").listeners.input();
+await $("download-go").listeners.click();
+await settle();
+assert.equal(lastRequest("/api/certificates/download").body.output_password, Buffer.from("My-Own-Strong-Password-2026").toString("base64"));
+assert.equal(downloads.length, downloadsTyped + 1);
 
-// A certificate without a key: the key is checked, then saved.
+// A certificate without a key: the key is checked, then saved. Add the key
+// brings its whole panel between the sticky head and a two-row foot, as Edge
+// measured them, and starts at the file field without scrolling again.
 const mail = api.records[1];
 await go(mail);
 assert.match($("sheet-facts").text(), /Private key Not saved Add the key/);
+let keyFileFocus = null;
+$("key-file").focus = (options) => { keyFileFocus = options || {}; };
+$("sheet-head").rect = { top: 0, bottom: 73 };
+$("sheet-foot").rect = { top: 767, bottom: 900 };
+$("key-panel").rect = { top: 611, bottom: 812 };
+$("sheet").scrollTop = 100;
 $("sheet-facts").children[0].children[2].listeners.click();
 assert.equal($("key-panel").hidden, false);
+assert.equal($("sheet").scrollTop, 100 + 812 - (767 - 16), "the panel's foot clears the sheet's foot");
+assert.deepEqual(keyFileFocus, { preventScroll: true }, "the key file field has the focus");
+// A panel taller than the space shows from its top, under the head.
+$("key-panel").rect = { top: 600, bottom: 1400 };
+$("sheet").scrollTop = 0;
+$("sheet-facts").children[0].children[2].listeners.click();
+assert.equal($("sheet").scrollTop, 600 - (73 + 16), "a tall panel starts under the head");
+// One already in sight stays where it is.
+$("key-panel").rect = { top: 200, bottom: 400 };
+$("sheet-facts").children[0].children[2].listeners.click();
+assert.equal($("sheet").scrollTop, 600 - (73 + 16), "a panel in sight does not move");
+$("key-panel").rect = null;
 $("key-file").files = [new File(["synthetic-mismatch key"], "wrong.key")];
 await $("key-save").listeners.click();
 await settle();
@@ -528,6 +614,15 @@ assert.match($("add-status").text(), /hold separate certificates. Rootwell keeps
 assert.equal($("add-pick").hidden, true);
 assert.equal($("add-save").disabled, true);
 api.separate = false;
+$("add-close").listeners.click();
+// A certificate authority with its key is refused by name: Rootwell never
+// keeps a key that can sign for any website.
+api.authority = true;
+await dropAdd(new File([bytesOf("issuer")], "ca.crt"));
+assert.match($("add-status").text(), /This is a certificate authority \(CA\)\. Rootwell never keeps a CA's private key: it could sign a certificate for any website\. Add the CA certificate alone, without its key\./);
+assert.doesNotMatch($("add-status").text(), /could not read these files/);
+assert.equal($("add-save").disabled, true);
+api.authority = false;
 $("add-close").listeners.click();
 
 // A PFX opens with its password; its key travels locked.

@@ -474,3 +474,51 @@ func TestLinuxSeparateCertificatesAreNamed(t *testing.T) {
 		t.Fatalf("a malformed file: %d %q", w.code, w.header.Get("X-Rootwell-Refusal"))
 	}
 }
+
+// A certificate authority offered with its private key is refused by name, on
+// both the add and the add-a-key paths, so the page can say why rather than
+// call the files unreadable. The authority alone is still saved.
+func TestLinuxAuthorityKeysAreRefusedByName(t *testing.T) {
+	_, cookie, e := readyGate(t)
+	pub, k, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "Synthetic authority"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	authority, err := x509.CreateCertificate(rand.Reader, template, template, pub, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	record, canonical, err := certificatepair.Prepare(authority, nil, nil, "", "")
+	clear(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for route, input := range map[string]map[string]any{
+		"/api/certificates/check": {"certificate": authority, "private_key": key, "expected_generation": 1},
+		"/api/certificates/save":  {"certificate": authority, "private_key": key, "expected_generation": 1, "fingerprint": record.Fingerprint},
+	} {
+		w := post(t, e, cookie, route, input)
+		if w.code != http.StatusBadRequest || w.header.Get("X-Rootwell-Refusal") != "authority-key" || !bytes.Contains(w.body, []byte("certificate authority")) {
+			t.Fatalf("%s with the authority's key: %d %q %s", route, w.code, w.header.Get("X-Rootwell-Refusal"), w.body)
+		}
+	}
+	if w := post(t, e, cookie, "/api/certificates/save", map[string]any{"certificate": authority, "expected_generation": 1, "fingerprint": record.Fingerprint}); w.code != 201 {
+		t.Fatalf("the authority alone: %d %s", w.code, w.body)
+	}
+	for _, route := range []string{"/api/certificates/key/check", "/api/certificates/key/save"} {
+		w := post(t, e, cookie, route, map[string]any{"fingerprint": record.Fingerprint, "private_key": key, "expected_generation": 2})
+		if w.code != http.StatusBadRequest || w.header.Get("X-Rootwell-Refusal") != "authority-key" {
+			t.Fatalf("%s for the saved authority: %d %q %s", route, w.code, w.header.Get("X-Rootwell-Refusal"), w.body)
+		}
+	}
+	if out := listCertificates(t, e.g, cookie); out.Generation != 2 || len(out.Records) != 1 || out.Records[0].HasPrivateKey {
+		t.Fatalf("after the refusals: %+v", out)
+	}
+}

@@ -344,7 +344,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .input:focus, .select:focus { outline: none; border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
 .input::placeholder { color: var(--ink-faint); }
 .input-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.input-row .input { flex: 1 1 12rem; min-width: 0; }
+.input-row .input, .input-row .chips { flex: 1 1 12rem; min-width: 0; }
 /* A file field: the button wears the secondary look, the chosen name sits beside it. */
 .input[type="file"] { display: flex; align-items: center; min-height: 0; padding: 0; color: var(--ink-soft); background: none; border: 0; border-radius: 0; font-size: var(--fs-14); }
 .input[type="file"]:focus { box-shadow: none; }
@@ -417,11 +417,13 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
   position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); overflow-y: auto;
   background: var(--card); border-left: 1px solid var(--rule); box-shadow: var(--shadow-lg);
 }
-.sheet-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--card); border-bottom: 1px solid var(--rule); }
+/* The sticky head and foot stack above the body, so a positioned lifetime bar
+   scrolling under them never paints over the pill or the buttons. */
+.sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--card); border-bottom: 1px solid var(--rule); }
 .sheet-body { padding: var(--sp-5); }
 .sheet-section + .sheet-section { margin-top: var(--sp-6); }
 .sheet-section > .label { display: block; margin-bottom: var(--sp-3); }
-.sheet-foot { position: sticky; bottom: 0; display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); background: var(--card); border-top: 1px solid var(--rule); }
+.sheet-foot { position: sticky; bottom: 0; z-index: 1; display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); background: var(--card); border-top: 1px solid var(--rule); }
 .sheet-foot .btn { padding: 0 var(--sp-4); }
 .dialog {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
