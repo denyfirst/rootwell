@@ -170,7 +170,7 @@
       yes.appendChild(ui.el("span", "", "Saved"));
       key.appendChild(yes);
     } else {
-      key.appendChild(ui.el("span", "row-cell", record.has_private_key ? "Does not match" : "Not saved"));
+      key.appendChild(ui.el("span", "row-cell", record.has_private_key ? "Does not match" : record.authority ? "Never kept" : "Not saved"));
     }
     link.appendChild(key);
     const chevron = ui.el("span", "chevron");
@@ -369,14 +369,18 @@
     sheetNames.replaceChildren(...(covered.length ? covered : ["No names in the certificate"]).map((n) => ui.el("span", "", n)));
     drawChain(record, now);
     let keyText = "Not saved";
-    let addKey = null;
+    let keyMore = null;
     if (record.has_private_key) keyText = record.key_status === "matched" ? "Saved" : "Saved, but it does not match";
-    else {
-      addKey = ui.el("button", "btn btn-secondary btn-sm gap-top", "Add the key");
-      addKey.type = "button";
+    else if (record.authority) {
+      // A key that can sign for any name is never kept: no button offers it.
+      keyText = "Never kept for a certificate authority";
+      keyMore = ui.el("p", "meta", "It could sign a certificate for any website.");
+    } else {
+      keyMore = ui.el("button", "btn btn-secondary btn-sm gap-top", "Add the key");
+      keyMore.type = "button";
       // The key panel sits below the edits: bring it into view and start at
       // its file field, or the click looks like it did nothing.
-      addKey.addEventListener("click", () => {
+      keyMore.addEventListener("click", () => {
         downloadPanel.hidden = true;
         keyPanel.hidden = false;
         resetKeyPanel();
@@ -389,7 +393,7 @@
     fingerprint.strong.className = "mono";
     fingerprint.block.title = record.fingerprint;
     sheetFacts.replaceChildren(
-      fact("Private key", keyText, addKey).block,
+      fact("Private key", keyText, keyMore).block,
       fact("Key type", record.key_type || "\u2014").block,
       fingerprint.block,
       fact("Added", record.imported_at ? ui.formatDate(record.imported_at) : "—").block,

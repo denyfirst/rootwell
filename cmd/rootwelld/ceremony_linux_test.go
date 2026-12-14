@@ -117,6 +117,11 @@ func TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode(t *testing.T) {
 	if err != nil || strings.Count(output.String(), recovery) != 1 {
 		t.Fatal("init did not print the key file's recovery code once")
 	}
+	// Two codes show at the end of an install: the recovery code says it is
+	// not the setup code, before it is shown.
+	if label := strings.Index(output.String(), "not the setup code and never goes in a browser"); label < 0 || label > strings.Index(output.String(), recovery) {
+		t.Fatalf("the recovery code is not told apart from the setup code: %q", output.String())
+	}
 	code := printedSetupCode(t, output.String())
 	accounts, done := openAccounts(t, data, keyFile)
 	if exists, err := accounts.Exists(); err != nil || exists {

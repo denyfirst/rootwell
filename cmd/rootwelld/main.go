@@ -173,7 +173,7 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 	if err != nil {
 		return errors.New("an instance key could not be made")
 	}
-	message := fmt.Sprintf("Instance key recovery code (shown only here). It rebuilds the key file %s if that file is lost; without both, every saved certificate and key is lost. Keep it apart from this host and from backups:\n\n  %s\n\nType SAVED and press Enter once it is written down: ", keyFile, recovery)
+	message := fmt.Sprintf("Instance key recovery code (shown only here). It is not the setup code and never goes in a browser: it rebuilds the key file %s if that file is lost; without both, every saved certificate and key is lost. Keep it apart from this host and from backups:\n\n  %s\n\nType SAVED and press Enter once it is written down: ", keyFile, recovery)
 	if _, err := io.WriteString(output, message); err != nil {
 		return errors.New("the recovery code could not be shown; nothing was created")
 	}
@@ -212,14 +212,16 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 
 // showSetupCode prints a setup code as a link that fills it in, and what to do
 // with it. The code rides in the link's fragment, which browsers never send,
-// so it reaches no request line or log.
+// so it reaches no request line or log. The link is the last line, under the
+// one thing to do with it: the bare code above it is only for /setup at
+// another address, and says so, so that nobody types one code for another.
 func showSetupCode(out io.Writer, code string, until time.Time, name string) error {
 	with, fragment := "a name and a password", "code="+code
 	if name != "" {
 		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
 	}
-	_, err := fmt.Fprintf(out, "Setup link (works once, until %s UTC):\n\n  https://%s/setup#%s\n\nWith rootwelld running, open it and choose %s. On another address of Rootwell, open /setup there and enter the code instead:\n\n  %s\n\nIf the time runs out, make a new one: the setup page shows the line, under “No link, or it ran out?”.\n",
-		until.UTC().Format("2006-01-02 15:04"), localHost, fragment, with, code)
+	_, err := fmt.Fprintf(out, "Setup code (works once, until %s UTC). The link below fills it in, so there is nothing to type. Type it only on /setup at another address of Rootwell:\n\n  %s\n\nIf the time runs out, the setup page shows how to make a new one, under “No link, or it ran out?”.\n\nOpen this link in your browser once Rootwell runs, and choose %s:\n\n  https://%s/setup#%s\n",
+		until.UTC().Format("2006-01-02 15:04"), code, with, localHost, fragment)
 	if err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")
 	}

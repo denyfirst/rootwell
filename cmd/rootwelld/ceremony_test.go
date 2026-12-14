@@ -40,8 +40,8 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 			t.Fatalf("display failure leaked the code: %v", err)
 		}
 		var output bytes.Buffer
-		// The code shows twice: inside the link, after the #, and on its own
-		// for a browser that reaches Rootwell at another address.
+		// The code shows twice: on its own for a browser that reaches
+		// Rootwell at another address, and inside the link, after the #.
 		link := "\n  https://localhost:4180/setup#code=" + code
 		if name != "" {
 			link += "&name=" + name
@@ -52,6 +52,20 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 		}
 		if name != "" && !strings.Contains(output.String(), "a new password for "+name) {
 			t.Fatal("a reset code does not say which account it replaces")
+		}
+		// The link is the last line, right under what to do with it; the bare
+		// code comes before it and says it is not to be typed here.
+		text := strings.TrimRight(output.String(), "\n")
+		lines := strings.Split(text, "\n")
+		if last := lines[len(lines)-1]; last != strings.TrimPrefix(link, "\n") {
+			t.Fatalf("the last line is not the link: %q", last)
+		}
+		open := strings.Index(text, "Open this link in your browser")
+		if open < 0 || strings.Index(text, "\n  "+code+"\n") > open || strings.LastIndex(text, link) < open {
+			t.Fatalf("the bare code does not come before the link's one instruction: %q", text)
+		}
+		if !strings.Contains(text, "nothing to type") || !strings.Contains(text, "only on /setup at another address") {
+			t.Fatalf("the bare code does not say when it is typed: %q", text)
 		}
 	}
 }

@@ -281,14 +281,15 @@ To start, on your own computer:
 
 2. Browsers warn about Rootwell's pages until they trust its own
    certificate authority. Download https://localhost:4180/rootwell-ca.pem,
-   check that its fingerprint is
+   check that its fingerprint is this one (compare it; nothing to type)
 
      ${fingerprint}
 
    and trust it (docs/RECOVERY.md).
 
-3. Open the setup link below and choose a name and a password. No link, or
-   it ran out? This line, on this server, makes a new one:
+3. Open the setup link, the last line below, in your browser and choose a
+   name and a password. No link, or it ran out? This line, on this server,
+   makes a new one:
 
      ${newlink}
 

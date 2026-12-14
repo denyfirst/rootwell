@@ -76,6 +76,9 @@ type inventoryItem struct {
 	Replaces        string `json:"replaces,omitempty"`
 	Renews          string `json:"renews,omitempty"`
 	FinishesRequest bool   `json:"finishes_request,omitempty"`
+	// Authority says the certificate is a certificate authority's: the page
+	// offers no key for it, since Rootwell never keeps one (ADR 0096).
+	Authority bool `json:"authority,omitempty"`
 }
 
 // requestItem is a request waiting for its certificate, as the page shows it.
@@ -563,13 +566,16 @@ type chainLink struct {
 }
 
 // certificateFacts reads what a page shows beside a saved certificate from
-// its own public certificates: its IP names, its key type and its issuers.
-func certificateFacts(r publicinventory.Record) (ips []string, keyType string, chain []chainLink) {
+// its own public certificates: its IP names, its key type, its issuers and
+// whether it is a certificate authority, whose key Rootwell never keeps
+// (ADR 0096).
+func certificateFacts(r publicinventory.Record) (ips []string, keyType string, chain []chainLink, authority bool) {
 	ips, chain = []string{}, []chainLink{}
 	c, err := x509.ParseCertificate(r.DER)
 	if err != nil {
-		return ips, "", chain
+		return ips, "", chain, false
 	}
+	authority = c.IsCA
 	for _, ip := range c.IPAddresses {
 		ips = append(ips, ip.String())
 	}
@@ -582,7 +588,7 @@ func certificateFacts(r publicinventory.Record) (ips []string, keyType string, c
 		chain = append(chain, chainLink{Subject: issuer.Subject.String(), Issuer: issuer.Issuer.String(),
 			NotAfter: issuer.NotAfter.UTC().Format(time.RFC3339), Root: bytes.Equal(issuer.RawIssuer, issuer.RawSubject) && issuer.CheckSignatureFrom(issuer) == nil})
 	}
-	return ips, keyType, chain
+	return ips, keyType, chain, authority
 }
 
 // refusal answers 409 with a header that names the reason for the page.
@@ -594,9 +600,9 @@ func refusal(w http.ResponseWriter, reason, text string) {
 func inventoryItems(records []publicinventory.Record, now time.Time) []inventoryItem {
 	items := make([]inventoryItem, 0, len(records))
 	for _, r := range records {
-		ips, keyType, chain := certificateFacts(r)
+		ips, keyType, chain, authority := certificateFacts(r)
 		items = append(items, inventoryItem{Fingerprint: r.Fingerprint, Subject: r.Subject, Issuer: r.Issuer, DNSNames: append([]string{}, r.DNSNames...),
-			IPAddresses: ips, KeyType: keyType, Chain: chain,
+			IPAddresses: ips, KeyType: keyType, Chain: chain, Authority: authority,
 			NotBefore: r.NotBefore, NotAfter: r.NotAfter, Owner: r.Owner, Location: r.Location, Locations: append([]string{}, r.Locations...),
 			ImportGeneration: r.ImportGeneration, ImportedAt: r.ImportedAt, HasPrivateKey: r.HasPrivateKey, KeyStatus: r.KeyStatus, BundleCount: len(r.BundleDER), Expiry: publicinventory.ObserveExpiry(r, now),
 			ReplacedBy: r.ReplacedBy, ReplacedAt: r.ReplacedAt, Replaces: r.Replaces})

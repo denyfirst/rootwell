@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"math/big"
 	"net"
 	"slices"
@@ -59,15 +60,34 @@ func TestTheListShowsIPNamesKeyTypeAndIssuers(t *testing.T) {
 	}{{rsaKey.Public(), "RSA 2048"}, {ecKey.Public(), "ECDSA P-256"}, {edPub, "Ed25519"}} {
 		want := tc.want
 		leaf := mint("nas.lab", tc.key, issuer, issuerKey, false)
-		ips, keyType, chain := certificateFacts(publicinventory.Record{DER: leaf.Raw, IssuerDER: [][]byte{issuer.Raw, root.Raw}})
-		if keyType != want || !slices.Equal(ips, []string{"10.0.0.5", "fd00::5"}) || len(chain) != 2 ||
+		ips, keyType, chain, authority := certificateFacts(publicinventory.Record{DER: leaf.Raw, IssuerDER: [][]byte{issuer.Raw, root.Raw}})
+		if authority || keyType != want || !slices.Equal(ips, []string{"10.0.0.5", "fd00::5"}) || len(chain) != 2 ||
 			!strings.Contains(chain[0].Subject, "Lab Issuing CA") || chain[0].Root || !chain[1].Root || !strings.Contains(chain[1].Issuer, "Lab Root") {
 			t.Fatalf("%s: %v %q %+v", want, ips, keyType, chain)
 		}
 	}
+	// A certificate authority's own record says so: the page offers no key
+	// for it. Its issuers still show.
+	ips, keyType, chain, authority := certificateFacts(publicinventory.Record{DER: issuer.Raw, IssuerDER: [][]byte{root.Raw}})
+	if !authority || keyType != "ECDSA P-384" || len(ips) != 0 || len(chain) != 1 || !chain[0].Root {
+		t.Fatalf("an authority's record: %v %q %+v %v", ips, keyType, chain, authority)
+	}
+	// The list the page reads carries it, for an authority only.
+	leaf := mint("web.lab", ecKey.Public(), issuer, issuerKey, false)
+	listed, err := json.Marshal(inventoryItems([]publicinventory.Record{{DER: issuer.Raw}, {DER: leaf.Raw}}, now))
+	var read []map[string]any
+	if err == nil {
+		err = json.Unmarshal(listed, &read)
+	}
+	if err != nil || len(read) != 2 {
+		t.Fatalf("the list could not be read: %v %s", err, listed)
+	}
+	if _, leafMarked := read[1]["authority"]; read[0]["authority"] != true || leafMarked {
+		t.Fatalf("the list does not mark the authority alone: %s", listed)
+	}
 	// A record whose certificate cannot be read shows nothing, never a guess.
-	ips, keyType, chain := certificateFacts(publicinventory.Record{DER: []byte{0x30, 0x00}, IssuerDER: [][]byte{issuer.Raw}})
-	if len(ips) != 0 || keyType != "" || len(chain) != 0 || ips == nil || chain == nil {
+	ips, keyType, chain, authority = certificateFacts(publicinventory.Record{DER: []byte{0x30, 0x00}, IssuerDER: [][]byte{issuer.Raw}})
+	if authority || len(ips) != 0 || keyType != "" || len(chain) != 0 || ips == nil || chain == nil {
 		t.Fatal("an unreadable certificate produced facts")
 	}
 }

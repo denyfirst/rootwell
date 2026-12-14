@@ -29,6 +29,19 @@ for (const script of ["/wasm_exec.js", "/wasm-loader.js", "/ui.js", "/certificat
   assert.ok(html.includes(`<script src="${script}" defer></script>`), `certificates.html loads ${script}`);
 }
 assert.doesNotMatch(html, /style="|demo|example\.com/i, "no inline style and no demo material");
+// In a narrow window the menu is a sticky bar with a z-index: the scrim, the
+// sheet and the dialogs stack above it, or it covers the sheet's head and
+// takes clicks behind a dialog.
+{
+  const css = read("rootwell.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const layer = (selector) => {
+    const levels = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").map((s) => s.trim()).includes(selector))
+      .map((m) => /z-index:\s*(\d+)/.exec(m[2])).filter(Boolean).map((m) => Number(m[1]));
+    assert.ok(levels.length, selector + " has a z-index");
+    return Math.max(...levels);
+  };
+  for (const selector of [".scrim", ".sheet", ".dialog"]) assert.ok(layer(selector) > layer(".rail"), selector + " stacks above the narrow bar");
+}
 
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
 let started;
@@ -903,6 +916,25 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.equal($("sheet-website").href, "/website-check#10.0.0.5");
   assert.equal($("sheet-website").hidden, false);
   assert.match($("sheet-facts").text(), /Key type RSA 2048/);
+}
+
+// A certificate authority's key is never kept (ADR 0096): its row and its
+// sheet say so, and no button offers a key the server would refuse.
+{
+  api.records = [record(20, "Lab Issuing CA", 1500, { authority: true, dns_names: [] }), record(21, "plain.test", 90)];
+  for (const key of Object.keys(ids)) delete ids[key];
+  load(source, "certificates.js");
+  await settle();
+  const caRow = rows().find((r) => /Lab Issuing CA/.test(r.text()));
+  assert.match(caRow.text(), /Never kept$/);
+  assert.match(rows().find((r) => /plain\.test/.test(r.text())).text(), /Not saved$/);
+  await go(api.records[0]);
+  assert.match($("sheet-facts").text(), /^Private key Never kept for a certificate authority It could sign a certificate for any website\. Key type /);
+  const keyFact = $("sheet-facts").children[0];
+  assert.equal(keyFact.children.filter((n) => n.tag === "button").length, 0, "no Add the key for an authority");
+  assert.equal($("key-panel").hidden, true);
+  await go(api.records[1]);
+  assert.match($("sheet-facts").text(), /^Private key Not saved Add the key/);
 }
 
 console.log("Certificates lists, filters, edits, downloads, deletes and adds certificates through the inventory API.");

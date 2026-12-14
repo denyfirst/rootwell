@@ -75,7 +75,8 @@ ACME and delivery to servers come after the first one.
   changes.
 - What a user can do:
   - add certificates, a bundle, a key or a PFX, several files at once; a
-    certificate authority is kept without its key, and the page says so
+    certificate authority is kept without its key, and the page says so:
+    its row and its sheet say the key is never kept, with no Add the key
     ([ADR 0096](adr/0096-authority-keys-are-refused-by-name.md));
   - add a key later to a certificate saved without one;
   - renew one by hand: Renew makes a request for the same names with a new
