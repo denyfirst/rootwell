@@ -48,3 +48,15 @@ Each of these sabotages failed its intended test:
 - leaving out the header on check and save;
 - leaving out the header when a key is added later;
 - the page ignoring the header.
+
+## Later
+
+Added on 14 December 2026, after the retest of `v0.1.0-rc4`: a saved
+authority's sheet still offered "Add the key", a step the server always
+refuses. Each record the inventory API lists now carries `authority` when
+its certificate is a certificate authority's. The Certificates page then
+shows "Never kept" in the list and "Never kept for a certificate authority"
+in the sheet, with the reason, and no button. Nothing the server accepts or
+refuses changes. Evidence: `TestTheListShowsIPNamesKeyTypeAndIssuers` and
+the Certificates page test; showing the button for an authority again, or
+leaving `authority` out of the list, fails them.

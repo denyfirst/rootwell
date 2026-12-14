@@ -597,8 +597,12 @@ once one exists. With an account's name it works only for that name,
 replaces the account's password and phone, and removes its passkeys, since
 the device that holds them may be lost. The code is printed as a link,
 `https://localhost:4180/setup#code=...` (with `&name=` for an account's
-reset), and on its own. The code rides in the fragment, which browsers never
-send, so it reaches no request line or log; the setup page moves it into the
+reset), and on its own. The link is the last line, under the one thing to
+do with it; the code on its own comes before it and says it is typed only at
+another address, and the instance key's recovery code says it is not the
+setup code and never goes in a browser. The code rides in the fragment,
+which browsers never send, so it reaches no request line or log; the setup
+page moves it into the
 form and removes the fragment from the address bar and the history. Before
 the first account, `/login` leads to `/setup`: on a self-hosted server,
 that no account exists yet is no secret. The setup page checks the code,

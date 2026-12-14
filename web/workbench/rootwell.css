@@ -412,6 +412,11 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .verdict.soon .icon-xl { color: var(--weak); }
 
 /* ── Side sheet and dialog ──────────────────────────────────────────────── */
+/* The scrim, the sheet and every dialog share one layer above the page, so
+   a narrow window's sticky bar (z-index 2) never covers the sheet's head or
+   takes clicks behind a dialog; among themselves the page's order stacks
+   them, a dialog over the sheet it came from. */
+.scrim, .sheet, .dialog { z-index: 10; }
 .scrim { position: fixed; inset: 0; background: var(--scrim); }
 .sheet {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); overflow-y: auto;

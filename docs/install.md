@@ -241,3 +241,7 @@ left by going back too, picked by the label each one carries), the vault,
 the key file, the backups on this server and the downloads. Nothing else on
 the server holds them. Docker stays. Then remove Rootwell's authority from
 every computer that trusted it.
+
+The last line removes every `rootwell-v*` folder in your home directory, a
+newer release you downloaded to install again included. To install again,
+remove first, then paste the install lines.
