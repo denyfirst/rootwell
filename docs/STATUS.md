@@ -17,7 +17,10 @@ followed the same day, then downloads named by the server and watched
 websites, checked every six hours. On 29 November the release procedure
 landed, the same as Porch's (ADR 0094). On 30 November one block of lines
 installed a release build on a new machine, Docker included, and upgraded,
-went back and removed it ([`install.md`](install.md)). The independent review
+went back and removed it ([`install.md`](install.md)). From then on the owner
+installed each release candidate from zero on a clean machine and used it as
+a new user would; what they ran into is fixed, and on 14 December the
+retest of `v0.1.0-rc4` passed. The independent review
 that a release needs (Phase 4) comes before any release; renewal through
 ACME and delivery to servers come after the first one.
 
@@ -239,7 +242,12 @@ ACME and delivery to servers come after the first one.
     reproducible-build check builds once beside such files;
   - a second dry run, the same day on `v0.1.0-rc2`, because `build.sh`
     had changed: the workflow built it, and the maintainer's first rebuild
-    made the same 15 files and signed.
+    made the same 15 files and signed;
+  - two more, to give the owner's tests signed files with the fixes: on
+    2 December on `v0.1.0-rc3`, and on 14 December on `v0.1.0-rc4`, built
+    with Go 1.27.5. Each time the maintainer's rebuild made the same 15
+    files and signed, and the image read back anonymously from `ghcr.io`
+    by its digest. Each draft was deleted; the tags stay.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -274,6 +282,30 @@ ACME and delivery to servers come after the first one.
     from `ghcr.io` anonymously by its digest and started `rootwelld
     v0.1.0-rc1`, then `v0.1.0-rc2`; the browser test passed both times, and
     the removal lines left the machine clean.
+  - The owner's own tests, from zero on a clean Ubuntu machine: the
+    install lines checked and installed a release candidate's signed files,
+    copied to the machine rather than downloaded, and the owner then used the
+    pages as a new user would:
+    - on `v0.1.0-rc2`, from 30 November: the setup code was hard to find,
+      the sign-in page showed before any account existed, a file with two
+      unrelated certificates asked for a choice that saving then refused,
+      and watched websites and Request needed their own explanation. Since
+      then the install ends with a setup link that fills in the code,
+      sign-in leads to setup until the first account exists, separate
+      certificates are named (ADR 0095), watched websites have their own
+      page, and Certificates and Request say what they are for;
+    - on `v0.1.0-rc3`, on 14 December: a certificate authority's key was
+      refused without saying why (ADR 0096), the lifetime bar covered the
+      days-left label, a typed password showed in clear and was not asked
+      twice, the key panel opened out of view, and a saved field showed no
+      sign of it. All fixed, and on the owner's questions Website check
+      now says whether the website sends the certificate kept in Rootwell,
+      and Inspect shows the public key (ADR 0097);
+    - on `v0.1.0-rc4`, the same day: the fixes above passed. Three small
+      things were left: which of the codes at the end of the install goes
+      in the browser, an authority's sheet that offered to add a key, and,
+      in a narrow window, the menu bar over the sheet. All fixed; the next
+      release candidate carries them.
 - Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;

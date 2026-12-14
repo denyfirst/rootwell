@@ -378,6 +378,12 @@ installed on the same machine with the real key, the image pulled from
 `ghcr.io`. It led to a `build.sh` fix, so a second dry run, on
 `v0.1.0-rc2`, followed the same day: the maintainer's first rebuild matched,
 and its signed files installed the same way. The release procedure is ready.
+From then on the owner installed each release candidate from zero on a clean
+machine and used it as a new user would. Three rounds, on `v0.1.0-rc2` to
+`v0.1.0-rc4`, led to a setup link printed last, sign-in that leads to setup,
+a page of its own for watched websites, plainer pages and messages, and the
+public key on Inspect (ADRs 0095 to 0097); the retest of `v0.1.0-rc4`
+passed on 14 December, and its three small findings are fixed.
 
 **Next:** Phase 4 (an independent review), which the owner moved to the
 time of going to production, then the first release, with the owner's
