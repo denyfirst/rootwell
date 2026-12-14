@@ -56,6 +56,10 @@ type PublicKey struct {
 	Algorithm string `json:"algorithm"`
 	Bits      int    `json:"bits"`
 	Curve     string `json:"curve"`
+	// PinSHA256 is the base64 SHA-256 of the SubjectPublicKeyInfo, the pin
+	// curl takes as sha256//; PEM is the public key alone. Both are public.
+	PinSHA256 string `json:"pin_sha256"`
+	PEM       string `json:"pem"`
 }
 
 type BasicConstraints struct {
@@ -93,7 +97,8 @@ func New(result certinspect.Result, timeWindow certinspect.TimeWindow) (Document
 			SecondsUntilExpiry: timeWindow.SecondsUntilExpiry,
 			SecondsSinceExpiry: timeWindow.SecondsSinceExpiry,
 		},
-		PublicKey:          PublicKey{Algorithm: result.PublicKeyAlgorithm, Bits: result.PublicKeyBits, Curve: result.PublicKeyCurve},
+		PublicKey: PublicKey{Algorithm: result.PublicKeyAlgorithm, Bits: result.PublicKeyBits, Curve: result.PublicKeyCurve,
+			PinSHA256: result.PublicKeySHA256, PEM: result.PublicKeyPEM},
 		SignatureAlgorithm: result.SignatureAlgorithm,
 		BasicConstraints: BasicConstraints{
 			Present:       result.BasicConstraintsValid,

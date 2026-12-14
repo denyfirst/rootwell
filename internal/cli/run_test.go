@@ -167,6 +167,17 @@ func TestInspectJSONCommand(t *testing.T) {
 	if document.PublicKey.Algorithm != "Ed25519" || document.PublicKey.Bits != 256 {
 		t.Errorf("unexpected public key: %#v", document.PublicKey)
 	}
+	if len(document.PublicKey.PinSHA256) != 44 || !strings.HasPrefix(document.PublicKey.PEM, "-----BEGIN PUBLIC KEY-----\n") {
+		t.Errorf("public key pin or PEM missing: %#v", document.PublicKey)
+	}
+	// The text output names the same pin.
+	var text bytes.Buffer
+	if got := Run([]string{"inspect", path}, &text, &stderr); got != ExitOK {
+		t.Fatalf("text inspect code = %d", got)
+	}
+	if !strings.Contains(text.String(), "\npublic-key-sha256: "+document.PublicKey.PinSHA256+"\n") {
+		t.Errorf("text output lacks the pin: %q", text.String())
+	}
 	if document.Fingerprints.SHA256 == "" {
 		t.Error("SHA-256 fingerprint is empty")
 	}

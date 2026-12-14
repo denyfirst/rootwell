@@ -80,6 +80,7 @@ func renderCertificate(result certinspect.Result, timeWindow certinspect.TimeWin
 	if result.PublicKeyCurve != "" {
 		fmt.Fprintf(&output, "public-key-curve: %s\n", result.PublicKeyCurve)
 	}
+	fmt.Fprintf(&output, "public-key-sha256: %s\n", result.PublicKeySHA256)
 	fmt.Fprintf(&output, "signature-algorithm: %s\n", result.SignatureAlgorithm)
 	fmt.Fprintf(&output, "basic-constraints-present: %t\n", result.BasicConstraintsValid)
 	fmt.Fprintf(&output, "is-ca: %t\n", result.IsCA)

@@ -27,6 +27,8 @@ for (const script of ["/wasm_exec.js", "/wasm-loader.js", "/ui.js", "/private-wo
   assert.ok(html.includes(`<script src="${script}" defer></script>`), `convert.html loads ${script}`);
 }
 assert.doesNotMatch(html, /style="|demo|example\.com/i, "no inline style and no demo material");
+// Where keys stay: in this browser here; only Certificates keeps one, sealed.
+assert.match(html, /Files, keys and passwords stay in this browser; Rootwell keeps nothing from this page\. Keys you want kept go in <a href="\/certificates">Certificates<\/a>, sealed\./);
 
 // The real engine.
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });

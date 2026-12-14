@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -40,15 +41,22 @@ const (
 // Result contains certificate metadata and no private-key bytes. String values
 // still originate in an untrusted certificate and must be escaped by renderers.
 type Result struct {
-	Encoding                    Encoding
-	Subject                     string
-	Issuer                      string
-	Serial                      string
-	NotBefore                   time.Time
-	NotAfter                    time.Time
-	PublicKeyAlgorithm          string
-	PublicKeyBits               int
-	PublicKeyCurve              string
+	Encoding           Encoding
+	Subject            string
+	Issuer             string
+	Serial             string
+	NotBefore          time.Time
+	NotAfter           time.Time
+	PublicKeyAlgorithm string
+	PublicKeyBits      int
+	PublicKeyCurve     string
+	// PublicKeySHA256 is the base64 SHA-256 of the public key as the
+	// certificate carries it (SubjectPublicKeyInfo): the pin curl takes as
+	// sha256//. The same key gives the same pin, in its request and in every
+	// renewal that keeps it.
+	PublicKeySHA256 string
+	// PublicKeyPEM is that public key alone, as PEM. It is public.
+	PublicKeyPEM                string
 	SignatureAlgorithm          string
 	SHA256Fingerprint           string
 	SubjectKeyID                string
@@ -133,6 +141,7 @@ func decode(input []byte) ([]byte, Encoding, error) {
 
 func resultFromCertificate(certificate *x509.Certificate, encoding Encoding) (Result, error) {
 	digest := sha256.Sum256(certificate.Raw)
+	pin := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
 	publicKeyBits, publicKeyCurve := publicKeyDetails(certificate.PublicKey)
 	result := Result{
 		Encoding:              encoding,
@@ -143,6 +152,8 @@ func resultFromCertificate(certificate *x509.Certificate, encoding Encoding) (Re
 		PublicKeyAlgorithm:    certificate.PublicKeyAlgorithm.String(),
 		PublicKeyBits:         publicKeyBits,
 		PublicKeyCurve:        publicKeyCurve,
+		PublicKeySHA256:       base64.StdEncoding.EncodeToString(pin[:]),
+		PublicKeyPEM:          string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: certificate.RawSubjectPublicKeyInfo})),
 		SignatureAlgorithm:    certificate.SignatureAlgorithm.String(),
 		SHA256Fingerprint:     colonHex(digest[:]),
 		KeyUsage:              keyUsageNames(certificate.KeyUsage),

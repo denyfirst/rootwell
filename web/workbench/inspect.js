@@ -108,6 +108,45 @@
     return card;
   }
 
+  // The public half of the certificate's key: its pin, which a renewal with
+  // the same key keeps, and the key itself as a file. Both are public.
+  function publicKeyCard(key, name) {
+    const card = ui.el("section", "card result-enter");
+    const head = ui.el("div", "card-head");
+    head.appendChild(ui.el("h3", "", "Public key"));
+    card.appendChild(head);
+    const body = ui.el("div", "card-body stack");
+    body.appendChild(ui.el("p", "meta", "The public half of the key, carried in every copy of this certificate and safe to share. A renewal that keeps the same key keeps the same pin."));
+    const pin = factBlock("Pin (SHA-256, base64)", key.pin_sha256);
+    pin.querySelector("strong").className = "mono";
+    body.appendChild(pin);
+    const buttons = ui.el("div", "input-row");
+    const save = ui.el("button", "btn btn-secondary btn-sm");
+    save.type = "button";
+    save.appendChild(ui.icon("download"));
+    const file = ui.friendlyName(ui.commonName(name), "certificate") + "-public-key.pem";
+    save.appendChild(ui.el("span", "", file));
+    save.addEventListener("click", () => ui.download(new TextEncoder().encode(key.pem), file, "application/x-pem-file"));
+    buttons.appendChild(save);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      const copy = ui.el("button", "btn btn-secondary btn-sm", "Copy pin");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(key.pin_sha256);
+          copy.textContent = "Copied";
+          setTimeout(() => { copy.textContent = "Copy pin"; }, 2000);
+        } catch {
+          copy.hidden = true;
+        }
+      });
+      buttons.appendChild(copy);
+    }
+    body.appendChild(buttons);
+    card.appendChild(body);
+    return card;
+  }
+
   // A certificate request: what it asks for and its key. It is checked in
   // the one-shot request worker; nothing is kept.
   function requestCard(summary) {
@@ -251,6 +290,8 @@
       zone.hidden = true;
       chip.hidden = false;
       const cards = [heroCard(detail.result, certificates[first])];
+      const publicKey = detail.result.public_key || {};
+      if (publicKey.pin_sha256 && publicKey.pem) cards.push(publicKeyCard(publicKey, detail.result.subject));
       if (certificates.length > 1) cards.push(chainCard(certificates, analysis.result, order));
       result.replaceChildren(...cards);
       result.hidden = false;
