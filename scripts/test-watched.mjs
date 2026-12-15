@@ -8,8 +8,9 @@ const source = fs.readFileSync(new URL("../cmd/rootwelld/auth/watched.js", impor
 const html = fs.readFileSync(new URL("../cmd/rootwelld/auth/watched.html", import.meta.url), "utf8");
 
 assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|eval\(|new Function/);
-// The page asks only for the watched sites, to watch one, and to stop one.
-assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/watch", "/api/watch/add", "/api/watch/remove"]);
+// The page asks only for the watched sites, to watch one, and to stop one,
+// and reads the kept certificates for names to suggest.
+assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/inventory", "/api/watch", "/api/watch/add", "/api/watch/remove"]);
 assert.match(html, /<a class="nav-item" href="\/watched" aria-current="page">/);
 assert.match(html, /<script src="\/fresh\.js" defer><\/script>/, "stopping may ask for a phone code");
 assert.match(html, /nothing is kept here/, "the page says how it differs from Certificates");
@@ -23,7 +24,8 @@ assert.equal(scripts.length, 6);
 for (const tag of scripts) assert.ok(tag.startsWith(" src=\"/") && tag.slice(0, tag.indexOf(">")).includes(".js\""), "every script is a file: " + tag.slice(0, 40));
 
 class Node {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.className = ""; this.hidden = false; this.disabled = false; this.value = ""; this.listeners = {}; this.type = ""; this.href = ""; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.className = ""; this.hidden = false; this.disabled = false; this.value = ""; this.listeners = {}; this.type = ""; this.href = ""; this.attributes = {}; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }
   addEventListener(name, fn) { this.listeners[name] = fn; }
@@ -42,7 +44,12 @@ function page(watch) {
     assert.equal(options.credentials, "same-origin");
     watch.calls.push({ url, method: options.method, body });
     if (url === "/api/watch") return watch.listing ? watch.listing() : answer(200, { sites: watch.sites });
+    if (url === "/api/inventory") {
+      assert.equal(options.method, "GET");
+      return watch.inventory ? watch.inventory() : answer(200, { generation: 1, records: watch.records || [] });
+    }
     if (url === "/api/watch/add") {
+      if (watch.holdAdd) await watch.holdAdd;
       if (watch.sites.some((s) => s.target === body.target)) return answer(409, { error: "This website is watched already." });
       watch.sites.push({ target: body.target, added_at: "2026-11-30T10:00:00Z" });
       return answer(201, watch.sites.at(-1));
@@ -55,7 +62,7 @@ function page(watch) {
     throw new Error("unexpected " + url);
   };
   vm.runInNewContext(source, {
-    document: { getElementById: byId, createElement: (t) => new Node(t) },
+    document: { getElementById: byId, createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t) },
     fetch, URL, JSON, Number, Date, encodeURIComponent,
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = watch.freshAnswer; return watch.freshAnswer; },
   });
@@ -71,6 +78,8 @@ function page(watch) {
   assert.equal(p.ids["watched-empty"].hidden, false);
   assert.equal(p.ids["watched-count"].textContent, "0 websites");
   assert.equal(p.ids["watched-list"].children.length, 0);
+  assert.equal(p.ids["watched-list"].hidden, true, "no empty box above the empty state");
+  assert.equal(p.ids.suggest.hidden, true, "no kept names, no suggestions");
 
   // An empty or spaced name is refused on the page; nothing is sent.
   for (const bad of ["", "   ", "two words.example", "https://bücher.example/path"]) {
@@ -86,6 +95,7 @@ function page(watch) {
   assert.equal(p.ids["watch-site"].value, "", "the field empties");
   assert.match(p.ids["watch-status"].textContent, /^Rootwell watches shop\.example\.com now\. Its first check comes within the hour\.$/);
   assert.equal(p.ids["watched-empty"].hidden, true);
+  assert.equal(p.ids["watched-list"].hidden, false);
   assert.equal(p.ids["watched-count"].textContent, "1 website");
   assert.match(p.ids["watched-list"].text(), /^shop\.example\.com First check within the hour Not checked yet Stop watching$/);
 
@@ -143,4 +153,76 @@ function page(watch) {
   assert.equal(p.ids["watched-list"].children.length, 0);
 }
 
-console.log("Watched sites lists, adds and stops watching websites, asking for a phone code to stop.");
+// From your certificates: kept names not watched yet, the soonest to end
+// first, without wildcards, replaced ones or names it could not watch; a
+// press watches one, one at a time.
+{
+  const days = (n) => new Date(Date.now() + n * 86400000).toISOString();
+  const rec = (names, end, extra = {}) => ({ fingerprint: "AB", dns_names: names, ip_addresses: [], not_after: days(end), ...extra });
+  const watch = { sites: [{ target: "shop.example.com", added_at: "2026-11-30T10:00:00Z" }], calls: [], fresh: true, freshAnswer: true, freshAsked: 0,
+    records: [rec(["shop.example.com", "www.shop.example.com"], 80), rec(["mail.example.com"], 12), rec(["*.lab.test"], 5), rec(["old.example.com"], 2, { replaced_by: "CD" }),
+      rec([], 200, { ip_addresses: ["10.0.0.5"] }), rec(["b\u00fccher.example", "two words.example", "mail.example.com"], 30), { fingerprint: "EF", dns_names: ["nodate.example"], ip_addresses: [], not_after: "x" }] };
+  const p = page(watch);
+  await settle();
+  const picks = () => p.ids["suggest-row"].children;
+  assert.equal(p.ids.suggest.hidden, false);
+  assert.deepEqual(picks().map((b) => [b.tag, b.type, b.attributes["aria-label"], b.children[1].textContent]), [
+    ["button", "button", "Watch mail.example.com", "mail.example.com"],
+    ["button", "button", "Watch www.shop.example.com", "www.shop.example.com"],
+    ["button", "button", "Watch 10.0.0.5", "10.0.0.5"]]);
+  assert.equal(picks()[0].children[0].children[0].attributes.d, "M12 5v14M5 12h14");
+  assert.equal(watch.calls.filter((c) => c.url === "/api/inventory").length, 1, "the kept list is read once");
+
+  // A press watches it; the other names and the field wait for it.
+  let release;
+  watch.holdAdd = new Promise((resolve) => { release = resolve; });
+  picks()[0].listeners.click();
+  await settle();
+  assert.ok(picks().every((b) => b.disabled), "the other names wait");
+  assert.equal(p.ids["watch-add"].disabled, true);
+  picks()[1].listeners.click();
+  p.ids["watch-site"].value = "other.example";
+  const typed = p.ids["watch-form"].listeners.submit({ preventDefault() {} });
+  await settle();
+  release();
+  watch.holdAdd = null;
+  await typed;
+  await settle();
+  assert.deepEqual(watch.calls.filter((c) => c.url === "/api/watch/add").map((c) => c.body), [{ target: "mail.example.com" }], "one watch at a time");
+  assert.equal(p.ids["watch-status"].textContent, "Rootwell watches mail.example.com now. Its first check comes within the hour.");
+  assert.equal(p.ids["watch-site"].value, "other.example", "a name typed meanwhile stays to send again");
+  assert.deepEqual(picks().map((b) => b.children[1].textContent), ["www.shop.example.com", "10.0.0.5"]);
+  assert.ok(picks().every((b) => !b.disabled));
+  assert.equal(p.ids["watch-add"].disabled, false);
+  // A refusal is said as the server says it, and the name stays offered.
+  watch.sites.push({ target: "www.shop.example.com", added_at: "2026-11-30T10:00:00Z" });
+  picks()[0].listeners.click();
+  await settle();
+  assert.equal(p.ids["watch-status"].textContent, "This website is watched already.");
+  // Once every name is watched, the card goes.
+  watch.sites = watch.sites.filter((s) => s.target !== "www.shop.example.com");
+  for (let i = 0; i < 2; i++) { picks()[0].listeners.click(); await settle(); }
+  assert.equal(p.ids.suggest.hidden, true);
+  assert.equal(watch.calls.filter((c) => c.url === "/api/inventory").length, 1, "watching one does not read the kept list again");
+}
+// Eight at most; a kept list that cannot be read, or is no list, suggests
+// nothing and says nothing.
+{
+  const days = (n) => new Date(Date.now() + n * 86400000).toISOString();
+  const many = page({ sites: [], calls: [], fresh: true, freshAnswer: true, freshAsked: 0,
+    records: [{ fingerprint: "AB", dns_names: Array.from({ length: 12 }, (_, i) => "n" + i + ".example.com"), ip_addresses: [], not_after: days(40) }] });
+  await settle();
+  assert.equal(many.ids["suggest-row"].children.length, 8);
+  for (const inventory of [() => answer(401, "sign in first"), () => answer(200, { records: "none" }), () => answer(503, "busy")]) {
+    const q = page({ sites: [], calls: [], fresh: true, freshAnswer: true, freshAsked: 0, inventory });
+    await settle();
+    assert.equal(q.ids.suggest.hidden, true);
+    assert.equal(q.ids["watch-status"].textContent, "");
+  }
+}
+assert.match(html, /<div class="empty" id="watched-empty" hidden>\s*<span class="cert-mark"><svg class="icon icon-xl" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
+assert.match(html, /<strong>No website is watched yet<\/strong>/);
+assert.match(html, /<section class="card" id="suggest" aria-labelledby="suggest-title" hidden>/);
+assert.match(html, /<div class="pick-row" id="suggest-row" role="group" aria-labelledby="suggest-title"><\/div>/);
+
+console.log("Watched sites lists, adds and stops watching websites, asking for a phone code to stop, and suggests the names you keep.");

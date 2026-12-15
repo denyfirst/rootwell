@@ -641,3 +641,30 @@ button.stat:hover { border-color: var(--rule-strong); }
 .center { text-align: center; }
 .narrow-page { max-width: 640px; }
 .signin-box > * + * { margin-top: var(--sp-4); }
+
+/* ── Tool pages: what each one shows, and the sites you already have ────── */
+/* Under the field or the drop zone until there is a result: four tiles that
+   say what the page gives. A drop zone hides once a file is open, and its
+   tiles with it. */
+.stack > .intro { margin-top: var(--sp-6); }
+.intro-title { margin-bottom: var(--sp-3); color: var(--ink-soft); font-size: var(--fs-14); font-weight: 600; }
+.intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-4); }
+.intro-tile { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-lg); }
+.intro-tile .cert-mark { width: 36px; height: 36px; }
+.intro-tile > div { min-width: 0; }
+.intro-tile strong { display: block; font-weight: 600; }
+.intro-tile small { display: block; margin-top: 2px; color: var(--ink-soft); font-size: var(--fs-14); }
+.drop[hidden] ~ .intro { display: none; }
+/* Sites a person has: a press checks one, or watches one. */
+.picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.picks-label { color: var(--ink-soft); font-size: var(--fs-14); font-weight: 600; }
+.pick-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
+.pick { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; max-width: 100%; padding: 0 var(--sp-3); color: var(--ink); background: var(--card); border: 1px solid var(--rule-strong); border-radius: var(--r); font: inherit; font-size: var(--fs-14); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .icon { width: 16px; height: 16px; color: var(--tool); }
+.pick:hover { border-color: var(--tool); background: var(--tool-wash); }
+.pick:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.pick:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 720px) {
+  .intro-tile { padding: var(--sp-3) var(--sp-4); }
+}

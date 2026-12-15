@@ -50,6 +50,8 @@ ACME and delivery to servers come after the first one.
     stays in the browser, and only the request comes out.
   - Each page says so: a key used on Inspect, Convert or Request stays in the
     browser and is forgotten; only Certificates keeps keys, sealed.
+  - Under the drop zone, Inspect and Convert say in four tiles what they show
+    or make, until a file is open.
 - They read files as other tools write them, by content, not name
   ([ADR 0089](adr/0089-real-world-file-formats.md)):
   - PFX files from Windows, .NET, OpenSSL (old and new) and Java, with or
@@ -119,7 +121,8 @@ ACME and delivery to servers come after the first one.
   never shown; saving or turning off a channel needs a phone code.
 - **Watched websites:** after a check, Website check offers to watch the
   site; the Watched sites page lists them, adds one by name and stops
-  watching one. Rootwell checks each watched site every six hours, as a
+  watching one. It also offers the names in the certificates kept here that
+  are not watched yet, the soonest to end first; a press watches one. Rootwell checks each watched site every six hours, as a
   person's check, and writes through the alert channels when it serves
   another certificate or has a problem, once per change. Up to 50 sites;
   stopping needs a phone code.
@@ -133,6 +136,9 @@ ACME and delivery to servers come after the first one.
 - Says whether the site sends the certificate you keep in Certificates, one
   you have replaced, or another one than you keep for its name, and which
   ends later (ADR 0097).
+- Under the field, **Your sites** lists the watched sites, then the names in
+  the certificates kept here, the soonest to end first; a press checks one.
+  Until the first check, four tiles say what a check shows.
 - Trusts public roots and the roots saved in Certificates.
 - Does not check revocation.
 
