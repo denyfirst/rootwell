@@ -21,6 +21,8 @@ for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "docume
 assert.deepEqual([...new Set([...source.matchAll(/call\("([^"]+)"/g)].map((m) => m[1]))].sort(), [
   "/api/certificates/check", "/api/certificates/download", "/api/certificates/key/check", "/api/certificates/key/save",
   "/api/certificates/save", "/api/inventory", "/api/inventory/delete", "/api/requests/create", "/api/requests/delete"]);
+// The attention card reads the alert settings and the watched websites, once each.
+assert.deepEqual([...source.matchAll(/peek\("([^"]+)"/g)].map((m) => m[1]), ["/api/alerts", "/api/watch"]);
 assert.match(source, /edit\("\/api\/inventory\/owner"/);
 assert.match(source, /edit\("\/api\/inventory\/locations"/);
 assert.match(source, /edit\("\/api\/inventory\/locations\/change"/);
@@ -67,7 +69,10 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // the page's code dialog does when Rootwell asks for one.
 // waiting: requests whose key Rootwell keeps. plan: what the next check says
 // a save would do (finish a request, renew or replace a saved certificate).
-const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, fresh: true, freshAnswer: true, freshAsked: 0 };
+// alerts and sites: what /api/alerts and /api/watch answer; side, when set,
+// answers both instead (a refusal, another shape, or a reply held back).
+const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, fresh: true, freshAnswer: true, freshAsked: 0,
+  alerts: { email: null, telegram: null, log: [] }, sites: [], side: null };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
 function parse(body) {
@@ -100,6 +105,13 @@ async function fetch(url, options) {
   api.requests.push({ url, body, headers: options.headers });
   assert.equal(options.headers["X-Rootwell-Request"], "1");
   assert.equal(options.credentials, "same-origin");
+  if (url === "/api/alerts" || url === "/api/watch") {
+    assert.equal(options.method, "GET");
+    assert.equal(options.body, undefined);
+    assert.equal(options.redirect, "error");
+    if (api.side) return api.side(url);
+    return reply(200, url === "/api/alerts" ? api.alerts : { sites: api.sites });
+  }
   // holdList keeps the list from coming back until the test lets it.
   if (url === "/api/inventory") return api.holdList ? api.holdList.then(() => reply(200, listing(api.records))) : reply(200, listing(api.records));
   if (body.expected_generation !== api.generation) return reply(409, "stale generation");
@@ -175,7 +187,7 @@ async function fetch(url, options) {
 class Node {
   constructor(tag) {
     Object.assign(this, { tag, children: [], textContent: "", className: "", attributes: {}, hidden: false, disabled: false, value: "",
-      type: "", checked: false, name: "", placeholder: "", files: null, listeners: {}, download: "", href: "", title: "", id: "", style: {}, scrollTop: 0 });
+      type: "", checked: false, name: "", placeholder: "", files: null, listeners: {}, download: "", href: "", title: "", id: "", style: {}, scrollTop: 0, dataset: {} });
     this.classList = { add: (c) => { this.className = (this.className + " " + c).trim(); }, remove() {} };
   }
   appendChild(child) { this.children.push(child); return child; }
@@ -937,4 +949,193 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.match($("sheet-facts").text(), /^Private key Not saved Add the key/);
 }
 
-console.log("Certificates lists, filters, edits, downloads, deletes and adds certificates through the inventory API.");
+// Needs your attention: what to do next, each with the step that does it,
+// worst first, from the list, the alert settings and the watched websites.
+{
+  const fresh = async () => { for (const key of Object.keys(ids)) delete ids[key]; location_.hash = ""; load(source, "certificates.js"); await settle(); };
+  const strip = () => $("attention").hidden ? [] : $("attention-list").children.map((li) => {
+    const act = li.children[2];
+    assert.equal(li.tag, "li");
+    assert.equal(li.children[0].className, "stat-mark " + li.dataset.kind, "the mark matches the row");
+    assert.ok(li.children[0].children[0].children.length > 0, "the mark has a drawn icon");
+    return [li.dataset.kind, li.children[1].text(), act.textContent, act.tag === "a" ? act.href : act.type];
+  });
+  const press = (title) => $("attention-list").children.find((li) => li.children[1].children[0].textContent === title).children[2].listeners.click();
+  const sideReads = () => api.requests.filter((r) => r.url === "/api/alerts" || r.url === "/api/watch").length;
+  const email = { host: "mail.lab.test", port: 587, security: "starttls", from: "rootwell@lab.test", to: ["ops@lab.test"], has_password: true };
+  const at = iso(Date.now());
+  api.waiting = []; api.plan = null; api.side = null; api.sites = [];
+  api.alerts = { email: null, telegram: null, log: [] };
+
+  // Nothing kept: no card, and no "all clear".
+  api.records = [];
+  await fresh();
+  assert.equal($("attention").hidden, true);
+  assert.equal($("all-clear").hidden, true);
+
+  // One ended, one ending, alerts off: each with its own step, worst first.
+  const ended = record(30, "old.test", -3), ending = record(31, "mail.test", 12), fine = record(32, "shop.test", 80), later = record(33, "api.test", 300);
+  api.records = [later, fine, ending, ended];
+  const before = sideReads();
+  await fresh();
+  assert.equal(sideReads() - before, 2, "one read of each");
+  assert.equal($("attention-count").textContent, "3 things");
+  assert.deepEqual(strip(), [
+    ["bad", "old.test has ended Expired 3 days ago. Renew it, or delete it if nothing uses it.", "Renew", "button"],
+    ["soon", "mail.test ends soon 12 days left. Renew it before it ends.", "Renew", "button"],
+    ["info", "Alerts are off Rootwell cannot tell you before a certificate ends. Send its alerts to e-mail or Telegram.", "Set up alerts", "/alerts"],
+  ]);
+  assert.equal($("all-clear").hidden, true);
+  // Renew opens the certificate and its renewal, as the sheet's own button does.
+  press("old.test has ended");
+  assert.equal($("sheet").hidden, false);
+  assert.match($("sheet-hero").text(), /^old\.test /);
+  assert.equal(location_.hash, "#" + ended.fingerprint.replace(/:/g, "").toLowerCase());
+  assert.equal($("renew-dialog").hidden, false);
+  assert.equal($("renew-title").textContent, "Renew old.test");
+  $("renew-cancel").listeners.click();
+  $("sheet-close").listeners.click();
+  // A card that has not changed is not drawn again.
+  const firstRow = $("attention-list").children[0];
+  $("search").listeners.input();
+  assert.equal($("attention-list").children[0], firstRow);
+
+  // A renewal already waits: the step is to add the new certificate.
+  api.waiting = [{ public_fingerprint: hexFingerprint(97), created_at: at, csr: csrText, dns_names: ["mail.test"], ip_addresses: [], key_type: "ECDSA P-256", renews: ending.fingerprint }];
+  await fresh();
+  assert.deepEqual(strip()[1], ["soon", "mail.test ends soon 12 days left. Its renewal waits for the new certificate: add it when it arrives.", "Add certificate", "button"]);
+  press("mail.test ends soon");
+  assert.equal($("add-dialog").hidden, false);
+  assert.equal($("renew-dialog").hidden, true);
+  $("add-cancel").listeners.click();
+  api.waiting = [];
+
+  // A certificate that names nothing has no renewal: the step is to open it.
+  api.records = [later, record(37, "Lab CA", -2, { dns_names: [], ip_addresses: [] })];
+  await fresh();
+  assert.deepEqual(strip()[0], ["bad", "Lab CA has ended Expired 2 days ago. Renew it, or delete it if nothing uses it.", "Open", "button"]);
+  press("Lab CA has ended");
+  assert.equal($("sheet").hidden, false);
+  assert.equal($("renew-dialog").hidden, true);
+  $("sheet-close").listeners.click();
+
+  // Several at once: counted, the first named, the list shows them.
+  api.records = [later, fine, ending, record(34, "vpn.test", 5), record(35, "a.test", -1), record(36, "b.test", -40)];
+  await fresh();
+  assert.deepEqual(strip().slice(0, 2), [
+    ["bad", "2 certificates have ended The first: b.test, expired 40 days ago.", "Show them", "button"],
+    ["soon", "2 certificates end within 30 days The first: vpn.test, 5 days left.", "Show them", "button"],
+  ]);
+  press("2 certificates end within 30 days");
+  assert.deepEqual(rows().map(rowText), ["vpn.test Synthetic CA 34", "mail.test Synthetic CA 31"]);
+  assert.equal($("stats").children[2].attributes["aria-pressed"], "true");
+  press("2 certificates have ended");
+  assert.deepEqual(rows().map(rowText), ["b.test Synthetic CA 36", "a.test Synthetic CA 35"]);
+  assert.equal($("stats").children[3].attributes["aria-pressed"], "true");
+
+  // Alerts on, the last send failed: only on a channel that is still on.
+  api.records = [later, fine];
+  api.alerts = { email, telegram: null, log: [
+    { at, subject: "Rootwell: shop.test ends in 30 days", results: { email: "The mail server refused the password.", telegram: "Telegram refused the token." } },
+    { at, subject: "Rootwell: a test alert", results: { email: "" } }] };
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "The last alert was not sent E-mail: The mail server refused the password.", "Alerts", "/alerts"]]);
+  assert.equal($("attention-count").textContent, "1 thing");
+  api.alerts = { email: null, telegram: { chat_id: "-100200300" }, log: [{ at, subject: "Rootwell: a test alert", results: { telegram: "Telegram refused the token." } }] };
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "The last alert was not sent Telegram: Telegram refused the token.", "Alerts", "/alerts"]]);
+
+  // The last send worked and nothing else waits: one calm line, and the next to end.
+  api.alerts = { email, telegram: null, log: [{ at, subject: "Rootwell: a test alert", results: { email: "" } }, { at, subject: "old", results: { email: "An older failure." } }] };
+  api.sites = [{ target: "api.test", added_at: at, state: "verified" }, { target: "new.test", added_at: at }];
+  await fresh();
+  assert.equal($("attention").hidden, true);
+  assert.equal($("all-clear").hidden, false);
+  assert.equal($("all-clear").text(), "Nothing needs you now Next to end: shop.test, 80 days left. Open");
+  $("all-clear").children[2].listeners.click();
+  assert.equal($("sheet").hidden, false);
+  assert.match($("sheet-hero").text(), /^shop\.test /);
+  $("sheet-close").listeners.click();
+  // A replaced certificate no longer counts.
+  api.records = [later, record(38, "gone.test", 4, { replaced_by: later.fingerprint })];
+  await fresh();
+  assert.equal($("attention").hidden, true);
+  assert.equal($("all-clear").text(), "Nothing needs you now Next to end: api.test, 9 months left. Open");
+
+  // Watched websites with a problem, or something to look at.
+  api.records = [later, fine];
+  api.sites = [
+    { target: "shop.test", added_at: at, state: "failed", problem: "The certificate does not name shop.test." },
+    { target: "nas.lab:8443", added_at: at, state: "unreachable" },
+    { target: "wiki.test", added_at: at, state: "attention", problem: "It ends in 9 days." },
+    { target: "api.test", added_at: at, state: "verified" },
+  ];
+  await fresh();
+  assert.deepEqual(strip(), [
+    ["bad", "2 watched websites have a problem shop.test: The certificate does not name shop.test.", "Watched sites", "/watched"],
+    ["soon", "wiki.test needs a look It ends in 9 days.", "Watched sites", "/watched"],
+  ]);
+  api.sites = [{ target: "nas.lab:8443", added_at: at, state: "unreachable" }];
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "nas.lab:8443 gives no answer Rootwell could not reach it at its last check.", "Watched sites", "/watched"]]);
+  // Worst first, whichever page it comes from.
+  api.records = [later, ending];
+  api.alerts = { email: null, telegram: null, log: [] };
+  await fresh();
+  assert.deepEqual(strip().map((i) => i[0] + " " + i[2]), ["bad Watched sites", "soon Renew", "info Set up alerts"]);
+
+  // What the server says is shown as text, and kept short.
+  api.records = [later, fine];
+  api.sites = [{ target: "<b>evil.test</b>", added_at: at, state: "failed", problem: "<img src=x onerror=alert(1)> " + "x".repeat(400) }];
+  await fresh();
+  const words = $("attention-list").children.find((li) => li.dataset.kind === "bad").children[1];
+  assert.equal(words.children[0].textContent, "<b>evil.test</b> has a problem");
+  assert.equal(words.children[1].textContent.length, 200);
+  assert.ok(words.children[1].textContent.startsWith("<img src=x onerror=alert(1)> xxx") && words.children[1].textContent.endsWith("x…"));
+
+  // An answer it cannot use says nothing: the certificates still speak, and
+  // "all clear" waits for both answers.
+  api.sites = [];
+  api.alerts = { email, telegram: null, log: [] };
+  for (const side of [() => reply(503, "busy"), () => reply(401, "sign in first"),
+    (url) => reply(200, url === "/api/alerts" ? api.alerts : { sites: [] }, { "Content-Type": "text/html" }),
+    (url) => reply(200, url === "/api/alerts" ? [] : { sites: "none" }),
+    () => Promise.reject(new TypeError("network"))]) {
+    api.side = side;
+    api.records = [later, fine];
+    await fresh();
+    assert.equal($("attention").hidden, true, "no \"Alerts are off\" from an answer that is not the settings");
+    assert.equal($("all-clear").hidden, true, "no all clear without both answers");
+    api.records = [later, ending];
+    await fresh();
+    assert.deepEqual(strip().map((i) => i[1]), ["mail.test ends soon 12 days left. Renew it before it ends."]);
+  }
+  api.side = (url) => url === "/api/alerts" ? reply(200, api.alerts) : reply(503, "busy");
+  api.records = [later, fine];
+  await fresh();
+  assert.equal($("all-clear").hidden, true, "one answer is not enough for all clear");
+
+  // The card waits for both answers before it says anything.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  api.alerts = { email: null, telegram: null, log: [] };
+  api.side = (url) => url === "/api/watch" ? held.then(() => reply(200, { sites: [] })) : reply(200, api.alerts);
+  await fresh();
+  assert.equal($("stats").hidden, false, "the list is there");
+  assert.equal($("attention").hidden, true, "the card waits");
+  release();
+  await settle();
+  assert.equal(strip().length, 1);
+  assert.match(strip()[0][1], /^Alerts are off /);
+  api.side = null;
+
+  // Above the counts, named by its heading; it rises in unless motion is reduced.
+  assert.match(html, /<section class="card attention" id="attention" aria-labelledby="attention-title" hidden>\s*<div class="card-head"><h3 id="attention-title">Needs your attention<\/h3>/);
+  assert.ok(html.indexOf('id="attention"') < html.indexOf('id="all-clear"') && html.indexOf('id="all-clear"') < html.indexOf('id="stats"'));
+  const css = read("rootwell.css");
+  assert.match(css, /\n\.attention \{[^}]*animation: rise /);
+  assert.match(css, /\n\.all-clear \{[^}]*animation: rise /);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{ transition: none !important; animation: none !important; \}/);
+}
+
+console.log("Certificates lists, filters, edits, downloads, deletes and adds certificates through the inventory API, and says what needs attention.");

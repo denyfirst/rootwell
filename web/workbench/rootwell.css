@@ -619,6 +619,25 @@ button.stat:hover { border-color: var(--rule-strong); }
 .stat[aria-pressed="true"] { border-color: var(--tool); box-shadow: 0 0 0 1px var(--tool); }
 .gap-bottom { margin-bottom: var(--sp-4); }
 .status-line:not(:empty) { margin-bottom: var(--sp-4); }
+/* What needs you, above the counts: one row per thing, each with the step
+   that does it; or, when nothing does, one calm line. */
+.attention { margin-bottom: var(--sp-5); overflow: hidden; animation: rise 0.18s ease-out; }
+.attention .card-head { padding-block: var(--sp-3); }
+.attention-list { margin: 0; padding: 0; list-style: none; }
+.attention-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); }
+.attention-item + .attention-item { border-top: 1px solid var(--rule); }
+.attention-item > div { flex: 1 1 14rem; min-width: 0; }
+.attention-item strong, .all-clear strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.attention-item small, .all-clear small { display: block; color: var(--ink-soft); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.attention-item .btn, .all-clear .btn { flex: none; margin-left: auto; }
+.attention .stat-mark, .all-clear .stat-mark { flex: none; width: 36px; height: 36px; }
+.stat-mark.info { color: var(--tool); background: var(--tool-wash); }
+.all-clear { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-lg); animation: rise 0.18s ease-out; }
+.all-clear > div { flex: 1 1 14rem; min-width: 0; }
+@media (max-width: 720px) {
+  .attention-item, .all-clear { padding: var(--sp-3) var(--sp-4); }
+  .attention .card-head { padding-inline: var(--sp-4); }
+}
 .center { text-align: center; }
 .narrow-page { max-width: 640px; }
 .signin-box > * + * { margin-top: var(--sp-4); }

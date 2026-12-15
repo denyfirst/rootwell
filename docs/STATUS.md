@@ -77,6 +77,12 @@ ACME and delivery to servers come after the first one.
 - The list holds up to 500 certificates, with no limit on how often it
   changes.
 - What a user can do:
+  - see what needs them first: above the list, **Needs your attention**
+    names a certificate that has ended or ends within 30 days, alerts that
+    are off or whose last send failed, and a watched website with a
+    problem, worst first, each with its step: Renew, Add certificate when a
+    renewal waits, Set up alerts, Watched sites. With nothing to do, one
+    line says so and names the next certificate to end;
   - add certificates, a bundle, a key or a PFX, several files at once; a
     certificate authority is kept without its key, and the page says so:
     its row and its sheet say the key is never kept, with no Add the key
@@ -223,6 +229,13 @@ ACME and delivery to servers come after the first one.
   typed and pasted, a wrong code, five digits, a recovery code typed and by
   the switch, the fresh-code dialog and a move to a new phone, with each
   digit inside its box at 1440, 390 and 320 pixels; 56 checks passed.
+- The Needs your attention card was tested in headless Edge against a
+  throwaway build on the Linux test machine, on 15 December 2026, with the
+  ended, ending and good certificates of the test kit: alerts off, a renewal
+  made from the card, an e-mail channel whose test could not be sent, a
+  watched website that gave no answer at its first background check, and,
+  with all of that cleared, the one calm line; at 1440, 390 and 320 pixels,
+  light and dark, and with motion reduced; 53 checks passed.
 - Backups were tested on the same Linux test machine. A backup downloaded
   from the Installation page in a real browser was restored through the
   maintenance container into an empty data directory; the browser test then

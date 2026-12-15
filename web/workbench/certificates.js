@@ -3,7 +3,8 @@
 // Certificates: the saved list at a glance, one certificate in a side sheet,
 // and a dialog to add more. Every element is built with textContent; no
 // server or certificate text is read as HTML. Requests go only to this
-// Rootwell's own /api/inventory and /api/certificates endpoints.
+// Rootwell's own /api/inventory and /api/certificates endpoints, with one
+// read each of /api/alerts and /api/watch for the "Needs your attention" card.
 (function () {
   const ui = globalThis.rootwellUI;
   const $ = (id) => document.getElementById(id);
@@ -218,6 +219,7 @@
   function draw() {
     const now = Date.now();
     drawWaiting();
+    drawAttention();
     // A replaced certificate is kept, but it no longer counts.
     const current = records.filter((r) => !r.replaced_by);
     const replaced = records.length - current.length;
@@ -255,6 +257,185 @@
   }
 
   search.addEventListener("input", draw);
+
+  // ── What needs you ─────────────────────────────────────────────────────
+  // Above the list, what to do next, each with the step that does it. It
+  // comes from what Rootwell knows: when the certificates end, the renewals
+  // waiting, the alert settings with the last send, and the watched
+  // websites. Those two are read once, and the strip waits for both answers,
+  // or their failure, so it does not change its mind while the page opens.
+
+  const attention = $("attention");
+  const attentionList = $("attention-list");
+  const attentionCount = $("attention-count");
+  const allClear = $("all-clear");
+  // { alerts, sites } once read; either is null when it could not be read.
+  let side = null;
+  // What the strip shows now: drawn again only when it changes, so an edit
+  // on the list does not replay its entrance.
+  let shownAttention = "";
+
+  // peek reads a page's own settings: a GET with the page header, no code
+  // asked for, and nothing said when it fails.
+  async function peek(path) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(path, {
+        method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
+        headers: { "X-Rootwell-Request": "1" },
+      });
+      if (!response.ok || (response.headers.get("content-type") || "").split(";")[0].trim() !== "application/json") return null;
+      const text = await response.text();
+      if (text.length > 1024 * 1024) return null;
+      const value = JSON.parse(text);
+      return value && typeof value === "object" ? value : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function loadSide() {
+    const [alerts, watch] = await Promise.all([peek("/api/alerts"), peek("/api/watch")]);
+    // An answer that is not the one the page knows counts as none.
+    side = {
+      alerts: alerts && Array.isArray(alerts.log) ? { email: !!alerts.email, telegram: !!alerts.telegram, last: alerts.log[0] && typeof alerts.log[0] === "object" ? alerts.log[0] : null } : null,
+      sites: watch && Array.isArray(watch.sites) ? watch.sites.filter((s) => s && typeof s.target === "string" && s.target) : null,
+    };
+    drawAttention();
+  }
+
+  // Text from the server is shown as text, and kept short.
+  const clip = (value) => {
+    const text = typeof value === "string" ? value.trim() : "";
+    return text.length > 200 ? text.slice(0, 199) + "…" : text;
+  };
+
+  // showOnly shows the list filtered as its tile would.
+  function showOnly(kind) {
+    filter = kind;
+    draw();
+    if (typeof list.scrollIntoView === "function") list.scrollIntoView({ block: "start" });
+  }
+
+  // The steps for certificates that have ended, or end within 30 days: one
+  // is named with its own step, several are shown together on the list.
+  function certificateItems(found, kind, now) {
+    if (!found.length) return [];
+    const first = found[0];
+    const when = ui.lifetime(first.not_after, now).text;
+    if (found.length > 1) {
+      return [{ kind, icon: kind === "bad" ? "bad" : "alert",
+        title: found.length + (kind === "bad" ? " certificates have ended" : " certificates end within 30 days"),
+        detail: "The first: " + nameOf(first) + ", " + when.toLowerCase() + ".", action: ["Show them", () => showOnly(kind)] }];
+    }
+    const renewing = waiting.some((q) => q.renews === first.fingerprint);
+    const named = (first.dns_names || []).length || (first.ip_addresses || []).length;
+    return [{ kind, icon: kind === "bad" ? "bad" : "alert",
+      title: nameOf(first) + (kind === "bad" ? " has ended" : " ends soon"),
+      detail: when + "." + (renewing ? " Its renewal waits for the new certificate: add it when it arrives." :
+        kind === "bad" ? " Renew it, or delete it if nothing uses it." : " Renew it before it ends."),
+      action: renewing ? ["Add certificate", () => openAdd()] : named ? ["Renew", () => { showSheet(first); openRenew(); }] : ["Open", () => showSheet(first)] }];
+  }
+
+  // Watched websites whose last check found a problem, or something to look at.
+  function siteItems(sites) {
+    const items = [];
+    const groups = [[sites.filter((s) => s.state === "failed" || s.state === "unreachable"), "bad"], [sites.filter((s) => s.state === "attention"), "soon"]];
+    for (const [found, kind] of groups) {
+      if (!found.length) continue;
+      const first = found[0];
+      const title = found.length > 1 ? found.length + " watched websites " + (kind === "bad" ? "have a problem" : "need a look") :
+        first.target + (first.state === "unreachable" ? " gives no answer" : kind === "bad" ? " has a problem" : " needs a look");
+      const detail = clip(first.problem) || (first.state === "unreachable" ? "Rootwell could not reach it at its last check." : "See what its last check found.");
+      items.push({ kind, icon: "eye", title, detail: found.length > 1 ? first.target + ": " + detail : detail, action: ["Watched sites", "/watched"] });
+    }
+    return items;
+  }
+
+  // Alerts that are off, or whose last send failed on a channel still on.
+  function alertItems(alerts) {
+    if (!alerts.email && !alerts.telegram) {
+      return [{ kind: "info", icon: "bell", title: "Alerts are off",
+        detail: "Rootwell cannot tell you before a certificate ends. Send its alerts to e-mail or Telegram.", action: ["Set up alerts", "/alerts"] }];
+    }
+    const results = alerts.last && alerts.last.results && typeof alerts.last.results === "object" ? alerts.last.results : {};
+    const failed = [["email", "E-mail"], ["telegram", "Telegram"]].filter(([key]) => alerts[key] && typeof results[key] === "string" && results[key]);
+    if (!failed.length) return [];
+    return [{ kind: "bad", icon: "bell", title: "The last alert was not sent",
+      detail: failed.map(([key, label]) => label + ": " + clip(results[key])).join(" "), action: ["Alerts", "/alerts"] }];
+  }
+
+  function attentionItem(item) {
+    const row = ui.el("li", "attention-item");
+    row.dataset.kind = item.kind;
+    const mark = ui.el("span", "stat-mark " + item.kind);
+    mark.appendChild(ui.icon(item.icon));
+    row.appendChild(mark);
+    const words = ui.el("div");
+    words.appendChild(ui.el("strong", "", item.title));
+    words.appendChild(ui.el("small", "", item.detail));
+    row.appendChild(words);
+    const [label, act] = item.action;
+    if (typeof act === "string") {
+      const link = ui.el("a", "btn btn-secondary btn-sm", label);
+      link.href = act;
+      row.appendChild(link);
+    } else {
+      const button = ui.el("button", "btn btn-secondary btn-sm", label);
+      button.type = "button";
+      button.addEventListener("click", act);
+      row.appendChild(button);
+    }
+    return row;
+  }
+
+  function drawAttention() {
+    const now = Date.now();
+    const current = records.filter((r) => !r.replaced_by);
+    if (!side || !current.length) {
+      attention.hidden = true;
+      allClear.hidden = true;
+      shownAttention = "";
+      return;
+    }
+    const byEnd = (a, b) => Date.parse(a.not_after) - Date.parse(b.not_after);
+    const items = [
+      ...certificateItems(current.filter((r) => kindOf(r, now) === "bad").sort(byEnd), "bad", now),
+      ...certificateItems(current.filter((r) => kindOf(r, now) === "soon").sort(byEnd), "soon", now),
+      ...(side.sites ? siteItems(side.sites) : []),
+      ...(side.alerts ? alertItems(side.alerts) : []),
+    ];
+    const order = { bad: 0, soon: 1, info: 2 };
+    items.sort((a, b) => order[a.kind] - order[b.kind]);
+    // "Nothing needs you" is said only when both other answers came back.
+    const next = items.length || !side.alerts || !side.sites ? null : current.filter((r) => kindOf(r, now) === "good").sort(byEnd)[0];
+    const key = JSON.stringify([items.map((i) => [i.kind, i.title, i.detail, i.action[0]]), next && [next.fingerprint, ui.lifetime(next.not_after, now).text]]);
+    if (key === shownAttention) return;
+    shownAttention = key;
+    attention.hidden = !items.length;
+    allClear.hidden = !next;
+    if (items.length) {
+      attentionCount.textContent = items.length === 1 ? "1 thing" : items.length + " things";
+      attentionList.replaceChildren(...items.map(attentionItem));
+      allClear.replaceChildren();
+      return;
+    }
+    attentionList.replaceChildren();
+    if (!next) return;
+    // Nothing to do: say so, and which certificate ends next.
+    const mark = ui.el("span", "stat-mark good");
+    mark.appendChild(ui.icon("ok"));
+    const words = ui.el("div");
+    words.appendChild(ui.el("strong", "", "Nothing needs you now"));
+    words.appendChild(ui.el("small", "", "Next to end: " + nameOf(next) + ", " + ui.lifetime(next.not_after, now).text.toLowerCase() + "."));
+    const look = ui.el("button", "btn btn-ghost btn-sm", "Open");
+    look.type = "button";
+    look.addEventListener("click", () => showSheet(next));
+    allClear.replaceChildren(mark, words, look);
+  }
 
   // ── One certificate ────────────────────────────────────────────────────
 
@@ -1243,4 +1424,5 @@
   globalThis.addEventListener("pagehide", () => { resetAdd(); resetDownload(); resetKeyPanel(); });
 
   void load();
+  void loadSide();
 })();
