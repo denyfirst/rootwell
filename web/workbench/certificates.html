@@ -38,6 +38,11 @@
 <div class="page-head"><div><h1>Certificates</h1><p>The certificates you keep here, with their keys. Rootwell tells you before one ends. Websites it checks for you are on <a href="/watched">Watched sites</a>.</p></div><div class="page-actions"><button class="btn" id="add-start" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add certificate</button></div></div>
 <div class="status-line" id="page-status" role="status" aria-live="polite"></div>
 <p class="notice bad" id="list-error" role="alert" hidden></p>
+<section class="card attention" id="attention" aria-labelledby="attention-title" hidden>
+  <div class="card-head"><h3 id="attention-title">Needs your attention</h3><span class="pill pill-plain" id="attention-count"></span></div>
+  <ul class="attention-list" id="attention-list"></ul>
+</section>
+<div class="all-clear" id="all-clear" hidden></div>
 <div class="stats" id="stats" hidden></div>
 <div class="gap-bottom" id="search-row" hidden><input class="input" id="search" type="search" autocomplete="off" placeholder="Search names, servers or owners" aria-label="Search certificates"></div>
 <section class="card gap-bottom" id="waiting" aria-labelledby="waiting-title" hidden>

@@ -20,6 +20,9 @@
     chevron: [["", "path", "M9.5 6l6 6-6 6"]],
     trash: [["", "path", "M4.5 7h15M9.5 7V4.5h5V7"], ["soft-fill", "path", "M6.5 7l1 12.5h9l1-12.5"]],
     renew: [["", "path", "M19 12a7 7 0 1 1-2.05-4.95M19 4.5V9h-4.5"]],
+    // As the menu draws Alerts and Watched sites.
+    bell: [["soft-fill", "path", "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"], ["", "path", "M10 20.5a2 2 0 0 0 4 0"]],
+    eye: [["soft-fill", "path", "M2.5 12c2.2-4.3 5.4-6.5 9.5-6.5s7.3 2.2 9.5 6.5c-2.2 4.3-5.4 6.5-9.5 6.5S4.7 16.3 2.5 12z"], ["", "circle", "12,12,3"]],
   };
 
   function icon(name, extra) {
