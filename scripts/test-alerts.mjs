@@ -17,7 +17,7 @@ for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "docume
 assert.deepEqual([...new Set([...source.matchAll(/call\("([^"]+)"/g)].map((m) => m[1]))].sort(),
   ["/api/alerts", "/api/alerts/email", "/api/alerts/remove", "/api/alerts/telegram", "/api/alerts/test"]);
 assert.match(html, /<a class="nav-item" href="\/alerts" aria-current="page">/);
-for (const script of ["/session.js", "/fresh.js", "/ui.js", "/alerts.js"]) assert.ok(html.includes(`<script src="${script}" defer></script>`), `alerts.html loads ${script}`);
+for (const script of ["/session.js", "/codes.js", "/fresh.js", "/ui.js", "/alerts.js"]) assert.ok(html.includes(`<script src="${script}" defer></script>`), `alerts.html loads ${script}`);
 assert.doesNotMatch(html, /style="|demo|<input class="input[^>]*value=/i, "no inline style, no demo material, no field filled in");
 
 // ── A stand-in for /api/alerts ───────────────────────────────────────────

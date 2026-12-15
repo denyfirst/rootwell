@@ -19,7 +19,7 @@ assert.match(html, /<a href="\/certificates">Certificates<\/a>/);
 const lower = html.toLowerCase();
 assert.ok(!lower.includes(" style="), "no inline style");
 const scripts = lower.split("<script").slice(1);
-assert.equal(scripts.length, 5);
+assert.equal(scripts.length, 6);
 for (const tag of scripts) assert.ok(tag.startsWith(" src=\"/") && tag.slice(0, tag.indexOf(">")).includes(".js\""), "every script is a file: " + tag.slice(0, 40));
 
 class Node {

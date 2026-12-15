@@ -181,6 +181,13 @@ ACME and delivery to servers come after the first one.
   name and password, then a six-digit code from the phone or a recovery code.
   After a recovery code, the page says how many are left and offers to make
   new ones; the fresh-code dialog does the same.
+- The six-digit code goes in six boxes, on sign-in, in the fresh-code dialog
+  and when a phone is set up. They are one real field, so pasting, the
+  browser's one-time-code autofill and screen readers work as in any field.
+  On sign-in and in the dialog the sixth digit sends the code; a letter, or
+  **Use a recovery code** under the boxes, turns them into one plain field.
+  Setting up a phone keeps its button. A code short of six digits is not
+  sent, so it spends no try.
 - **Passkeys**, optional: a passkey added on the Account page signs in in
   place of the phone code, with the device's fingerprint, face or PIN, and
   answers the fresh-code dialog too. It works only on the name it was added
@@ -211,6 +218,11 @@ ACME and delivery to servers come after the first one.
   Edge's virtual authenticator: a passkey added on Account, a sign-in with
   the password and the passkey, and the passkey removed with that sign-in as
   the fresh code; 71 checks passed.
+- The code boxes were tested in headless Edge against a throwaway build
+  on the Linux test machine, on 15 December 2026: setup, sign-in
+  typed and pasted, a wrong code, five digits, a recovery code typed and by
+  the switch, the fresh-code dialog and a move to a new phone, with each
+  digit inside its box at 1440, 390 and 320 pixels; 56 checks passed.
 - Backups were tested on the same Linux test machine. A backup downloaded
   from the Installation page in a real browser was restored through the
   maintenance container into an empty data directory; the browser test then

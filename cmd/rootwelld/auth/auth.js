@@ -42,11 +42,25 @@
   const tooMany = "Too many wrong tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
 
+  // A code from the phone goes in six boxes (codes.js). Should that script be
+  // missing, the field still takes the code as it is typed.
+  function codeBoxes(id, holder, options) {
+    const input = $(id);
+    // A new try starts clean: what was said about the last one goes. This
+    // listens first, so a sixth digit that sends at once is answered after.
+    input.addEventListener("input", () => say(""));
+    if (globalThis.rootwellCodes) return globalThis.rootwellCodes.attach(input, $(holder), options);
+    return { clear() { input.value = ""; }, reset() { input.value = ""; }, mode: "plain" };
+  }
+  // Setting up a phone, here or on the Account page, keeps its own button:
+  // the boxes do not send the code by themselves.
+  const phoneCode = mode === "setup" || mode === "account" ? codeBoxes("phone-code", "phone-boxes", {}) : null;
+
   function showPhone(value) {
     if (!value || typeof value.key !== "string" || !/^[A-Z2-7]{32}$/.test(value.key) || !globalThis.rootwellQR($("phone-qr"), value.qr)) return false;
     $("phone-key").textContent = globalThis.rootwellGroups(value.key);
     $("phone-step").hidden = false;
-    $("phone-code").value = "";
+    phoneCode.reset();
     $("phone-code").focus();
     return true;
   }
@@ -88,6 +102,7 @@
   function forgetOnLeave(fields) {
     window.addEventListener("pagehide", () => {
       for (const id of fields) $(id).value = "";
+      if (phoneCode) phoneCode.reset();
       $("phone-key").textContent = "";
       $("phone-qr").replaceChildren();
       $("codes").replaceChildren();
@@ -123,6 +138,9 @@
     const passwordForm = $("password-form");
     const codeForm = $("code-form");
     const passkeyButton = $("passkey-sign-in");
+    // The sixth digit signs in by itself; a letter, or the switch under the
+    // boxes, takes a recovery code instead.
+    const codeField = codeBoxes("code", "code-boxes", { auto: true, recovery: true, toggle: $("code-switch") });
     // A passkey may stand in for the phone code when the account has one and
     // this browser can use it.
     const offerPasskey = async () => {
@@ -134,14 +152,14 @@
     const showCode = () => {
       passwordForm.hidden = true;
       codeForm.hidden = false;
-      $("code").value = "";
+      codeField.reset(); // each time, the six boxes, empty
       $("code").focus();
       void offerPasskey();
     };
     const showPassword = () => {
       codeForm.hidden = true;
       passwordForm.hidden = false;
-      $("code").value = "";
+      codeField.clear(); // forgets a code typed and not sent
       $("name").focus();
     };
     // After a recovery code, the page says how many are left before going
@@ -175,8 +193,14 @@
     });
     guard(codeForm, async () => {
       const code = $("code").value.trim();
-      $("code").value = "";
-      if (!code) return say("Enter the code your phone shows.");
+      // A phone code short of six digits is not sent, and stays to be
+      // finished: sending it would only spend one of the few tries.
+      if (!code || (codeField.mode === "phone" && !/^\d{6}$/.test(code))) {
+        $("code").focus();
+        return say(codeField.mode === "recovery" ? "Enter one of your recovery codes." :
+          code ? "Enter the six digits your phone shows." : "Enter the code your phone shows.");
+      }
+      codeField.clear();
       const answer = await send("/api/session/code", { code });
       if (answer.status === 204) return window.location.assign("/certificates");
       if (answer.status === 200) return showLeft(answer.value);
@@ -277,8 +301,9 @@
     }
     guard($("phone-form"), async () => {
       const code = $("phone-code").value.trim();
-      $("phone-code").value = "";
+      // Short of six digits, nothing is sent and the digits stay to be finished.
       if (!/^\d{6}$/.test(code)) return say("Enter the six digits your phone shows.");
+      phoneCode.clear();
       const answer = await send("/api/setup/confirm", { code });
       if (answer.status === 200) {
         $("phone-step").hidden = true;
@@ -329,8 +354,9 @@
     });
     guard($("phone-form"), async () => {
       const code = $("phone-code").value.trim();
-      $("phone-code").value = "";
+      // Short of six digits, nothing is sent and the digits stay to be finished.
       if (!/^\d{6}$/.test(code)) return say("Enter the six digits the new phone shows.");
+      phoneCode.clear();
       const answer = await sendFresh("/api/phone/confirm", { code });
       if (answer.status === 204) {
         $("phone-step").hidden = true;
@@ -338,6 +364,7 @@
       }
       if (answer.status === 401 && /signed out/i.test(answer.text)) return window.location.assign("/login");
       say(answer.status === 409 ? "Start again with Move to a new phone." : "That code does not match. Check the phone's clock, then enter the code it shows now.");
+      if (answer.status !== 409) $("phone-code").focus();
     });
     const passkeyList = $("passkeys");
     const drawPasskeys = (value) => {

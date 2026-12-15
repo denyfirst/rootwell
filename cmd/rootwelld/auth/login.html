@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/rootwell.css">
   <script src="/theme.js"></script>
   <script src="/passkey.js" defer></script>
+  <script src="/codes.js" defer></script>
   <script src="/auth.js" defer></script>
 </head>
 <body data-mode="login">
@@ -25,7 +26,7 @@
     </form>
     <form class="stack" id="code-form" method="post" action="/api/session/code" hidden>
       <p class="soft">Open the authenticator app on your phone and enter the six-digit code for Rootwell. No phone at hand? Enter one of your recovery codes.</p>
-      <div class="field"><label for="code">Code</label><input class="input mono" id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="64" required></div>
+      <div class="field"><label for="code">Code</label><div class="code-boxes" id="code-boxes"><input class="code-input" id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="64" required><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></div><button class="code-switch" id="code-switch" type="button">Use a recovery code</button></div>
       <button class="btn btn-block" type="submit">Sign in</button>
       <button class="btn btn-secondary btn-block" id="passkey-sign-in" type="button" hidden>Use a passkey instead</button>
       <button class="btn btn-ghost btn-block" id="start-over" type="button">Use another name</button>
