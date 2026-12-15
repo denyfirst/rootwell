@@ -41,7 +41,18 @@
   <section class="card" id="watched" aria-labelledby="watched-title">
     <div class="card-head"><h3 id="watched-title">Watched</h3><span class="pill pill-plain" id="watched-count"></span></div>
     <div class="card-body stack" id="watched-list"></div>
-    <p class="card-body meta" id="watched-empty" hidden>No website is watched yet. Add one above, or check one on <a href="/website-check">Website check</a> and choose Watch this site.</p>
+    <div class="empty" id="watched-empty" hidden>
+      <span class="cert-mark"><svg class="icon icon-xl" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M2.5 12c2.2-4.3 5.4-6.5 9.5-6.5s7.3 2.2 9.5 6.5c-2.2 4.3-5.4 6.5-9.5 6.5S4.7 16.3 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
+      <strong>No website is watched yet</strong>
+      <p>Add one above, or check one on <a href="/website-check">Website check</a> and choose Watch this site.</p>
+    </div>
+  </section>
+  <section class="card" id="suggest" aria-labelledby="suggest-title" hidden>
+    <div class="card-head"><h3 id="suggest-title">From your certificates</h3></div>
+    <div class="card-body stack">
+      <p class="meta">Names in the certificates you keep that Rootwell does not watch yet. Watch one with a press.</p>
+      <div class="pick-row" id="suggest-row" role="group" aria-labelledby="suggest-title"></div>
+    </div>
   </section>
 </div>
 </div></main>

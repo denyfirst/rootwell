@@ -11,6 +11,9 @@
   const button = document.getElementById("site-check");
   const status = document.getElementById("site-status");
   const result = document.getElementById("site-result");
+  const intro = document.getElementById("site-intro");
+  const picks = document.getElementById("site-picks");
+  const pickRow = document.getElementById("site-pick-row");
   let active = null;
 
   const svg = (paths) => {
@@ -38,6 +41,7 @@
     alert: [["soft-fill", "c:12,12,8.5"], ["", "M12 7.5v5.5M12 16.3v.2"]],
     certificate: [["soft-fill", "M5 3.5h10l4 4v13H5z"], ["", "M15 3.5v4h4M8.5 11h7M8.5 14.5h4.5"]],
     root: [["soft-fill", "M12 3.5l7 3v5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5v-5z"], ["", "M9 12l2.2 2.2L15.5 10"]],
+    eye: [["soft-fill", "M2.5 12c2.2-4.3 5.4-6.5 9.5-6.5s7.3 2.2 9.5 6.5c-2.2 4.3-5.4 6.5-9.5 6.5S4.7 16.3 2.5 12z"], ["", "c:12,12,3"]],
   };
 
   function el(tag, className, text) {
@@ -387,6 +391,7 @@
       status.className = "error-text";
       return;
     }
+    intro.hidden = true;
     active?.abort();
     const controller = new AbortController();
     active = controller;
@@ -428,8 +433,50 @@
     }
   }
 
+  // ── Your sites ─────────────────────────────────────────────────────────
+  // Above the result, the sites a person is likely to check: the watched
+  // ones, then the names in the certificates they keep, the soonest to end
+  // first. A press fills the field and checks, as typing and Check would; a
+  // wildcard names no site, so it is left out.
+  const maxPicks = 12;
+  function pickNames(records) {
+    const seen = new Set();
+    const names = [];
+    const add = (name, from) => {
+      if (typeof name !== "string" || name.startsWith("*.") || target(name) !== name || seen.has(name)) return;
+      seen.add(name);
+      names.push({ name, from });
+    };
+    for (const site of watchedSites) add(site.target, "watched");
+    const current = (records || []).filter((r) => !r.replaced_by && Number.isFinite(Date.parse(r.not_after)))
+      .sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after));
+    for (const record of current) {
+      for (const name of [...(Array.isArray(record.dns_names) ? record.dns_names : []), ...(Array.isArray(record.ip_addresses) ? record.ip_addresses : [])]) add(name, "kept");
+    }
+    return names.slice(0, maxPicks);
+  }
+
+  function drawPicks(records) {
+    const names = pickNames(records);
+    picks.hidden = names.length === 0;
+    pickRow.replaceChildren(...names.map(({ name, from }) => {
+      const pick = el("button", "pick");
+      pick.type = "button";
+      pick.setAttribute("aria-label", "Check " + name);
+      pick.title = from === "watched" ? "Watched · check it now" : "In your certificates · check it now";
+      pick.appendChild(svg(from === "watched" ? glyph.eye : glyph.certificate));
+      pick.appendChild(el("span", "", name));
+      pick.addEventListener("click", () => {
+        if (active) return;
+        input.value = name;
+        form.requestSubmit();
+      });
+      return pick;
+    }));
+  }
+
   form.addEventListener("submit", check);
-  void loadWatched();
+  void Promise.all([loadWatched(), loadKept()]).then(([, records]) => drawPicks(records));
   // Certificates links here as /website-check#name.
   const named = decodeURIComponent(location.hash.slice(1));
   if (target(named)) input.value = named;

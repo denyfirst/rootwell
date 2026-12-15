@@ -296,4 +296,18 @@ await drop(...nine);
 assert.equal($("inspect-error").textContent, "Choose up to 8 files at once.");
 assert.equal($("inspect-result").hidden, true);
 
+
+// What the page gives, under the drop zone, as four tiles; they hide with the
+// drop zone once a file is open (a rule in rootwell.css, no script).
+{
+  const css = read("rootwell.css");
+  assert.match(css, /\n\.drop\[hidden\] ~ \.intro \{ display: none; \}/);
+  const drop = html.indexOf('class="drop"');
+  const intro = html.indexOf('<section class="intro" id="inspect-intro" aria-labelledby="inspect-intro-title">');
+  assert.ok(drop > 0 && intro > drop, "the tiles follow the drop zone");
+  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*$/, "nothing between the drop zone and the tiles");
+  assert.match(html, /<h2 class="intro-title" id="inspect-intro-title">What Inspect shows<\/h2>/);
+  assert.deepEqual([...html.matchAll(/<div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">[^]*?<\/svg><\/span><div><strong>([^<]+)<\/strong><small>[^<]+<\/small><\/div><\/div>/g)].map((m) => m[1]), ["Names and dates","Issuer and chain","Key and fingerprint","A key that matches"]);
+}
+
 console.log("Inspect reads chains, certificates and keys with the real engine, and forgets them on leaving.");

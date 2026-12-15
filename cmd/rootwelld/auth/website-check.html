@@ -37,8 +37,18 @@
     <input class="input" id="site" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="example.com or 10.0.0.5:8443" aria-label="Website or server">
     <button class="btn" id="site-check" type="submit">Check</button>
   </form>
+  <div class="picks" id="site-picks" hidden><span class="picks-label" id="site-picks-label">Your sites</span><div class="pick-row" id="site-pick-row" role="group" aria-labelledby="site-picks-label"></div></div>
   <p id="site-status" role="status" aria-live="polite"></p>
   <div id="site-result" class="stack" hidden></div>
+  <section class="intro" id="site-intro" aria-labelledby="site-intro-title">
+    <h2 class="intro-title" id="site-intro-title">What a check shows</h2>
+    <div class="intro-grid">
+      <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle class="soft-fill" cx="12" cy="12" r="8.5"/><path d="M8.3 12.4l2.6 2.6 4.8-5"/></svg></span><div><strong>A verdict in one line</strong><small>Whether browsers trust the site, or the first thing to fix.</small></div></div>
+      <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M5 3.5h10l4 4v13H5z"/><path d="M15 3.5v4h4M8.5 11h7M8.5 14.5h4.5"/></svg></span><div><strong>The chain visitors get</strong><small>Each certificate the server sends, in order up to a root, with its dates.</small></div></div>
+      <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle class="soft-fill" cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.3v.2"/></svg></span><div><strong>How to fix it</strong><small>What is wrong, in plain words, and what to change on the server.</small></div></div>
+      <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M12 3.5l7 3v5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5v-5z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg></span><div><strong>The one you keep</strong><small>Whether the site sends the certificate you keep in Rootwell.</small></div></div>
+    </div>
+  </section>
 </div>
 </div></main>
 </div>

@@ -476,4 +476,18 @@ assert.equal($("convert-choices").children.length, 0);
   assert.equal(ui.friendlyName("x".repeat(200), "certificate").length, 80);
 }
 
+
+// What the page gives, under the drop zone, as four tiles; they hide with the
+// drop zone once a file is open (a rule in rootwell.css, no script).
+{
+  const css = read("rootwell.css");
+  assert.match(css, /\n\.drop\[hidden\] ~ \.intro \{ display: none; \}/);
+  const drop = html.indexOf('class="drop"');
+  const intro = html.indexOf('<section class="intro" id="convert-intro" aria-labelledby="convert-intro-title">');
+  assert.ok(drop > 0 && intro > drop, "the tiles follow the drop zone");
+  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*$/, "nothing between the drop zone and the tiles");
+  assert.match(html, /<h2 class="intro-title" id="convert-intro-title">What Convert makes<\/h2>/);
+  assert.deepEqual([...html.matchAll(/<div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">[^]*?<\/svg><\/span><div><strong>([^<]+)<\/strong><small>[^<]+<\/small><\/div><\/div>/g)].map((m) => m[1]), ["PFX for Windows and IIS","PEM files for nginx and Apache","DER for Java and older systems","A key with a new password"]);
+}
+
 console.log("Convert opens PFX files, certificates and keys, and makes every format with the real engine.");

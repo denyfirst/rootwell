@@ -6,6 +6,7 @@ import vm from "node:vm";
 // from the server's report with textContent only; one request per check.
 const source = fs.readFileSync(new URL("../cmd/rootwelld/auth/website-check.js", import.meta.url), "utf8");
 const html = fs.readFileSync(new URL("../cmd/rootwelld/auth/website-check.html", import.meta.url), "utf8");
+const css = fs.readFileSync(new URL("../web/workbench/rootwell.css", import.meta.url), "utf8");
 for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "localStorage", "sessionStorage"]) {
   assert.ok(!source.includes(forbidden), `website-check.js must not use ${forbidden}`);
 }
@@ -52,6 +53,7 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
         await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
+  ids["site-form"].requestSubmit = () => ids["site-form"].listeners.submit({ preventDefault() {} });
   return { ids, requests, watch, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
 }
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
@@ -272,7 +274,7 @@ for (const bad of ["", "   ", "shop example.com"]) {
     const f = fixture({ reply: () => answer(200, { ...answerOf, hostname: site }), inventory });
     await f.submit(site);
     await settle();
-    assert.equal(inventory.calls, 1, "the kept list is read once per check");
+    assert.equal(inventory.calls, 2, "the kept list is read when the page opens, for Your sites, and once per check");
     assert.equal(f.requests.length, 1, "reading the kept list is not a second check");
     return f.ids["site-result"].children[1];
   };
@@ -342,4 +344,73 @@ for (const bad of ["", "   ", "shop example.com"]) {
   assert.match(f.ids["site-result"].children[1].text(), /^This is the certificate you keep in Rootwell./);
 }
 
-console.log("Website check draws the verdict, chain and fix, refuses empty or failed checks plainly, watches sites and names the certificate you keep.");
+// Your sites: the watched ones, then the names in the kept certificates, the
+// soonest to end first, without wildcards, replaced ones or names it could
+// not check; a press checks one, as typing and Check would. The tiles say
+// what a check shows until the first one runs.
+{
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  const rec = (names, end, extra = {}) => ({ fingerprint: "AB:CD", dns_names: names, ip_addresses: [], not_after: days(end), ...extra });
+  const records = [
+    rec(["shop.example.com", "www.shop.example.com"], 74),
+    rec(["mail.example.com"], 10),
+    rec(["*.example.com"], 5),
+    rec(["old.example.com"], 3, { replaced_by: "EF:01" }),
+    rec([], 300, { ip_addresses: ["10.0.0.5", "fd00::5"] }),
+    rec(["two words.example", "b\u00fccher.example", "shop.example.com"], 20),
+    { fingerprint: "EF:02", dns_names: ["nodate.example"], ip_addresses: [], not_after: "soon" },
+  ];
+  const watch = { sites: [{ target: "intranet.lab:8443" }, { target: "shop.example.com" }], fresh: true, freshAsked: 0, calls: [] };
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const f = fixture({ reply: async () => { await held; return answer(200, { ...healthy, hostname: "mail.example.com" }); }, watch, inventory: { status: 200, records, calls: 0 } });
+  await settle();
+  const row = f.ids["site-pick-row"];
+  assert.equal(f.ids["site-picks"].hidden, false);
+  assert.deepEqual(row.children.map((p) => p.children[1].textContent), ["intranet.lab:8443", "shop.example.com", "mail.example.com", "www.shop.example.com", "10.0.0.5", "fd00::5"]);
+  assert.deepEqual(row.children.slice(0, 3).map((p) => [p.tag, p.type, p.attributes["aria-label"], p.title]), [
+    ["button", "button", "Check intranet.lab:8443", "Watched \u00b7 check it now"],
+    ["button", "button", "Check shop.example.com", "Watched \u00b7 check it now"],
+    ["button", "button", "Check mail.example.com", "In your certificates \u00b7 check it now"]]);
+  assert.ok(row.children[0].children[0].children[0].attributes.d.startsWith("M2.5 12c"), "a watched site has the eye");
+  assert.ok(row.children[2].children[0].children[0].attributes.d.startsWith("M5 3.5h10"), "a kept name has the certificate");
+  assert.equal(f.ids["site-intro"].hidden, false, "the tiles show before any check");
+  // A refused entry is not a check: the tiles stay.
+  await f.submit("two words");
+  assert.equal(f.ids["site-intro"].hidden, false);
+  assert.equal(f.requests.length, 0);
+  // A press fills the field and checks; a second press waits for the first.
+  row.children[2].listeners.click();
+  await settle();
+  assert.equal(f.ids.site.value, "mail.example.com");
+  assert.equal(f.requests.length, 1);
+  assert.equal(JSON.parse(f.requests[0].options.body).target, "mail.example.com");
+  assert.equal(f.ids["site-intro"].hidden, true, "the tiles step aside once a check runs");
+  row.children[0].listeners.click();
+  await settle();
+  assert.equal(f.requests.length, 1, "no second check while one runs");
+  assert.equal(f.ids.site.value, "mail.example.com");
+  release();
+  await settle();
+  assert.equal(f.ids["site-result"].hidden, false);
+  assert.equal(f.ids["site-intro"].hidden, true);
+
+  // Twelve at most.
+  const many = fixture({ reply: () => answer(200, healthy), inventory: { status: 200, records: [rec(Array.from({ length: 15 }, (_, i) => "n" + i + ".example.com"), 40)], calls: 0 } });
+  await settle();
+  assert.equal(many.ids["site-pick-row"].children.length, 12);
+  // Nothing to offer: no row, and the tiles alone.
+  const none = fixture({ reply: () => answer(200, healthy), inventory: { status: 401, records: [], calls: 0 } });
+  await settle();
+  assert.equal(none.ids["site-picks"].hidden, true);
+  assert.equal(none.ids["site-intro"].hidden, false);
+
+  assert.match(html, /<div class="picks" id="site-picks" hidden><span class="picks-label" id="site-picks-label">Your sites<\/span><div class="pick-row" id="site-pick-row" role="group" aria-labelledby="site-picks-label"><\/div><\/div>/);
+  assert.match(html, /<section class="intro" id="site-intro" aria-labelledby="site-intro-title">\s*<h2 class="intro-title" id="site-intro-title">What a check shows<\/h2>/);
+  assert.equal((html.match(/class="intro-tile"/g) || []).length, 4);
+  assert.ok(html.indexOf('id="site-picks"') < html.indexOf('id="site-status"') && html.indexOf('id="site-result"') < html.indexOf('id="site-intro"'), "the row under the field, the tiles under the result");
+  assert.match(css, /\n\.pick \{[^}]*min-height: 36px/);
+  assert.match(css, /\n\.pick:focus-visible \{ outline: 2px solid var\(--tool\)/);
+}
+
+console.log("Website check draws the verdict, chain and fix, refuses empty or failed checks plainly, watches sites, names the certificate you keep, and offers the sites you have.");
