@@ -105,7 +105,10 @@ const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input
 function elements(html) {
   const out = [];
   const stack = [];
-  for (const m of html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g)) {
+  // A comment is read as one token and passed over, so a tag inside it is
+  // never taken for an element.
+  for (const m of html.matchAll(/<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g)) {
+    if (m[0].startsWith("<!--")) continue;
     const [, closing, tag, attrs, selfClosing] = m;
     const name = tag.toLowerCase();
     if (closing) {
