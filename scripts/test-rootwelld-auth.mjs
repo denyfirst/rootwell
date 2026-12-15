@@ -1,4 +1,4 @@
-// Drives the sign-in, setup and Account pages' real scripts (auth.js, qr.js,
+// Drives the sign-in, setup and Account pages' real scripts (auth.js, qr.js, codes.js,
 // fresh.js) against a stand-in DOM and server, and checks what they send and
 // show.
 import assert from "node:assert/strict";
@@ -11,6 +11,7 @@ const scripts = {
   qr: read("../cmd/rootwelld/auth/qr.js"),
   fresh: read("../web/workbench/fresh.js"),
   passkey: read("../cmd/rootwelld/auth/passkey.js"),
+  codes: read("../cmd/rootwelld/auth/codes.js"),
 };
 for (const [name, source] of Object.entries(scripts)) {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|sendBeacon|eval\(|new Function/, name);
@@ -40,6 +41,82 @@ class Node {
   focus() { this.focused = true; }
   click() { this.clicked = true; }
   querySelectorAll() { return this.buttons || []; }
+}
+
+// typeIn puts text in a field as typing, pasting or autofill does: the value
+// changes, then the field hears "input".
+const typeIn = (node, value, inputType = "insertText") => { node.value = value; return node.fire("input", { inputType }); };
+
+// ── The six boxes for a code from the phone (codes.js) ─────────────────────
+{
+  const attach = (options = {}) => {
+    const context = {};
+    context.globalThis = context;
+    vm.createContext(context);
+    vm.runInContext(scripts.codes, context, { filename: "codes.js" });
+    assert.equal(Object.isFrozen(context.rootwellCodes), true);
+    const input = new Node("input");
+    const box = new Node("div");
+    const toggle = options.toggle ? new Node("button") : undefined;
+    const sent = [];
+    input.form = { requestSubmit: () => sent.push(input.value) };
+    const field = context.rootwellCodes.attach(input, box, { ...options, toggle });
+    return { input, box, toggle, field, sent };
+  };
+
+  // Sign-in and the dialog: the sixth digit goes, a letter takes a recovery code.
+  const signIn = attach({ auto: true, recovery: true, toggle: true });
+  const { input, box, toggle, field, sent } = signIn;
+  assert.deepEqual([field.mode, box.dataset.mode, box.dataset.filled, input.inputMode, input.value], ["phone", "phone", "0", "numeric", ""]);
+  assert.equal(toggle.textContent, "Use a recovery code");
+  await typeIn(input, "12");
+  assert.deepEqual([input.value, box.dataset.filled, sent.length], ["12", "2", 0]);
+  await typeIn(input, "123-45 ", "insertText");
+  assert.deepEqual([input.value, box.dataset.filled, field.mode, sent.length], ["12345", "5", "phone", 0], "a dash or space is dropped, not taken as a recovery code");
+  await typeIn(input, "123456");
+  assert.deepEqual([input.value, box.dataset.filled, sent], ["123456", "6", ["123456"]], "the sixth digit sends the form");
+  await typeIn(input, "123456", "deleteContentBackward");
+  assert.equal(sent.length, 1, "never while deleting");
+  await typeIn(input, "12345678901234567890", "insertFromPaste");
+  assert.deepEqual([input.value, sent.at(-1), sent.length], ["123456", "123456", 2], "a longer paste keeps its first six digits");
+  await typeIn(input, "١٢٣٤٥٦");
+  assert.deepEqual([input.value, box.dataset.filled, field.mode], ["", "0", "phone"], "only the digits 0 to 9 count");
+  await typeIn(input, " ab");
+  assert.deepEqual([field.mode, box.dataset.mode, input.value, box.dataset.filled, input.inputMode], ["recovery", "recovery", "ab", "0", "text"], "a letter turns to a recovery code, keeping what was typed");
+  assert.equal(toggle.textContent, "Use the code from your phone");
+  await typeIn(input, "abcd-efgh-ijkl-mnop");
+  assert.deepEqual([input.value, box.dataset.filled, sent.length], ["abcd-efgh-ijkl-mnop", "0", 2], "a recovery code is left as typed and never goes by itself");
+  await typeIn(input, "<img src=x onerror=alert(1)>");
+  assert.equal(input.value, "<img src=x onerror=alert(1)>", "a field value, never markup");
+  field.clear();
+  assert.deepEqual([input.value, field.mode], ["", "recovery"], "clear keeps a recovery code a recovery code");
+  field.reset();
+  assert.deepEqual([input.value, field.mode, box.dataset.mode, input.inputMode, toggle.textContent], ["", "phone", "phone", "numeric", "Use a recovery code"]);
+  input.focused = false;
+  await toggle.fire("click");
+  assert.deepEqual([field.mode, input.value, input.focused], ["recovery", "", true], "the switch takes a recovery code");
+  await typeIn(input, "123456");
+  assert.deepEqual([input.value, sent.length], ["123456", 2], "digits in a recovery field stay as typed and do not send");
+  await toggle.fire("click");
+  assert.deepEqual([field.mode, input.value, box.dataset.filled], ["phone", "", "0"], "and back to the boxes, emptied");
+  // Without a form, or without requestSubmit, the sixth digit only fills the boxes.
+  delete input.form;
+  await typeIn(input, "654321");
+  assert.deepEqual([box.dataset.filled, sent.length], ["6", 2]);
+
+  // Setting up a phone: digits only, and the Confirm button sends.
+  const setup = attach();
+  await typeIn(setup.input, "12ab34");
+  assert.deepEqual([setup.input.value, setup.field.mode, setup.box.dataset.filled], ["1234", "phone", "4"], "a letter is dropped where no recovery code is taken");
+  await typeIn(setup.input, "123456");
+  assert.deepEqual([setup.box.dataset.filled, setup.sent.length], ["6", 0], "the sixth digit does not send");
+  await typeIn(setup.input, "1".repeat(100000), "insertFromPaste");
+  assert.equal(setup.input.value, "111111");
+  // A switch is ignored where no recovery code is taken.
+  const noSwitch = attach({ recovery: false, toggle: true });
+  await noSwitch.toggle.fire("click");
+  assert.equal(noSwitch.field.mode, "phone");
+  assert.equal(noSwitch.toggle.textContent, "", "nothing is written on a switch it does not use");
 }
 
 function load(mode, server, { fresh = async () => true, credentials = null, hash = "" } = {}) {
@@ -86,9 +163,13 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   vm.createContext(context);
   vm.runInContext(scripts.qr, context, { filename: "qr.js" });
   vm.runInContext(scripts.passkey, context, { filename: "passkey.js" });
+  vm.runInContext(scripts.codes, context, { filename: "codes.js" });
   context.rootwellFresh = fresh;
   vm.runInContext(scripts.auth, context, { filename: "auth.js" });
-  return { $, requests, redirects, replaced, context, pageHandlers, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
+  // type puts text in a field as typing, pasting or autofill does: the value
+  // changes, then the field hears "input".
+  const type = (id, value, inputType = "insertText") => { $(id).value = value; return $(id).fire("input", { inputType }); };
+  return { $, requests, redirects, replaced, context, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
 function noSecrets(page) {
@@ -155,7 +236,7 @@ for (const [left, says, tone, next] of [
   });
   await page.settle();
   page.$("recovery-step").hidden = true;
-  page.$("code").value = "abcd-efgh-ijkl-mnop";
+  await page.type("code", "abcd-efgh-ijkl-mnop");
   await page.submit("code-form");
   assert.deepEqual(page.redirects, [], "the page stays to say how many codes are left");
   assert.equal(page.$("code-form").hidden, true);
@@ -178,7 +259,7 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   });
   await page.settle();
   page.$("recovery-step").hidden = true;
-  page.$("code").value = "abcd-efgh-ijkl-mnop";
+  await page.type("code", "abcd-efgh-ijkl-mnop");
   await page.submit("code-form");
   assert.deepEqual(page.redirects, ["/certificates"]);
   assert.equal(page.$("recovery-step").hidden, true);
@@ -190,6 +271,65 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   await page.settle();
   await page.settle();
   assert.equal(page.$("code-form").hidden, false);
+}
+{
+  // The code in six boxes: short of six digits nothing is sent, the sixth
+  // digit signs in by itself, and a letter takes a recovery code.
+  let codeAnswer = text(401, "That code does not match.");
+  const page = load("login", (url, method) => {
+    if (url === "/api/session" && method === "GET") return json(200, { stage: "code" });
+    if (url === "/api/session/code") return codeAnswer;
+    if (url === "/api/session" && method === "POST") return empty(204);
+    if (url === "/api/session" && method === "DELETE") return empty(204);
+    throw new Error("unexpected " + url);
+  });
+  await page.settle();
+  const sent = () => page.requests.filter((r) => r.url === "/api/session/code").length;
+  assert.deepEqual([page.$("code-boxes").dataset.mode, page.$("code").inputMode, page.$("code-switch").textContent], ["phone", "numeric", "Use a recovery code"]);
+  await page.type("code", "12345");
+  page.$("code").focused = false;
+  await page.submit("code-form");
+  assert.equal(sent(), 0, "five digits are not sent: they would spend a try");
+  assert.equal(page.$("status").textContent, "Enter the six digits your phone shows.");
+  assert.equal(page.$("code").focused, true);
+  assert.deepEqual([page.$("code").value, page.$("code-boxes").dataset.filled], ["12345", "5"], "the digits stay to be finished");
+  await page.type("code", "");
+  await page.submit("code-form");
+  assert.equal(page.$("status").textContent, "Enter the code your phone shows.");
+  await page.type("code", "1");
+  assert.equal(page.$("status").textContent, "", "typing again clears the last message");
+  page.$("code").form = { requestSubmit: () => page.submit("code-form") };
+  await page.type("code", "123456", "insertFromPaste");
+  await page.settle();
+  assert.deepEqual(page.requests.at(-1).body, { code: "123456" }, "the sixth digit signs in");
+  assert.equal(page.$("status").textContent, "That code does not match.");
+  assert.deepEqual([page.$("code").value, page.$("code-boxes").dataset.filled], ["", "0"], "a wrong code empties the boxes");
+  await page.$("code-switch").fire("click");
+  assert.equal(page.$("code-boxes").dataset.mode, "recovery");
+  await page.submit("code-form");
+  assert.equal(page.$("status").textContent, "Enter one of your recovery codes.");
+  assert.equal(sent(), 1);
+  await page.type("code", "abcd-efgh-ijkl-mnop");
+  await page.submit("code-form");
+  assert.deepEqual(page.requests.at(-1).body, { code: "abcd-efgh-ijkl-mnop" });
+  assert.equal(page.$("code-boxes").dataset.mode, "recovery", "a wrong recovery code is typed again as one");
+  noSecrets(page);
+  // Back at the password, nothing typed is kept; the next code step starts
+  // with the six boxes again.
+  codeAnswer = text(401, "Too many wrong codes. Sign in again.");
+  await page.type("code", "abcd-efgh-ijkl-mnop");
+  await page.submit("code-form");
+  assert.equal(page.$("password-form").hidden, false);
+  assert.equal(page.$("code").value, "");
+  page.$("name").value = "ada";
+  page.$("password").value = "an account password for testing";
+  await page.submit("password-form");
+  assert.equal(page.$("code-form").hidden, false);
+  assert.deepEqual([page.$("code-boxes").dataset.mode, page.$("code").value, page.$("code-switch").textContent], ["phone", "", "Use a recovery code"]);
+  // Use another name forgets a code typed and not sent.
+  await page.type("code", "123");
+  await page.$("start-over").fire("click");
+  assert.deepEqual([page.$("password-form").hidden, page.$("code").value], [false, ""]);
 }
 
 // ── Setup link: the code, and for a reset the name, come in the fragment ───
@@ -269,6 +409,7 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   page.$("phone-code").value = "12345";
   await page.submit("phone-form");
   assert.equal(page.requests.length, 2, "a code that is not six digits is not sent");
+  assert.equal(page.$("phone-code").value, "12345", "the digits stay to be finished");
   page.$("phone-code").value = "123456";
   await page.submit("phone-form");
   assert.match(page.$("status").textContent, /does not match/);
@@ -398,15 +539,53 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
   };
   context.globalThis = context;
   vm.createContext(context);
+  vm.runInContext(scripts.codes, context, { filename: "codes.js" });
   vm.runInContext(scripts.fresh, context, { filename: "fresh.js" });
   const waiting = context.rootwellFresh();
   const [scrim, dialog] = created;
   assert.equal(dialog.hidden, false);
   assert.equal(scrim.hidden, false);
   const form = dialog.children[0];
-  const input = form.children[1].children[1].children[1];
-  input.value = " 123456 ";
+  const [, holder, toggle] = form.children[1].children[1].children;
+  const input = holder.children[0];
+  assert.equal(holder.className, "code-boxes");
+  assert.equal(input.id, "fresh-code");
+  assert.equal(input.autocomplete, "one-time-code");
+  assert.equal(input.inputMode, "numeric");
+  assert.deepEqual(holder.children.slice(1).map((s) => [s.tag, s.attributes["aria-hidden"]]), Array(6).fill(["span", "true"]), "six boxes, hidden from screen readers");
+  assert.equal(toggle.textContent, "Use a recovery code");
+  assert.equal(input.focused, true);
+  // Short of six digits, nothing is sent: it would only spend a try.
+  await typeIn(input, "12345");
   await form.fire("submit");
+  assert.equal(context.last, undefined, "five digits are not sent");
+  assert.equal(form.children[1].children[3].textContent, "Enter the six digits your phone shows.");
+  input.value = "";
+  await form.fire("submit");
+  assert.equal(context.last, undefined, "nothing is not sent");
+  assert.equal(form.children[1].children[3].textContent, "Enter the code your phone shows.");
+  await typeIn(input, "1");
+  assert.equal(form.children[1].children[3].textContent, "", "typing again clears the last message");
+  input.value = "";
+  // The sixth digit sends the code by itself, once, even if more arrives
+  // while it is out.
+  let pendingAnswer;
+  const late = new Promise((resolve) => { pendingAnswer = resolve; });
+  const realFetch = context.fetch;
+  let calls = 0;
+  context.fetch = async (url, options) => { calls++; await late; return realFetch(url, options); };
+  const submitting = [];
+  input.form = { requestSubmit: () => { submitting.push(form.fire("submit")); } };
+  await typeIn(input, "123 456", "insertFromPaste");
+  assert.equal(submitting.length, 1, "the sixth digit sends the form");
+  assert.equal(holder.dataset.filled, "6");
+  await typeIn(input, "123456", "insertText");
+  await form.fire("submit");
+  assert.equal(calls, 1, "one code at a time");
+  pendingAnswer();
+  await Promise.all(submitting);
+  context.fetch = realFetch;
+  delete input.form;
   assert.deepEqual(context.last, { code: "123456" });
   assert.equal(input.value, "", "a wrong code is emptied");
   assert.equal(dialog.hidden, false);
@@ -426,7 +605,7 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
   let settled = false;
   const recovered = context.rootwellFresh().then((v) => { settled = true; return v; });
   answer = json(200, { recovery_left: 2 });
-  input.value = "abcd-efgh-ijkl-mnop";
+  await typeIn(input, "abcd-efgh-ijkl-mnop");
   await form.fire("submit");
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(settled, false, "the dialog waits for Continue");
@@ -446,7 +625,7 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
   assert.equal(title.textContent, "Enter a code from your phone");
   assert.deepEqual([left.hidden, hint.hidden, field.hidden, cancel.hidden], [true, false, false, false]);
   answer = json(200, { recovery_left: 0 });
-  input.value = "abcd-efgh-ijkl-mnop";
+  await typeIn(input, "abcd-efgh-ijkl-mnop");
   await form.fire("submit");
   assert.equal(left.textContent, "That was the last one. Make new codes on the Account page now.");
   assert.equal(left.className, "notice bad");
@@ -456,7 +635,7 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
     // Another shape: the code was accepted, so the dialog closes and goes on.
     const next = context.rootwellFresh();
     answer = odd;
-    input.value = "abcd-efgh-ijkl-mnop";
+    await typeIn(input, "abcd-efgh-ijkl-mnop");
     await form.fire("submit");
     assert.equal(await next, true);
     assert.equal(left.hidden, true);
@@ -600,6 +779,74 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   const link = page.context.document.body.children.at(-1);
   assert.equal(link.download, "rootwell-backup-20261124T120000Z.db");
   assert.equal(link.clicked, true);
+}
+
+// ── Without codes.js the dialog's field still takes any code ───────────────
+{
+  const created = [];
+  const context = {
+    document: { body: { append: (...nodes) => created.push(...nodes) }, createElement: (tag) => new Node(tag) },
+    window: { location: { assign() {} }, addEventListener() {} },
+    fetch: async (url, options) => { context.last = JSON.parse(options.body); return empty(204); },
+  };
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(scripts.fresh, context, { filename: "fresh.js" });
+  const waiting = context.rootwellFresh();
+  const form = created[1].children[0];
+  const [, holder, toggle] = form.children[1].children[1].children;
+  assert.equal(toggle.hidden, true, "no switch without the boxes' script");
+  holder.children[0].value = "abcd-efgh-ijkl-mnop";
+  await form.fire("submit");
+  assert.deepEqual(context.last, { code: "abcd-efgh-ijkl-mnop" });
+  assert.equal(await waiting, true);
+}
+
+// ── The pages: six boxes over one field, codes.js loaded first ─────────────
+{
+  const page = (path) => read(path);
+  const fields = [
+    ["../cmd/rootwelld/auth/login.html", "code", "code-boxes", true],
+    ["../cmd/rootwelld/auth/setup.html", "phone-code", "phone-boxes", false],
+    ["../cmd/rootwelld/auth/account.html", "phone-code", "phone-boxes", false],
+  ];
+  for (const [path, id, holder, recovery] of fields) {
+    const html = page(path);
+    const boxes = html.match(new RegExp(`<div class="code-boxes" id="${holder}">(<input [^>]*>)((?:<span aria-hidden="true"></span>){6})</div>`));
+    assert.ok(boxes, path + ": one field and six hidden boxes");
+    assert.equal((html.match(/class="code-boxes"/g) || []).length, 1, path);
+    const input = boxes[1];
+    for (const attr of [`class="code-input"`, `id="${id}"`, `type="text"`, `inputmode="numeric"`, `autocomplete="one-time-code"`, `spellcheck="false"`, `maxlength="64"`, `required`]) {
+      assert.ok(input.includes(attr), `${path}: the code field has ${attr}`);
+    }
+    assert.ok(html.includes(`<label for="${id}">`), path + ": the field keeps its label");
+    assert.equal(html.includes(`<button class="code-switch" id="code-switch" type="button">Use a recovery code</button>`), recovery, path + ": the switch only where a recovery code is taken");
+  }
+  const pages = ["login", "setup", "account", "installation", "watched", "website-check"].map((p) => `../cmd/rootwelld/auth/${p}.html`)
+    .concat(["alerts", "certificates", "inspect", "convert", "request"].map((p) => `../web/workbench/${p}.html`));
+  for (const path of pages) {
+    const html = page(path);
+    const at = (src) => html.indexOf(`<script src="${src}" defer></script>`);
+    for (const user of ["/fresh.js", "/auth.js"]) {
+      if (at(user) < 0) continue;
+      assert.ok(at("/codes.js") >= 0 && at("/codes.js") < at(user), `${path} loads codes.js before ${user}`);
+    }
+  }
+  // Clipped, never scrolled: a scroll container would move the digits out of
+  // their boxes to show the caret. Motion stops where people ask for less.
+  const css = read("../web/workbench/rootwell.css");
+  const rule = (selector) => {
+    const start = css.indexOf("\n" + selector + " {");
+    assert.ok(start >= 0, selector + " is styled");
+    return css.slice(start, css.indexOf("}", start));
+  };
+  assert.match(rule(".code-boxes"), /overflow: clip;/);
+  assert.match(rule(".code-boxes"), /container-type: inline-size;/);
+  assert.doesNotMatch(css, /\.code-boxes[^{]*\{[^}]*overflow: (hidden|auto|scroll)/);
+  assert.match(rule(".code-input"), /letter-spacing: calc\(var\(--cell\) \+ var\(--gap\) - 1ch\);/);
+  assert.match(rule(".code-boxes"), /--box-h: clamp\(2.75rem, calc\(var\(--cell\) \* 1.15\), 3.25rem\);/, "the boxes keep their shape on a narrow phone");
+  assert.match(css, /\.code-boxes\[data-mode="recovery"\] > \.code-input \{[^}]*\n  height: var\(--control\);/, "a recovery field is as tall as any other field");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n  \*, \*::before, \*::after \{ transition: none !important; animation: none !important; \}/);
 }
 
 console.log("sign-in, setup, account and fresh-code pages behave as expected");

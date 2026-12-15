@@ -190,6 +190,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/qr.js":
 		g.authAsset(w, r, "auth/qr.js", "text/javascript; charset=utf-8")
 		return
+	case "/codes.js":
+		g.authAsset(w, r, "auth/codes.js", "text/javascript; charset=utf-8")
+		return
 	case "/passkey.js":
 		g.authAsset(w, r, "auth/passkey.js", "text/javascript; charset=utf-8")
 		return

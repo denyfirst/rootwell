@@ -38,13 +38,30 @@
     const label = document.createElement("label");
     label.htmlFor = "fresh-code";
     label.textContent = "Code";
+    // Six boxes over one field (codes.js): the sixth digit goes on by itself,
+    // and a letter or the switch takes a recovery code instead.
+    const holder = document.createElement("div");
+    holder.className = "code-boxes";
     const input = document.createElement("input");
-    input.className = "input mono";
+    input.className = "code-input";
     input.id = "fresh-code";
+    input.type = "text";
+    input.inputMode = "numeric";
     input.autocomplete = "one-time-code";
+    input.autocapitalize = "none";
     input.maxLength = 64;
     input.spellcheck = false;
-    field.append(label, input);
+    holder.appendChild(input);
+    for (let i = 0; i < 6; i++) {
+      const box = document.createElement("span");
+      box.setAttribute("aria-hidden", "true");
+      holder.appendChild(box);
+    }
+    const toggle = document.createElement("button");
+    toggle.className = "code-switch";
+    toggle.type = "button";
+    toggle.textContent = "Use a recovery code";
+    field.append(label, holder, toggle);
     const left = document.createElement("p");
     left.className = "notice info";
     left.setAttribute("role", "status");
@@ -53,6 +70,16 @@
     error.className = "error-text";
     error.setAttribute("role", "alert");
     body.append(hint, field, left, error);
+    // A new try starts clean: what was said about the last one goes. This
+    // listens first, so a sixth digit that sends at once is answered after.
+    input.addEventListener("input", () => { error.textContent = ""; });
+    let codes;
+    if (globalThis.rootwellCodes) {
+      codes = globalThis.rootwellCodes.attach(input, holder, { auto: true, recovery: true, toggle });
+    } else {
+      toggle.hidden = true;
+      codes = { clear() { input.value = ""; }, reset() { input.value = ""; }, mode: "plain" };
+    }
     const foot = document.createElement("div");
     foot.className = "dialog-foot";
     const cancel = document.createElement("button");
@@ -74,7 +101,7 @@
     scrim.hidden = true;
     dialog.hidden = true;
     document.body.append(scrim, dialog);
-    return { scrim, dialog, form, title, hint, field, input, left, error, cancel, go, passkey, used: false };
+    return { scrim, dialog, form, title, hint, field, input, codes, left, error, cancel, go, passkey, used: false, busy: false };
   }
 
   // A recovery code was spent: Rootwell accepted it, and the dialog says how
@@ -95,7 +122,7 @@
   function close(result) {
     // Once a code was accepted, closing goes on in any way.
     if (parts.used) result = true;
-    parts.input.value = "";
+    parts.codes.reset();
     parts.error.textContent = "";
     parts.dialog.hidden = true;
     parts.scrim.hidden = true;
@@ -107,11 +134,19 @@
   async function send(event) {
     event.preventDefault();
     if (parts.used) return close(true);
+    // The sixth digit sends the form by itself, even while a code is out:
+    // one at a time.
+    if (parts.busy) return;
     const code = parts.input.value.trim();
-    if (!code) {
-      parts.error.textContent = "Enter the code your phone shows.";
+    // A phone code short of six digits is not sent: it would only spend one
+    // of the few tries.
+    if (!code || (parts.codes.mode === "phone" && !/^\d{6}$/.test(code))) {
+      parts.error.textContent = parts.codes.mode === "recovery" ? "Enter one of your recovery codes." :
+        code ? "Enter the six digits your phone shows." : "Enter the code your phone shows.";
+      parts.input.focus();
       return;
     }
+    parts.busy = true;
     parts.go.disabled = true;
     try {
       const response = await fetch("/api/fresh", {
@@ -129,13 +164,14 @@
         window.location.assign("/login");
         return;
       }
-      parts.input.value = "";
+      parts.codes.clear();
       parts.error.textContent = response.status === 429 ? "Too many wrong tries. Wait a little, then try again." :
         response.status === 401 ? "That code does not match." : "Rootwell could not check the code. Try again.";
       parts.input.focus();
     } catch {
       parts.error.textContent = "Rootwell could not check the code. Try again.";
     } finally {
+      parts.busy = false;
       parts.go.disabled = false;
     }
   }
@@ -199,7 +235,7 @@
       parts.hint.hidden = parts.field.hidden = parts.cancel.hidden = false;
       parts.left.hidden = true;
       parts.error.textContent = "";
-      parts.input.value = "";
+      parts.codes.reset();
       // The passkey button shows only when the account has one, on a name.
       parts.passkey.hidden = true;
       if (globalThis.rootwellPasskey && globalThis.rootwellPasskey.supported()) {

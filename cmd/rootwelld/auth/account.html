@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/rootwell.css">
   <script src="/theme.js"></script>
   <script src="/session.js" defer></script>
+  <script src="/codes.js" defer></script>
   <script src="/fresh.js" defer></script>
   <script src="/qr.js" defer></script>
   <script src="/passkey.js" defer></script>
@@ -54,7 +55,7 @@
         <svg class="qr" id="phone-qr" role="img" aria-label="QR code with the key for your phone"></svg>
         <p class="meta">Cannot scan? Type this key into the app: <span class="mono" id="phone-key"></span></p>
         <form class="stack" id="phone-form" method="post" action="/api/phone/confirm">
-          <div class="field"><label for="phone-code">Code from the new phone</label><input class="input mono" id="phone-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+          <div class="field"><label for="phone-code">Code from the new phone</label><div class="code-boxes" id="phone-boxes"><input class="code-input" id="phone-code" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="64" required><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></div></div>
           <div class="inline"><button class="btn" type="submit">Use this phone</button><span class="meta">Other browsers sign out.</span></div>
         </form>
       </div>

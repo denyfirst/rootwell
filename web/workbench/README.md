@@ -29,8 +29,9 @@ save is not refused as out of date.
 
 Sign-in (`/login`) and setup (`/setup`) also come from `cmd/rootwelld/auth`.
 Sign-in takes the name and password, then a code from the phone or a
-recovery code; when the account has a passkey and the browser can use one,
-it also offers **Use a passkey instead**. Setup takes a setup code from the
+recovery code, in six boxes that sign in as the sixth digit arrives; when the
+account has a passkey and the browser can use one, it also offers **Use a
+passkey instead**. Setup takes a setup code from the
 server, a name and a password, shows a QR code for an authenticator app, and
 then the ten recovery codes, once. The sign-in page also links Rootwell's
 certificate authority, `/rootwell-ca.pem`, for a browser that warned about
@@ -39,8 +40,8 @@ the page.
 Every page links `/rootwell.css`, loads `/theme.js` for the colour scheme and
 `/session.js` for Sign out, and carries no inline style or script. The
 stylesheet, `theme.js`, `favicon.svg`, the typeface and the sign-in scripts
-(`auth.js`, `qr.js`, `passkey.js`) are served before sign-in so that the
-sign-in and setup pages work and look like the rest, and so is
+(`auth.js`, `qr.js`, `codes.js`, `passkey.js`) are served before sign-in so
+that the sign-in and setup pages work and look like the rest, and so is
 `/rootwell-ca.pem`; everything else needs a signed-in session.
 
 The hidden Renewals page and its older stylesheet were removed on
@@ -58,8 +59,16 @@ The hidden Renewals page and its older stylesheet were removed on
 - `fresh.js` — the dialog that asks for a code from the phone when Rootwell
   answers 428; it sends the code to `/api/fresh`. When the browser can use
   passkeys, its **Use a passkey** button answers instead, through
-  `/api/passkey/options` and `/api/passkey`. Certificates, Account and
-  Installation load it.
+  `/api/passkey/options` and `/api/passkey`. Certificates, Alerts, Website
+  check, Watched sites, Account and Installation load it.
+- `codes.js`, from `cmd/rootwelld/auth` — puts a code from the phone in six
+  boxes. It stays one real field, its digits spaced to sit in the boxes
+  drawn behind it, so typing, pasting, one-time-code autofill and screen
+  readers work as with any field. On sign-in and in the dialog, the sixth
+  digit sends the form; a letter, or **Use a recovery code** under the
+  boxes, turns them into one plain field for a recovery code. Setting up a
+  phone keeps its **Confirm** button. It sends and keeps nothing itself.
+  Every page with a code field or `fresh.js` loads it first.
 - `passkey.js`, from `cmd/rootwelld/auth` — turns Rootwell's passkey options
   into the browser's WebAuthn request, always asking the device to verify
   the person, and returns the answer as the fields the server reads. It
