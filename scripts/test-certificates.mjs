@@ -188,7 +188,13 @@ class Node {
   constructor(tag) {
     Object.assign(this, { tag, children: [], textContent: "", className: "", attributes: {}, hidden: false, disabled: false, value: "",
       type: "", checked: false, name: "", placeholder: "", files: null, listeners: {}, download: "", href: "", title: "", id: "", style: {}, scrollTop: 0, dataset: {} });
-    this.classList = { add: (c) => { this.className = (this.className + " " + c).trim(); }, remove() {} };
+    const tokens = () => this.className.split(/\s+/).filter(Boolean);
+    this.classList = {
+      add: (c) => { if (!tokens().includes(c)) this.className = [...tokens(), c].join(" "); },
+      remove: (c) => { this.className = tokens().filter((t) => t !== c).join(" "); },
+      contains: (c) => tokens().includes(c),
+      toggle: (c, on = !tokens().includes(c)) => { if (on) this.classList.add(c); else this.classList.remove(c); return Boolean(on); },
+    };
   }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }
@@ -271,6 +277,7 @@ const shop = api.records[0];
 await go(shop);
 assert.equal($("sheet").hidden, false);
 assert.match($("sheet-hero").text(), /^shop\.test Issued by Synthetic CA 1/);
+assert.equal($("sheet-hero").classList.contains("settled"), false, "a sheet that opens fills its lifetime bar");
 assert.equal($("sheet-names").text(), "shop.test");
 assert.match($("sheet-facts").text(), /^Private key Saved Key type ECDSA P-256 Fingerprint .+ Added /);
 // No issuer was saved with it: the chain says where it stops.
@@ -327,6 +334,7 @@ $("sheet-owner").value = "Ops team";
 $("sheet-owner").listeners.input();
 const firstSave = $("sheet-owner-save").listeners.click();
 assert.equal($("sheet-owner-save").disabled, true, "Save is disabled while the owner is being saved");
+assert.deepEqual($("sheet-edit-status").children.map((n) => [n.className, n.textContent]), [["meta busy", "Saving…"]], "work under way shows its ring");
 $("sheet-place").value = "IIS on win-3";
 $("sheet-place").listeners.keydown({ key: "Enter", preventDefault() {} });
 assert.equal($("sheet-place").value, "IIS on win-3", "a place typed while saving is kept");
@@ -335,6 +343,8 @@ await firstSave;
 await settle();
 assert.equal(ownerSaves(), ownerSavesBefore + 1, "a double click saves the owner once");
 assert.match(editStatus(), /Owner saved/);
+assert.ok(!$("sheet-edit-status").children.some((n) => n.className.includes("busy")), "the ring goes with the work");
+assert.equal($("sheet-hero").classList.contains("settled"), true, "drawn again for the same certificate, the bar stays still");
 assert.equal($("sheet-owner-save").disabled, true, "the saved owner leaves nothing to save");
 assert.equal($("sheet-place-add").disabled, false, "the place typed meanwhile can be added");
 $("sheet-place").value = "";
@@ -445,6 +455,7 @@ assert.equal(downloads.length, downloadsTyped + 1);
 // measured them, and starts at the file field without scrolling again.
 const mail = api.records[1];
 await go(mail);
+assert.equal($("sheet-hero").classList.contains("settled"), false, "another certificate's sheet fills its bar again");
 assert.match($("sheet-facts").text(), /Private key Not saved Add the key/);
 let keyFileFocus = null;
 $("key-file").focus = (options) => { keyFileFocus = options || {}; };
@@ -1129,12 +1140,13 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.match(strip()[0][1], /^Alerts are off /);
   api.side = null;
 
-  // Above the counts, named by its heading; it rises in unless motion is reduced.
-  assert.match(html, /<section class="card attention" id="attention" aria-labelledby="attention-title" hidden>\s*<div class="card-head"><h3 id="attention-title">Needs your attention<\/h3>/);
+  // Above the counts, named by its heading; it rises in as it arrives, unless
+  // motion is reduced (scripts/test-motion.mjs holds the motion rules).
+  assert.match(html, /<section class="card attention arrive" id="attention" aria-labelledby="attention-title" hidden>\s*<div class="card-head"><h3 id="attention-title">Needs your attention<\/h3>/);
   assert.ok(html.indexOf('id="attention"') < html.indexOf('id="all-clear"') && html.indexOf('id="all-clear"') < html.indexOf('id="stats"'));
+  assert.match(html, /<div class="all-clear arrive" id="all-clear" hidden>/);
   const css = read("rootwell.css");
-  assert.match(css, /\n\.attention \{[^}]*animation: rise /);
-  assert.match(css, /\n\.all-clear \{[^}]*animation: rise /);
+  assert.match(css, /\n\.arrive, \.result-enter \{ animation: enter /);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{ transition: none !important; animation: none !important; \}/);
 }
 

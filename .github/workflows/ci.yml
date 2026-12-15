@@ -302,6 +302,7 @@ jobs:
           node --check scripts/test-inspect.mjs
           node --check scripts/test-convert.mjs
           node --check scripts/test-request.mjs
+          node --check scripts/test-motion.mjs
 
       - name: Test the browser engine and the pages
         run: |
@@ -324,6 +325,7 @@ jobs:
           node scripts/test-convert.mjs "${wasm}" "${runtime}"
           node scripts/test-request.mjs "${wasm}" "${runtime}"
           node scripts/test-alerts.mjs
+          node scripts/test-motion.mjs
 
       - name: Smoke test PFX preparation and certificate custody in the vault
         run: go test -race -run '^TestPreparePreservesPublicCollectionAndOnlyEncryptsMatchingKey$|^TestPrepareRefusesWrongPasswordTamperAndUnrelatedWithoutPartialMaterial$|^TestPrepareOpensLegacyWindowsAndPasswordlessPFX$|^TestLinuxCertificatesLiveInTheVaultAndSurviveARestart$|^TestPFXImportPreparationHasNoNetworkOrCustodyAuthority$' -count=1 -timeout=8m ./internal/browserpfximport ./cmd/rootwelld ./internal/architecture

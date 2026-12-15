@@ -209,7 +209,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
   min-height: var(--control); padding: 0 var(--sp-5);
   color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); border-radius: var(--r);
   font-size: var(--fs-16); font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, translate 0.1s;
 }
 .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn-secondary { color: var(--ink); background: var(--card); border-color: var(--rule-strong); }
@@ -605,8 +605,6 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .error-text { color: var(--insecure); font-size: var(--fs-14); font-weight: 500; }
 .file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .drop:has(.file-input:focus-visible) { outline: 2px solid var(--tool); outline-offset: 2px; }
-.result-enter { animation: rise 0.18s ease-out; }
-@keyframes rise { from { transform: translateY(6px); } to { transform: none; } }
 details.more { border-top: 1px solid var(--rule); }
 details.more > summary { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--control); color: var(--ink-soft); font-size: var(--fs-14); font-weight: 600; cursor: pointer; list-style: none; }
 details.more > summary::-webkit-details-marker { display: none; }
@@ -621,7 +619,7 @@ button.stat:hover { border-color: var(--rule-strong); }
 .status-line:not(:empty) { margin-bottom: var(--sp-4); }
 /* What needs you, above the counts: one row per thing, each with the step
    that does it; or, when nothing does, one calm line. */
-.attention { margin-bottom: var(--sp-5); overflow: hidden; animation: rise 0.18s ease-out; }
+.attention { margin-bottom: var(--sp-5); overflow: hidden; }
 .attention .card-head { padding-block: var(--sp-3); }
 .attention-list { margin: 0; padding: 0; list-style: none; }
 .attention-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); }
@@ -632,7 +630,7 @@ button.stat:hover { border-color: var(--rule-strong); }
 .attention-item .btn, .all-clear .btn { flex: none; margin-left: auto; }
 .attention .stat-mark, .all-clear .stat-mark { flex: none; width: 36px; height: 36px; }
 .stat-mark.info { color: var(--tool); background: var(--tool-wash); }
-.all-clear { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-lg); animation: rise 0.18s ease-out; }
+.all-clear { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-lg); }
 .all-clear > div { flex: 1 1 14rem; min-width: 0; }
 @media (max-width: 720px) {
   .attention-item, .all-clear { padding: var(--sp-3) var(--sp-4); }
@@ -659,7 +657,7 @@ button.stat:hover { border-color: var(--rule-strong); }
 .picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .picks-label { color: var(--ink-soft); font-size: var(--fs-14); font-weight: 600; }
 .pick-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
-.pick { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; max-width: 100%; padding: 0 var(--sp-3); color: var(--ink); background: var(--card); border: 1px solid var(--rule-strong); border-radius: var(--r); font: inherit; font-size: var(--fs-14); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.pick { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; max-width: 100%; padding: 0 var(--sp-3); color: var(--ink); background: var(--card); border: 1px solid var(--rule-strong); border-radius: var(--r); font: inherit; font-size: var(--fs-14); cursor: pointer; transition: border-color 0.15s, background-color 0.15s, translate 0.1s; }
 .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick .icon { width: 16px; height: 16px; color: var(--tool); }
 .pick:hover { border-color: var(--tool); background: var(--tool-wash); }
@@ -668,3 +666,54 @@ button.stat:hover { border-color: var(--rule-strong); }
 @media (max-width: 720px) {
   .intro-tile { padding: var(--sp-3) var(--sp-4); }
 }
+
+/* ── Motion ─────────────────────────────────────────────────────────────── */
+/* Calm and short: a page and what loads into it rise a little into place, a
+   sheet slides in from its side, a dialog grows from its middle, a lifetime
+   fills up to today. Nothing bounces, and nothing loops but the ring beside
+   work under way. Only opacity and position move, never the layout. Whoever
+   asks for less motion gets none: the reduced-motion rule above stops every
+   animation and transition, and each one ends where the page already is, so
+   nothing waits hidden. */
+:root { --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1); }
+@keyframes enter { from { opacity: 0; translate: 0 8px; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes sheet-in { from { opacity: 0; translate: 40px 0; } }
+@keyframes dialog-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.96); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes fill-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes spin { to { rotate: 1turn; } }
+
+/* A page: its heading, then its column; on Certificates, each block as its
+   data arrives. The scrim, the sheet and the dialogs stay outside every
+   moving box: a moving box would carry a fixed layer along with it. */
+.page-head, .signin-box { animation: enter 0.32s var(--ease-out) backwards; }
+.page-inner > .stack { animation: enter 0.32s var(--ease-out) 0.06s backwards; }
+.arrive, .result-enter { animation: enter 0.28s var(--ease-out) backwards; }
+.intro { animation: fade 0.24s ease-out backwards; }
+.intro-tile { animation: enter 0.32s var(--ease-out) 0.1s backwards; }
+.intro-tile:nth-child(2) { animation-delay: 0.14s; }
+.intro-tile:nth-child(3) { animation-delay: 0.18s; }
+.intro-tile:nth-child(4) { animation-delay: 0.22s; }
+.picks, .notice { animation: fade 0.24s ease-out backwards; }
+details.more[open] > :not(summary) { animation: fade 0.2s ease-out; }
+
+/* The layers above the page. */
+.scrim { animation: fade 0.2s ease-out; }
+.sheet { animation: sheet-in 0.28s var(--ease-out); }
+.dialog { animation: dialog-in 0.22s var(--ease-out); }
+
+/* A lifetime fills up to today, then today is marked. A sheet drawn again
+   for the same certificate, after a save, keeps its bar still. */
+.lifetime-fill { animation: fill-in 0.6s var(--ease-out) 0.12s backwards; }
+.lifetime-today { animation: fade 0.24s ease-out 0.6s backwards; }
+.settled .lifetime-fill, .settled .lifetime-today { animation: none; }
+
+/* Work under way: a small ring before the words, only while words show. */
+.busy { display: flex; align-items: center; gap: var(--sp-2); }
+.busy:not(:empty)::before { content: ""; flex: none; width: 0.875em; height: 0.875em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+
+/* A press answers at once; a drop zone lifts its arrow to take a file. */
+.btn:active:not(:disabled), .pick:active:not(:disabled) { translate: 0 1px; }
+.row, button.stat { transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; }
+.drop .icon-xl { transition: translate 0.2s var(--ease-out); }
+.drop:hover .icon-xl, .drop.is-over .icon-xl { translate: 0 -3px; }

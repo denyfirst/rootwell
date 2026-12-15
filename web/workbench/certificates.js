@@ -482,7 +482,7 @@
       box.appendChild(ui.el("span", "", text));
       return target.replaceChildren(box);
     }
-    target.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : "meta", text));
+    target.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : kind === "busy" ? "meta busy" : "meta", text));
   }
 
   function fact(label, value, extra) {
@@ -545,6 +545,8 @@
     const issuerCertificate = ui.commonName(record.issuer);
     words.appendChild(ui.el("p", "", "Issued by " + (issuerOrganization && issuerOrganization !== issuerCertificate ? issuerOrganization + " \u00b7 " + issuerCertificate : issuerCertificate)));
     hero.appendChild(words);
+    // Drawn again for the same certificate, after a save, the bar stays still.
+    sheetHero.classList.toggle("settled", same);
     sheetHero.replaceChildren(hero, ui.lifetimeBar(record.not_before, record.not_after, now));
     const covered = [...(record.dns_names || []).map((n) => (ui.unicodeName(n) === n ? n : ui.unicodeName(n) + " (" + n + ")")), ...(record.ip_addresses || [])];
     sheetNames.replaceChildren(...(covered.length ? covered : ["No names in the certificate"]).map((n) => ui.el("span", "", n)));
@@ -668,7 +670,7 @@
     if (!open || editing) return;
     editing = true;
     editButtons();
-    say(editStatus, "plain", "Saving…");
+    say(editStatus, "busy", "Saving…");
     try {
       await call(path, { fingerprint: open.fingerprint, expected_generation: generation, ...body }, "That change was not saved.");
       await load();
@@ -811,7 +813,7 @@
     }
     downloadGo.disabled = true;
     const name = choice.file(ui.friendlyName(nameOf(open), "certificate"));
-    say(sheetStatus, "plain", "Preparing " + name + "…");
+    say(sheetStatus, "busy", "Preparing " + name + "…");
     let bytes = null;
     try {
       const response = await call("/api/certificates/download", body, "The download did not start. Try again.");
@@ -851,7 +853,7 @@
     const target = open;
     let key = null, password = null, parts = null;
     keySave.disabled = true;
-    say(sheetStatus, "plain", "Checking the key…");
+    say(sheetStatus, "busy", "Checking the key…");
     try {
       key = new Uint8Array(await file.arrayBuffer());
       password = encoder.encode(keyFilePassword.value);
@@ -1002,7 +1004,7 @@
     const radio = renewKeys.querySelector("input:checked");
     const algorithm = radio ? radio.value : "ec-p256";
     renewGo.disabled = true;
-    say(renewStatus, "plain", algorithm === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
+    say(renewStatus, "busy", algorithm === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
     try {
       const answer = await json(await call("/api/requests/create", { expected_generation: generation, algorithm, renews: target.fingerprint }, "The request was not made. Try again."));
       const made = answer && answer.request;
@@ -1251,7 +1253,7 @@
       // An empty password opens a PFX saved without one.
       if (password.byteLength > 128) { password.fill(0); return say(addStatus, "bad", "That password is too long."); }
       const empty = password.byteLength === 0;
-      say(addStatus, "plain", "Opening the PFX. This takes a few seconds…");
+      say(addStatus, "busy", "Opening the PFX. This takes a few seconds…");
       let prepared = null;
       try {
         prepared = await globalThis.rootwellCertificatePFX.run(add.engine.module, add.pfx, password, new AbortController().signal);
@@ -1307,7 +1309,7 @@
 
   async function check() {
     const ticket = addTicket;
-    say(addStatus, "plain", "Checking…");
+    say(addStatus, "busy", "Checking…");
     addSave.disabled = true;
     try {
       const body = request();
@@ -1378,7 +1380,7 @@
     if (!add || !add.record) return;
     const ticket = addTicket;
     addSave.disabled = true;
-    say(addStatus, "plain", "Saving…");
+    say(addStatus, "busy", "Saving…");
     try {
       const body = { ...request(), fingerprint: add.record.fingerprint, allow_mismatch: false };
       if (!addReplaceField.hidden && addReplace.checked && add.record.replaces) body.replaces = add.record.replaces;

@@ -220,9 +220,9 @@ function page(watch) {
     assert.equal(q.ids["watch-status"].textContent, "");
   }
 }
-assert.match(html, /<div class="empty" id="watched-empty" hidden>\s*<span class="cert-mark"><svg class="icon icon-xl" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
+assert.match(html, /<div class="empty arrive" id="watched-empty" hidden>\s*<span class="cert-mark"><svg class="icon icon-xl" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
 assert.match(html, /<strong>No website is watched yet<\/strong>/);
-assert.match(html, /<section class="card" id="suggest" aria-labelledby="suggest-title" hidden>/);
+assert.match(html, /<section class="card arrive" id="suggest" aria-labelledby="suggest-title" hidden>/);
 assert.match(html, /<div class="pick-row" id="suggest-row" role="group" aria-labelledby="suggest-title"><\/div>/);
 
 console.log("Watched sites lists, adds and stops watching websites, asking for a phone code to stop, and suggests the names you keep.");
