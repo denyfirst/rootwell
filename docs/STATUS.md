@@ -256,6 +256,16 @@ ACME and delivery to servers come after the first one.
   sheet opened from a link stood still while its page rose; the ring turned
   while saving and while a website check ran, and went after; at 390 pixels;
   and with reduced motion nothing moved; 40 checks passed.
+- The two-column Account page was tested in headless Edge against a
+  throwaway build on the Linux test machine, on 16 December 2026: How you
+  sign in stood beside the cards at 1440, 1280 and 1024 pixels and above
+  them at 390, stayed in sight while the cards scrolled, and fit the
+  screen each time; with ten recovery codes it said All set, with two it
+  asked for new ones and its button moved to Make new codes without making
+  any, with none it said so first, and new codes turned it back; a passkey
+  from a virtual authenticator showed in its row and in the phone row, and
+  went again when removed; light and dark, and with motion reduced; 48
+  checks passed.
 - Backups were tested on the same Linux test machine. A backup downloaded
   from the Installation page in a real browser was restored through the
   maintenance container into an empty data directory; the browser test then
