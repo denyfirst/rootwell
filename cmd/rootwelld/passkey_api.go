@@ -127,6 +127,10 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys := g.limitsFor(r, s.name, true)
+	if s.stage == stageReady {
+		// A passkey here stands for a fresh code.
+		keys = leniently(keys)
+	}
 	wait, live := g.tryCode(id, keys...)
 	if !live {
 		http.Error(w, "Too many wrong answers. Sign in again.", http.StatusUnauthorized)
@@ -184,7 +188,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.refund(keys...)
-	g.succeed(nameLimit(s.name))
+	g.succeed(s.name)
 	if s.stage == stageCode {
 		g.signedIn(w, r, s.name, a.Revision)
 	}
@@ -274,7 +278,7 @@ func (g *gate) passkeysEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !g.changed(w, id, s, err) {
 		return
 	}
-	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: s.fresh}); err != nil {
+	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
 		http.Error(w, "The passkey is added. Sign in again.", http.StatusServiceUnavailable)
 		return
 	}
@@ -356,7 +360,7 @@ func (g *gate) passkeyRemoveEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !g.changed(w, id, s, err) {
 		return
 	}
-	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: s.fresh}); err != nil {
+	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
 		http.Error(w, "The passkey is removed. Sign in again.", http.StatusServiceUnavailable)
 		return
 	}

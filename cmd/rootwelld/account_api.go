@@ -239,7 +239,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.refund(keys...)
-	g.succeed(nameLimit(s.name))
+	g.succeed(s.name)
 	g.signedIn(w, r, s.name, a.Revision)
 	codeAccepted(w, in.value(), a)
 }
@@ -281,7 +281,7 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose a password of at least 15 characters that is not a common one.", http.StatusBadRequest)
 		return
 	}
-	keys := []limitKey{sourceLimit(r)}
+	keys := leniently([]limitKey{sourceLimit(r)})
 	if wait := g.try(keys...); wait > 0 {
 		tooMany(w, wait)
 		return
@@ -353,7 +353,7 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := []limitKey{sourceLimit(r)}
+	keys := leniently([]limitKey{sourceLimit(r)})
 	wait, live := g.tryCode(id, keys...)
 	if !live {
 		http.Error(w, "Too many wrong codes. Start the setup again.", http.StatusUnauthorized)
@@ -408,7 +408,7 @@ func (g *gate) freshEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := g.limitsFor(r, s.name, true)
+	keys := leniently(g.limitsFor(r, s.name, true))
 	wait, live := g.tryCode(id, keys...)
 	if !live {
 		http.Error(w, "Signed out after five wrong codes.", http.StatusUnauthorized)
@@ -441,7 +441,7 @@ func (g *gate) freshEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.refund(keys...)
-	g.succeed(nameLimit(s.name))
+	g.succeed(s.name)
 	codeAccepted(w, in.value(), a)
 }
 
@@ -571,7 +571,7 @@ func (g *gate) phoneConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !g.changed(w, id, s, err) {
 		return
 	}
-	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: s.fresh}); err != nil {
+	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
 		http.Error(w, "The phone is replaced. Sign in again.", http.StatusServiceUnavailable)
 		return
 	}
@@ -600,7 +600,7 @@ func (g *gate) recoveryCodesEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !g.changed(w, id, s, err) {
 		return
 	}
-	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: s.fresh}); err != nil {
+	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
 		http.Error(w, "The codes are replaced. Sign in again.", http.StatusServiceUnavailable)
 		return
 	}

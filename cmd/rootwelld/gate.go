@@ -35,8 +35,7 @@ type gate struct {
 	derive       chan struct{}
 	mu           sync.Mutex
 	sessions     map[[32]byte]*session
-	failures     map[string]*failures
-	crowded      time.Time
+	limits       [limitKinds]limitTable
 	accounts     *accountstore.Store
 	certificates *certstore.Store
 	vault        *vault.Store
@@ -68,7 +67,10 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 		}
 	}
 	g := &gate{assets: root, hosts: map[string]bool{}, loopback: map[string]bool{}, now: time.Now, derive: make(chan struct{}, 1),
-		sessions: make(map[[32]byte]*session), failures: make(map[string]*failures)}
+		sessions: make(map[[32]byte]*session)}
+	for kind := range g.limits {
+		g.limits[kind].counts = make(map[string]*failures)
+	}
 	for host, loopback := range s.Names.Hosts(servePort) {
 		g.hosts[host], g.loopback[host] = true, loopback
 	}

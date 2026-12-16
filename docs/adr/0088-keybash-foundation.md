@@ -225,6 +225,10 @@ These follow Keybash:
     failures count against that device alone, so guesses at the name, or a
     shared address such as `127.0.0.1`, cannot lock the owner out of it.
   - Wrong setup codes count against their source only.
+  - Every loopback address counts as one source. Names and devices are
+    counted apart from addresses, and their counts are never dropped to make
+    room, so no flood can start them again (review of 16 December 2026,
+    C110).
 - **Fresh code:** a phone code from the last ten minutes is asked only to:
   - show or download a private key;
   - delete a certificate that has a key;

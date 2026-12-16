@@ -167,9 +167,16 @@ func (g *gate) issueFrom(w http.ResponseWriter, old [32]byte, s session, mustHav
 	}
 	now := g.now()
 	g.mu.Lock()
-	if previous, ok := g.sessions[old]; mustHaveOld && (!ok || !previous.live(now)) {
+	previous, ok := g.sessions[old]
+	if mustHaveOld && (!ok || !previous.live(now)) {
 		g.mu.Unlock()
 		return errSessionGone
+	}
+	// A signed-in session that moves to a new token keeps its start, so the
+	// eight hours never begin again, whatever the caller passed.
+	if ok && previous.live(now) && previous.stage == stageReady && s.stage == stageReady && previous.name == s.name &&
+		(s.created.IsZero() || previous.created.Before(s.created)) {
+		s.created = previous.created
 	}
 	delete(g.sessions, old)
 	for key, value := range g.sessions {
@@ -178,12 +185,19 @@ func (g *gate) issueFrom(w http.ResponseWriter, old [32]byte, s session, mustHav
 		}
 	}
 	if len(g.sessions) >= maxSessions {
-		// Full: the same account's oldest session makes room for its newest.
-		// Nobody else's session is ever ended to make room.
+		// Full: one of the same account's sessions that has shown no more
+		// than this one makes room, the one that has shown least first, then
+		// the oldest. So sign-ins that got no further than the password never
+		// end a signed-in session or a setup. Nobody else's session is ever
+		// ended to make room.
 		var oldest [32]byte
 		found := false
 		for key, value := range g.sessions {
-			if s.name != "" && value.name == s.name && (!found || value.created.Before(g.sessions[oldest].created)) {
+			if s.name == "" || value.name != s.name || value.shown() > s.shown() {
+				continue
+			}
+			if least := g.sessions[oldest]; !found || value.shown() < least.shown() ||
+				(value.shown() == least.shown() && value.created.Before(least.created)) {
 				oldest, found = key, true
 			}
 		}
@@ -216,6 +230,26 @@ func (g *gate) update(id [32]byte, change func(*session)) bool {
 	return true
 }
 
+// shown orders what a session has shown: the password alone, then a setup
+// code, then a complete sign-in.
+func (s *session) shown() int {
+	switch s.stage {
+	case stageCode:
+		return 1
+	case stageSetup:
+		return 2
+	case stageReady:
+		return 3
+	}
+	return 0
+}
+
+// stillSignedIn is s after a change to how its account signs in: signed in
+// at the account's new revision, and still counted from the sign-in.
+func stillSignedIn(s session, revision uint64) session {
+	return session{stage: stageReady, name: s.name, revision: revision, created: s.created, fresh: s.fresh}
+}
+
 // endAccount ends every session of an account: its password, phone or
 // recovery codes changed.
 func (g *gate) endAccount(name string) {
@@ -241,8 +275,9 @@ func clearCookie(w http.ResponseWriter) {
 }
 
 // Sign-in limits count failures only, per account name and per source
-// address; a success costs nothing (audit RW-07). After the allowed failures
-// each further one doubles the wait, from one minute up to fifteen.
+// address, or per known device; a success costs nothing (audit RW-07). After
+// the allowed failures each further one doubles the wait, from one minute up
+// to fifteen. Each kind is counted in a table of its own.
 const (
 	nameFailures   = 5
 	sourceFailures = 20
@@ -257,15 +292,57 @@ type failures struct {
 	until time.Time
 }
 
+// limitKind is the table a key is counted in.
+type limitKind uint8
+
+const (
+	// bySource is an address. A full table forgets the address whose last
+	// failure is oldest among those not waiting, to make room.
+	bySource limitKind = iota
+	// byName is an account name, whether or not the account exists, so that
+	// the limits never tell which names do. A name's count is never forgotten
+	// to make room: no flood of other names or addresses can start it again.
+	byName
+	// byDevice is a device the account knows. Only complete sign-ins make
+	// one, so nobody else can fill this table.
+	byDevice
+	limitKinds
+)
+
+type limitTable struct {
+	counts map[string]*failures
+	// crowded: until then, a key the table has not counted yet waits. It is
+	// set when the table was full and nothing in it could be forgotten.
+	crowded time.Time
+}
+
 type limitKey struct {
 	key     string
 	allowed int
+	kind    limitKind
+	// lenient: when its table is full, the attempt goes on uncounted rather
+	// than waiting. Only attempts that need something no guesser has are: a
+	// setup code, 120 random bits checked before any costly work, and a fresh
+	// code in a signed-in session, which five wrong ones end. A flood of
+	// failures from elsewhere never keeps the owner from them.
+	lenient bool
 }
 
-func nameLimit(name string) limitKey { return limitKey{"name:" + name, nameFailures} }
+func nameLimit(name string) limitKey {
+	return limitKey{key: "name:" + name, allowed: nameFailures, kind: byName}
+}
+
+// leniently marks keys lenient, as limitKey says.
+func leniently(keys []limitKey) []limitKey {
+	for i := range keys {
+		keys[i].lenient = true
+	}
+	return keys
+}
 
 // sourceLimit is the request's address; an IPv6 address counts by its /64,
-// the block one host usually holds.
+// the block one host usually holds. Every loopback address counts as one: a
+// process on the server can send from any address in 127.0.0.0/8.
 func sourceLimit(r *http.Request) limitKey {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -273,14 +350,23 @@ func sourceLimit(r *http.Request) limitKey {
 	}
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
-		return limitKey{"source:unknown", sourceFailures}
+		return limitKey{key: "source:unknown", allowed: sourceFailures}
 	}
 	addr = addr.Unmap().WithZone("")
+	if addr.IsLoopback() {
+		return limitKey{key: "source:loopback", allowed: sourceFailures}
+	}
 	if addr.Is6() {
 		prefix, _ := addr.Prefix(64)
-		return limitKey{"source:" + prefix.String(), sourceFailures}
+		return limitKey{key: "source:" + prefix.String(), allowed: sourceFailures}
 	}
-	return limitKey{"source:" + addr.String(), sourceFailures}
+	return limitKey{key: "source:" + addr.String(), allowed: sourceFailures}
+}
+
+// forgotten says whether f's failures no longer count: its last was an hour
+// ago, and it is not waiting.
+func forgotten(now time.Time, f *failures) bool {
+	return now.Sub(f.last) >= forgetFailures && !now.Before(f.until)
 }
 
 // waitLocked is how long the longest of keys must still wait; zero lets it
@@ -288,12 +374,13 @@ func sourceLimit(r *http.Request) limitKey {
 func (g *gate) waitLocked(now time.Time, keys []limitKey) time.Duration {
 	var longest time.Duration
 	for _, k := range keys {
-		f, ok := g.failures[k.key]
+		t := &g.limits[k.kind]
+		f, ok := t.counts[k.key]
 		switch {
 		case ok && now.Before(f.until):
 			longest = max(longest, f.until.Sub(now))
-		case !ok && now.Before(g.crowded):
-			longest = max(longest, g.crowded.Sub(now))
+		case !ok && !k.lenient && now.Before(t.crowded):
+			longest = max(longest, t.crowded.Sub(now))
 		}
 	}
 	return longest
@@ -302,19 +389,23 @@ func (g *gate) waitLocked(now time.Time, keys []limitKey) time.Duration {
 // failLocked counts one failure against each key.
 func (g *gate) failLocked(now time.Time, keys []limitKey) {
 	for _, k := range keys {
-		f, ok := g.failures[k.key]
-		if ok && now.Sub(f.last) >= forgetFailures && !now.Before(f.until) {
+		t := &g.limits[k.kind]
+		f, ok := t.counts[k.key]
+		if ok && forgotten(now, f) {
 			f.count = 0
 		}
 		if !ok {
-			if len(g.failures) >= maxLimitKeys && !g.makeRoomLocked(now) {
-				// Every entry is waiting out a lock. Rather than forget someone
-				// else's, every name and address not counted yet waits a minute.
-				g.crowded = now.Add(time.Minute)
+			if len(t.counts) >= maxLimitKeys && !t.makeRoom(now, k.kind == bySource) {
+				// Nothing in the full table may be forgotten yet. Rather than
+				// forget a count, every key the table has not counted waits a
+				// minute; a lenient attempt goes on uncounted.
+				if !k.lenient {
+					t.crowded = now.Add(time.Minute)
+				}
 				continue
 			}
 			f = &failures{}
-			g.failures[k.key] = f
+			t.counts[k.key] = f
 		}
 		f.count++
 		f.last = now
@@ -368,14 +459,15 @@ func (g *gate) refund(keys ...limitKey) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, k := range keys {
-		f, ok := g.failures[k.key]
+		t := &g.limits[k.kind]
+		f, ok := t.counts[k.key]
 		if !ok {
 			continue
 		}
 		f.count--
 		f.until = time.Time{}
 		if f.count <= 0 {
-			delete(g.failures, k.key)
+			delete(t.counts, k.key)
 		}
 	}
 }
@@ -404,29 +496,36 @@ func (g *gate) spent(w http.ResponseWriter, id [32]byte) bool {
 	return true
 }
 
-// makeRoomLocked forgets the entry whose last failure is oldest among those
-// not waiting out a lock.
-func (g *gate) makeRoomLocked(now time.Time) bool {
+// makeRoom makes room in a full table, under the gate's lock. Counts that are
+// forgotten anyway go first. Failing that, and only if evict, the count whose
+// last failure is oldest among those not waiting goes.
+func (t *limitTable) makeRoom(now time.Time, evict bool) bool {
+	before := len(t.counts)
 	var oldest string
-	for key, f := range g.failures {
-		if now.Before(f.until) {
-			continue
-		}
-		if oldest == "" || f.last.Before(g.failures[oldest].last) {
+	for key, f := range t.counts {
+		switch {
+		case now.Before(f.until):
+		case forgotten(now, f):
+			delete(t.counts, key)
+		case evict && (oldest == "" || f.last.Before(t.counts[oldest].last)):
 			oldest = key
 		}
+	}
+	if len(t.counts) < before {
+		return true
 	}
 	if oldest == "" {
 		return false
 	}
-	delete(g.failures, oldest)
+	delete(t.counts, oldest)
 	return true
 }
 
-// succeed forgets a name's failures once it signs in completely.
-func (g *gate) succeed(k limitKey) {
+// succeed forgets a name's failures once it signs in completely, or shows a
+// fresh code.
+func (g *gate) succeed(name string) {
 	g.mu.Lock()
-	delete(g.failures, k.key)
+	delete(g.limits[byName].counts, nameLimit(name).key)
 	g.mu.Unlock()
 }
 

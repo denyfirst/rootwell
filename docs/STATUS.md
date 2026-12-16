@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-14 December 2026. Rootwell is in development and has not been released: use
+16 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -21,8 +21,9 @@ went back and removed it ([`install.md`](install.md)). From then on the owner
 installed each release candidate from zero on a clean machine and used it as
 a new user would; what they ran into is fixed, and on 14 December the
 retest of `v0.1.0-rc4` passed. The independent review
-that a release needs (Phase 4) comes before any release; renewal through
-ACME and delivery to servers come after the first one.
+that a release needs (Phase 4) ran on 16 December; its fixes land one at a
+time, the sign-in limits first, and all come before any release. Renewal
+through ACME and delivery to servers come after the first one.
 
 ## What exists
 
@@ -210,9 +211,13 @@ ACME and delivery to servers come after the first one.
   on, such as `localhost` or a LAN name, never on an IP address. The phone
   stays mandatory and is the way back.
 - Sessions live in memory: they end after 15 minutes without use, after
-  8 hours at most, and when the service restarts.
-- Only wrong tries count, per account name and per address, with a wait that
-  grows from one minute to fifteen.
+  8 hours from the sign-in at most, whatever changes meanwhile, and when the
+  service restarts. Sign-ins that stop at the password never end a signed-in
+  session.
+- Only wrong tries count, per account name and per address, or per browser
+  that signed in before, with a wait that grows from one minute to fifteen.
+  Every address on the server itself counts as one, and a flood of failures
+  from many addresses never starts a name's count again.
 - The Account page changes the password, moves to a new phone, makes new
   recovery codes, and adds or removes passkeys, up to ten. Beside those
   cards, How you sign in sums up the password, the phone code, the passkeys
@@ -376,8 +381,8 @@ ACME and delivery to servers come after the first one.
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- A release: none has been made. The independent review (Phase 4) comes
-  before the first one.
+- A release: none has been made. The fixes from the independent review
+  (Phase 4) come before the first one.
 - Renewal through ACME, and delivery to servers: after the first release.
 - More than one account.
 
