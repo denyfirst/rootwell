@@ -214,7 +214,10 @@ ACME and delivery to servers come after the first one.
 - Only wrong tries count, per account name and per address, with a wait that
   grows from one minute to fifteen.
 - The Account page changes the password, moves to a new phone, makes new
-  recovery codes, and adds or removes passkeys, up to ten.
+  recovery codes, and adds or removes passkeys, up to ten. Beside those
+  cards, How you sign in sums up the password, the phone code, the passkeys
+  and the recovery codes left; with two or fewer codes left it asks for new
+  ones, and with none it says so first.
 - `rootwelld setup-code` with the account's name replaces a lost password, or
   a lost phone and recovery codes, and removes the account's passkeys.
   `rootwelld key-restore` rebuilds a lost instance key file from its recovery
