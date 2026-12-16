@@ -28,7 +28,7 @@ func (g *gate) limitsFor(r *http.Request, name string, valid bool) []limitKey {
 		return []limitKey{sourceLimit(r)}
 	}
 	if digest, ok := cookieDigest(r, deviceCookie); ok && g.accounts.KnownDevice(name, digest) {
-		return []limitKey{{"device:" + hex.EncodeToString(digest[:]), nameFailures}}
+		return []limitKey{{key: "device:" + hex.EncodeToString(digest[:]), allowed: nameFailures, kind: byDevice}}
 	}
 	return []limitKey{sourceLimit(r), nameLimit(name)}
 }

@@ -486,14 +486,15 @@ func TestOnlyFailuresCountPerNameAndPerSource(t *testing.T) {
 func TestAFullFailureTableHoldsNewNamesRatherThanForgetALock(t *testing.T) {
 	e := newTestEnv(t)
 	now := e.clock.now()
+	names := e.g.limits[byName].counts
 	for i := range maxLimitKeys {
-		e.g.failures[fmt.Sprintf("name:n%d", i)] = &failures{count: nameFailures, last: now, until: now.Add(time.Hour)}
+		names[fmt.Sprintf("name:n%d", i)] = &failures{count: nameFailures, last: now, until: now.Add(time.Hour)}
 	}
 	if wait := e.g.try(nameLimit("fresh")); wait != 0 {
 		t.Fatalf("the first failure waits %v", wait)
 	}
-	if len(e.g.failures) != maxLimitKeys || waitFor(e.g, nameLimit("fresh")) != time.Minute || waitFor(e.g, nameLimit("n1")) <= time.Minute {
-		t.Fatalf("full table: %d entries, wait %v", len(e.g.failures), waitFor(e.g, nameLimit("fresh")))
+	if len(names) != maxLimitKeys || waitFor(e.g, nameLimit("fresh")) != time.Minute || waitFor(e.g, nameLimit("n1")) <= time.Minute {
+		t.Fatalf("full table: %d entries, wait %v", len(names), waitFor(e.g, nameLimit("fresh")))
 	}
 }
 

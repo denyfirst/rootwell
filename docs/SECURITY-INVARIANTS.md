@@ -476,7 +476,9 @@ Guarded by `TestAFreshCodeGuardsChangesToHowTheAccountSignsIn`,
 
 A wrong password, phone code, recovery code or passkey answer counts against
 the account name, which allows 5, and against the source address, which
-allows 20; an IPv6 address counts by its /64. A wrong setup code counts
+allows 20; an IPv6 address counts by its /64, and every loopback address
+(`127.0.0.0/8`, `::1`) counts as one, since any process on the server can
+send from any of them. A wrong setup code counts
 against its source address only: the code is 120 random bits, and nobody
 guessing from elsewhere can keep the owner from setting up or recovering.
 Each failure past the allowed ones makes the next try wait: one minute, then
@@ -505,11 +507,25 @@ opens nothing; it only chooses which limit counts.
 
 A success costs nothing (audit RW-07): a complete sign-in or a fresh code
 forgets the name's failures, and failures are forgotten an hour after the
-last. The table holds 4,096 names and addresses; when every entry is waiting
-out a lock, a name or address not yet counted waits a minute rather than
-anyone's lock being forgotten. One password check (Argon2id, 64 MiB) runs at
-a time; a request waits up to five seconds for it, and a busy answer is not a
-failure.
+last. One password check (Argon2id, 64 MiB) runs at a time; a request waits
+up to five seconds for it, and a busy answer is not a failure.
+
+**Floods.** Addresses, names and known devices are counted in three tables
+of their own, each of at most 4,096 entries, so a flood in one never pushes
+out the others (review of 16 December 2026). A full table first drops the
+counts that are forgotten anyway. The address table then drops the address
+whose last failure is oldest among those not waiting. The name and device
+tables never drop a count before its hour is up: no flood of other names or
+addresses can start a name's or a device's count again. Every valid name is
+treated alike, whether an account has it or not, so the limits never tell
+which names exist. Only complete sign-ins make known devices, so nobody else
+can fill their table. When a full table can drop nothing, a name or address
+not yet counted waits a minute rather than any count being forgotten. A
+setup code, and a fresh code or passkey in a signed-in session, go on
+uncounted instead: they need what no guesser has, a code of 120 random bits
+from the server or a session that five wrong codes end. So a flood keeps the
+owner out only of a browser that never signed in, and only while it lasts; a
+known device, a fresh code, a setup code and a restart all still work.
 
 Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestAFullFailureTableHoldsNewNamesRatherThanForgetALock`,
@@ -519,7 +535,12 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestAKnownDeviceIsNotLockedOutByOthers`,
 `TestSetupGuessesCountOnlyAgainstTheirSource`,
 `TestFiveWrongNewPhoneCodesEndTheSession`,
-`TestDevicesAreKnownForAWhileAndForgottenWithThePassword` and
+`TestDevicesAreKnownForAWhileAndForgottenWithThePassword`,
+`TestACompleteSignInForgetsTheNamesFailures`,
+`TestEveryLoopbackAddressIsOneSource`,
+`TestAFloodNeverStartsANameOrDeviceCountAgain`,
+`TestAFullTableKeepsTheOwnerInAndTellsNoName`,
+`TestAFullTableTakesAPasskeyInPlaceOfAFreshCode` and
 `scripts/test-rootwelld-auth.mjs`.
 
 ## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088)
@@ -543,12 +564,16 @@ memory, so a restart signs everyone out. The cookie is
 domain. Every step, and every fresh code (C111), issues a new token and ends
 the old one, and a request carrying two session cookies counts as having
 none. A new token keeps the session's start, so the eight hours still count
-from the sign-in. A signed-in session ends
+from the sign-in, also after a new phone, new recovery codes or a passkey
+added or removed. A signed-in session ends
 after 15 minutes without use and 8 hours at most; a page asking for its
 status (`GET /api/session`) is not use. Five wrong codes end a session. At
-most 64 sessions are kept: when the table is full, an account's oldest
-session makes room for its newest, and no other account's session is ended
-for it.
+most 64 sessions are kept. When the table is full, one of the same
+account's sessions that has shown no more than the new one makes room: the
+one that has shown least first (the password alone, then a setup code, then a
+complete sign-in), then the oldest. So sign-ins that stop at the password
+never end a signed-in session or a setup, and no other account's session is
+ever ended for it.
 
 Sign-out ends only its own session. A password change ends every session of
 the account, this one too. Moving to a new phone, making new recovery codes,
@@ -562,6 +587,8 @@ Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestSessionsEndWhenIdleOrOldAndAStatusCheckIsNotUse`,
 `TestTheSessionCookieIsHostOnlySecureAndStrict`,
 `TestTheSessionTableIsBoundedWithoutEndingOtherAccounts`,
+`TestSignInsThatStopAtThePasswordEndNoSignedInSession`,
+`TestAChangeKeepsTheEightHoursFromTheSignIn`,
 `TestAPasswordChangeEndsEverySession`,
 `TestANewPhoneKeepsThisSessionAndEndsTheOthers`,
 `TestNewRecoveryCodesReplaceTheOldOnes`,

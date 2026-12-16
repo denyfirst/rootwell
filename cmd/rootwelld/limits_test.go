@@ -73,7 +73,7 @@ func TestCodeGuessesSentTogetherAreCountedOneByOne(t *testing.T) {
 	close(start)
 	wg.Wait()
 	e.g.mu.Lock()
-	name := e.g.failures[nameLimit(testName).key]
+	name := e.g.limits[byName].counts[nameLimit(testName).key]
 	e.g.mu.Unlock()
 	if checked >= wrongCodesEnd || name == nil || name.count > nameFailures {
 		t.Fatalf("%d wrong codes answered as checked; the name counted %v", checked, name)
