@@ -217,3 +217,9 @@ published release is immutable. The creation rule is a ruleset of its own,
 beside the one that forbids everyone to move or delete a release tag: a
 bypass applies to every rule in its ruleset, so the administrators' bypass
 in a shared one would let them move release tags too.
+
+The dry run on `v0.1.0-rc6`, the same day, was the first under these
+checks, and passed: both the workflow and `release.ps1` accepted the tag,
+the list held exactly the draft's 16 files, the rebuild matched, and
+GitHub's record of the tag push shows only the creation rule needing the
+administrator's bypass.

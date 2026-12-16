@@ -20,10 +20,11 @@ installed a release build on a new machine, Docker included, and upgraded,
 went back and removed it ([`install.md`](install.md)). From then on the owner
 installed each release candidate from zero on a clean machine and used it as
 a new user would; what they ran into is fixed, and on 14 December the
-retest of `v0.1.0-rc4` passed. The independent review
+retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. The independent review
 that a release needs (Phase 4) ran on 16 December; its fixes land one at a
-time, the sign-in limits first, then the install lines, and all come before
-any release. Renewal
+time, the sign-in limits first, then the install lines and the release
+checks, which a dry run on `v0.1.0-rc6` passed the same day, and all come
+before any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists
@@ -309,11 +310,22 @@ through ACME and delivery to servers come after the first one.
   - a second dry run, the same day on `v0.1.0-rc2`, because `build.sh`
     had changed: the workflow built it, and the maintainer's first rebuild
     made the same 15 files and signed;
-  - two more, to give the owner's tests signed files with the fixes: on
-    2 December on `v0.1.0-rc3`, and on 14 December on `v0.1.0-rc4`, built
-    with Go 1.27.5. Each time the maintainer's rebuild made the same 15
-    files and signed, and the image read back anonymously from `ghcr.io`
-    by its digest. Each draft was deleted; the tags stay.
+  - three more, to give the owner's tests signed files with the fixes: on
+    2 December on `v0.1.0-rc3`, and on 14 December on `v0.1.0-rc4` and
+    `v0.1.0-rc5`, built with Go 1.27.5. Each time the maintainer's rebuild
+    made the same 15 files and signed, and the image read back anonymously
+    from `ghcr.io` by its digest. Each draft was deleted; the tags stay;
+  - one on 16 December on `v0.1.0-rc6`, because the release checks had
+    changed, and the first under them: the workflow and `release.ps1` each
+    found the tag signed by the maintainer, named as it was made and on the
+    default branch; the list named 16 files, each once and each matching,
+    with nothing unlisted; the rebuild on Windows made the same 15 files,
+    with no `-Compare` asked for; and the signature verified for
+    `rootwell-release@denyfirst.dev` and not for `file`. GitHub's record
+    of the tag push shows the creation rule refusing it and only the
+    administrator's bypass letting it through, while the rule against
+    moving or deleting a tag needed no bypass. The draft was deleted; the
+    tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -377,7 +389,11 @@ through ACME and delivery to servers come after the first one.
       things were left: which of the codes at the end of the install goes
       in the browser, an authority's sheet that offered to add a key, and,
       in a narrow window, the menu bar over the sheet. All fixed; the next
-      release candidate carries them.
+      release candidate carries them;
+    - on `v0.1.0-rc5`, the same day: those three passed. The install now
+      ends with the setup link, under "Open this link in your browser", a
+      certificate authority's sheet says its key is never kept, and in a
+      narrow window the sheet and dialogs stay above the menu bar.
 - Fourteen CI checks:
   - Linux race tests;
   - vet on Linux, macOS and Windows;

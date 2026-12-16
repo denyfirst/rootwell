@@ -127,7 +127,7 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-r
 git checkout main
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc5` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc6` are used; the next dry run takes the
 next free number in every line above.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
