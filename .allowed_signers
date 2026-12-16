@@ -2,7 +2,11 @@
 #
 # Used with:
 #   ssh-keygen -Y verify -f .allowed_signers -I releases@denyfirst.dev \
-#              -n file -s SHA256SUMS.sig < SHA256SUMS
+#              -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS
+#
+# The namespace is Rootwell's own: the same key signs other Denyfirst
+# products, and a signature made for one of them never verifies here. The
+# key's line below says so too, so this file verifies nothing else.
 #
 # This key is not the one used to push to GitHub, and GitHub does not hold a
 # copy. The separation is the reason the signature is worth checking: a key
@@ -13,4 +17,4 @@
 # Signing happens on the maintainer's machine. If that ever changes, this file
 # should change with it, and the history of this file is the record of when.
 
-releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases
+releases@denyfirst.dev namespaces="rootwell-release@denyfirst.dev" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases

@@ -130,3 +130,40 @@ machine and signed with a throwaway key: a good release hands root exactly
 the checked files, and a changed file, another key, another release's list,
 no signature or a missing file stops before root is handed anything. The
 reproducible build runs it on every pull request.
+
+## Amendment, 16 December 2026: signed for Rootwell alone
+
+The independent review before the first release found that the install
+lines took any list the Denyfirst release key had signed. That key signs
+Porch's and Mohur's releases too, with the same namespace, `file`. Porch's
+published list names a `docker-compose.yml` and holds the text `_vX.Y.Z_`,
+which was all the lines asked of a list, and `sha256sum --ignore-missing`
+passes over a file the list does not name. Anybody able to upload to a
+Rootwell release could have served Porch's genuine list and signature with
+an `install.sh` of their own, and the lines would have handed it to root.
+
+Now:
+
+- Rootwell's lists are signed for the namespace
+  `rootwell-release@denyfirst.dev`. `release.ps1` signs for it and no
+  other; it is fixed in the script, not a parameter. The install lines,
+  `verify.md` and `reproduce.yml` verify for it, so no other product's
+  signature passes. One key still signs every product: a second key would
+  be a second secret to keep, and the namespace does the separating.
+- The lines require, line for line, the list's entries for `install.sh`,
+  `docker-compose.yml` and `rootwell-image_${V}.tar`, as Mohur's do for
+  its files. A list that does not name a file never vouches for it, and the
+  image's line ties the list to the named release.
+- `verify.md` writes the key out as the install lines do, instead of
+  fetching it from the repository the release comes from.
+- `install.sh` takes only `vX.Y.Z` and `vX.Y.Z-rcN`, and places a
+  candidate before its release. It compared only `X.Y.Z` before, so it
+  would have let a candidate open a vault its own release had opened.
+  `release.ps1` takes the same two forms.
+
+So `.allowed_signers` and `release.ps1` are no longer Porch's byte for byte:
+the key's line in `.allowed_signers` names the namespace as well, and
+`release.ps1` signs for it. The key and the identity are unchanged.
+
+Nothing published was signed for `file`: every dry run's draft was deleted
+unpublished.

@@ -36,15 +36,21 @@ anything is sent, and an upload is addressed to that host and scheme, never
 to the ones in the registry's answer.
 
 A server installs from the release with the lines in `docs/install.md`. They
-check the signature over `SHA256SUMS` against the key they write out, that
-the list is the named release's, and the hashes of `install.sh` and
-`docker-compose.yml`; otherwise they remove the download, so root is handed
-nothing to run. `install.sh` changes nothing before its checks pass. It takes
+check the signature over `SHA256SUMS` against the key they write out, made
+for Rootwell releases alone (`rootwell-release@denyfirst.dev`): the same key
+signs other Denyfirst products, and their signatures never pass. They check
+that the list names, line for line, `install.sh`, `docker-compose.yml` and
+the named release's image, so a list that does not name a file never vouches
+for it, and then the hashes of the files downloaded; otherwise they remove
+the download, so root is handed nothing to run. `release.ps1` signs for that
+namespace and no other, and `docs/verify.md` writes out the same key. `install.sh` changes nothing before its checks pass. It takes
 Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
 image file only if it holds that digest), copies the vault before an upgrade,
-and refuses an older release on a vault a newer one has opened.
+and refuses an older release on a vault a newer one has opened. It takes
+only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
+a candidate before its release and `rc10` after `rc9`.
 
 Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse`,
@@ -60,7 +66,7 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestAPushWithoutCredentialsIsRefused`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
-it runs.
+it runs, and `scripts/test-install-versions.sh`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once (ADR 0093)
 

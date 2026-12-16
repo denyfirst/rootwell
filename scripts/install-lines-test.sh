@@ -8,9 +8,10 @@
 #   sh scripts/install-lines-test.sh <build dir>
 #     Every case, with a stand-in for sudo that keeps what the lines hand to
 #     root and runs nothing. A good release reaches it with exactly the checked
-#     files. A changed file, another key, another release's list, no signature
-#     or a missing file makes the lines print STOP and remove the download, so
-#     root is handed nothing to install.
+#     files. A changed file, another key, a signature made for another use,
+#     another release's or another product's list, a list that does not name a
+#     file, no signature or a missing file makes the lines print STOP and
+#     remove the download, so root is handed nothing to install.
 #   sh scripts/install-lines-test.sh --install [--offline] <build dir>
 #     Only a good release, installed for real with sudo, from a terminal:
 #     making the vault asks for SAVED. --offline runs the block without a
@@ -35,6 +36,8 @@ fail() {
 	printf 'install lines: %s\n' "$1" >&2
 	exit 1
 }
+# What Rootwell's signatures are for. The release key signs other products too.
+namespace=rootwell-release@denyfirst.dev
 
 daemon=$(cd "${build}" && ls rootwelld_v*_linux_amd64)
 version=${daemon#rootwelld_}
@@ -69,9 +72,23 @@ for lines in "${tmp}/online" "${tmp}/offline"; do
 	once "${lines}" 'V=vX.Y.Z'
 	once "${lines}" 'https://github.com/denyfirst/rootwell/releases/download/${V}/'
 	once "${lines}" 'sudo sh install.sh --version="${V}"'
+	once "${lines}" "-n ${namespace} "
 done
 # shellcheck disable=SC2016 # the lines' own text
 once "${tmp}/offline" '--image="rootwell-image_${V}.tar"'
+# A person checking a release by hand writes out the same key, as a line of
+# its own, fetches none, and checks the same namespace. Nothing runs these
+# lines, so they are read whole.
+[ "$(grep -cxF -- "echo 'releases@denyfirst.dev ${key}' > allowed_signers" "${root}/docs/verify.md")" = 1 ] ||
+	fail "verify.md does not write out the release key as a line of its own"
+! grep -n 'allowed_signers' "${root}/docs/verify.md" "${root}/docs/install.md" | grep -E 'curl|wget' ||
+	fail 'the key is fetched, not written out'
+once "${root}/docs/verify.md" "-n ${namespace} "
+# And everything else that signs or checks a release names the same one: a
+# list signed for another is a list no install takes.
+once "${root}/scripts/release.ps1" "\$Namespace = '${namespace}'"
+once "${root}/.github/workflows/reproduce.yml" "-n ${namespace} "
+once "${root}/.allowed_signers" "releases@denyfirst.dev namespaces=\"${namespace}\" ${key} "
 
 # The same lines, with this build's version, the release served from here and
 # the throwaway key. Nothing else in them changes.
@@ -95,7 +112,7 @@ release() {
 }
 sign() {
 	rm -f "${rel}/SHA256SUMS.sig"
-	ssh-keygen -q -Y sign -f "${1:-${tmp}/key}" -n file "${rel}/SHA256SUMS" 2>/dev/null
+	ssh-keygen -q -Y sign -f "${1:-${tmp}/key}" -n "${2:-${namespace}}" "${rel}/SHA256SUMS" 2>/dev/null
 }
 
 if [ "${install}" = yes ]; then
@@ -133,7 +150,7 @@ wrong() {
 	failed=1
 }
 verified() {
-	grep -q '^Good "file" signature for releases@denyfirst.dev' "${tmp}/out" &&
+	grep -q "^Good \"${namespace}\" signature for releases@denyfirst.dev" "${tmp}/out" &&
 		grep -qx 'install.sh: OK' "${tmp}/out" && grep -qx 'docker-compose.yml: OK' "${tmp}/out" &&
 		! grep -q '^STOP' "${tmp}/out"
 }
@@ -161,15 +178,22 @@ else
 	echo 'ok    without a registry, a good release reaches the install with its checked files and image'
 fi
 
+# Both blocks, unless the case names one: each block checks the list itself.
 stops() {
-	lines "${2:-online}"
-	if ! grep -qx 'STOP: the download did not verify and was removed' "${tmp}/out"; then
-		wrong "$1: no STOP"
-	elif [ -n "$(handed)" ]; then
-		wrong "$1: root was handed $(handed)"
-	else
-		echo "ok    stopped: $1"
-	fi
+	for kind in ${2:-online offline}; do
+		case "${kind}" in
+		online) what=$1 ;;
+		*) what="$1, without a registry" ;;
+		esac
+		lines "${kind}"
+		if ! grep -qx 'STOP: the download did not verify and was removed' "${tmp}/out"; then
+			wrong "${what}: no STOP"
+		elif [ -n "$(handed)" ]; then
+			wrong "${what}: root was handed $(handed)"
+		else
+			echo "ok    stopped: ${what}"
+		fi
+	done
 }
 
 release
@@ -193,6 +217,46 @@ stops 'a list signed by another key'
 
 release
 stops 'no signature'
+
+# The right key, signing for another use: Porch and Mohur sign with "file".
+release
+sign "${tmp}/key" file
+stops 'a list signed for another use than Rootwell releases'
+
+# Another product's list, signed as Rootwell's would be, served with a script
+# of somebody else's beside it. It names this version and the compose file,
+# but not install.sh and not this release's image (review of 16 December
+# 2026): a list that does not name a file must not vouch for it.
+release
+printf 'echo not Rootwell\n' >"${rel}/install.sh"
+{
+	grep ' docker-compose\.yml$' "${tmp}/SHA256SUMS"
+	printf '%064d  porch_%s_linux_amd64\n' 0 "${version}"
+} >"${rel}/SHA256SUMS"
+sign
+stops "another product's list, with a script beside it"
+
+release
+grep -v ' install\.sh$' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list that does not name the install script'
+
+release
+grep -v ' docker-compose\.yml$' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list that does not name the compose file'
+
+# Named only inside a longer name, which sha256sum --ignore-missing then
+# passes over: each line is matched whole.
+release
+sed 's/  install\.sh$/  install.sh.old/' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list that names the install script only inside another name'
+
+release
+grep -v " ${image}\$" "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops "a list that does not name this release's image"
 
 # Another release's genuinely signed list, served as this one's: the files
 # downloaded under this version's name are not on it.

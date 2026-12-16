@@ -194,6 +194,13 @@ jobs:
 
           Write-Host 'scripts/release.ps1 parses.'
 
+      # install.sh refuses an older release on a vault a newer one has
+      # opened, so the order it gives releases is what keeps a server from
+      # going back by accident: a candidate before its release, rc10 after
+      # rc9. Run by sh, which is dash here as on the servers it installs.
+      - name: install.sh places releases in order
+        run: sh scripts/test-install-versions.sh
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04

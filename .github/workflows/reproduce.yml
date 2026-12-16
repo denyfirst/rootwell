@@ -129,8 +129,8 @@ jobs:
           #
           # It is checked against the tag's own .allowed_signers, which is the
           # file a reader checking out that tag would use, and the step below
-          # then requires that file to be the one on the default branch, which
-          # is the file verify.md tells a reader to fetch. Either alone can be
+          # then requires that file to be the one on the default branch, whose
+          # key verify.md and install.md write out for a reader. Either alone can be
           # moved by whoever can write to this repository; disagreeing is the
           # thing worth catching.
           gh release download "${TAG}" --pattern SHA256SUMS.sig --dir published --clobber
@@ -138,7 +138,7 @@ jobs:
           ssh-keygen -Y verify \
             -f .allowed_signers \
             -I releases@denyfirst.dev \
-            -n file \
+            -n rootwell-release@denyfirst.dev \
             -s published/SHA256SUMS.sig \
             < published/SHA256SUMS
 
@@ -152,7 +152,7 @@ jobs:
 
           if ! diff -u .allowed_signers /tmp/allowed_signers.main; then
             echo "::error::This tag trusts a different set of release keys from the default branch." >&2
-            echo "A reader following docs/verify.md fetches the default branch's copy, so the two" >&2
+            echo "docs/verify.md and docs/install.md write out the default branch's key, so the two" >&2
             echo "have to agree or the signature that verified above is not the one they check." >&2
             exit 1
           fi
