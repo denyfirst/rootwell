@@ -18,7 +18,7 @@ The menu has eight pages. `/` leads to Certificates.
 | Convert | `/convert` | `convert.html`, `convert.js` | Turns a certificate, key or PFX into the format a server needs; four tiles under the drop zone name the common formats until a file is open |
 | Request | `/request` | `request.html`, `request.js`, `request-keep.js` | Makes a CSR: a new key is made and kept by Rootwell, an existing one stays in the browser |
 | Alerts | `/alerts` | `alerts.html`, `alerts.js`, and `fresh.js` | Saves where alerts go, Telegram and e-mail, sends a test, and lists what was sent |
-| Account | `/account` | `account.html`, `auth.js`, `qr.js` and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Changes the password, moves to a new phone, makes new recovery codes, adds and removes passkeys, and says how to get back in from the server |
+| Account | `/account` | `account.html`, `auth.js`, `qr.js` and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Changes the password, moves to a new phone, makes new recovery codes, adds and removes passkeys, and says how to get back in from the server; beside the cards, How you sign in sums up the password, the phone code, the passkeys and the recovery codes left, and asks for new codes when two or fewer are left |
 | Installation | `/installation` | `installation.html`, `auth.js` (its installation mode) and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Shows the names Rootwell answers to on port 4180, its certificate authority's fingerprint with a link to `/rootwell-ca.pem`, when the server certificate ends and how many certificates are saved; downloads a backup; says what `restore`, `key-rotate` and `key-export` do on the server |
 
 Every change on Certificates names the list's change count the page last
@@ -185,7 +185,10 @@ node scripts/test-motion.mjs
 `test-rootwelld-auth.mjs` drives the sign-in, setup, Account and
 Installation pages and the fresh-code dialog, including a passkey at sign-in,
 one added and removed on Account, and a backup that asks for a fresh code
-once and arrives as a download.
+once and arrives as a download. On Account it also checks How you sign in:
+hidden until an answer comes, the recovery-code row and its badge at ten,
+three, two, one and none, the passkeys row, and row buttons that only lead
+to their card.
 
 `test-motion.mjs` reads `rootwell.css` and every page: each animation is
 short, moves only opacity and position, waits hidden only in its first

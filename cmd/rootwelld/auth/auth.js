@@ -323,7 +323,50 @@
   // ── Account ─────────────────────────────────────────────────────────────
   if (mode === "account") {
     let name = "";
-    const left = (n) => { $("codes-left").textContent = n === 0 ? "None is left: make new ones." : n === 1 ? "1 is left." : n + " are left."; };
+    // How you sign in, beside the cards that change it: drawn from what the
+    // page reads anyway, the recovery codes left and the passkeys. A row
+    // whose answer did not come stays hidden rather than guess.
+    const safety = { left: null, passkeys: null };
+    const drawSafety = () => {
+      const kinds = [];
+      if (safety.left !== null) {
+        const n = safety.left;
+        const kind = n === 0 ? "bad" : n <= 2 ? "soon" : "good";
+        kinds.push(kind);
+        $("safety-codes-mark").className = "stat-mark " + kind;
+        $("safety-codes-title").textContent = n === 0 ? "No recovery code left" : n === 1 ? "1 recovery code left" : n + " recovery codes left";
+        $("safety-codes-detail").textContent = n === 0 ? "Without the phone you could not sign in." :
+          kind === "soon" ? "Make new ones before they run out." : "Each signs you in once without the phone.";
+        $("safety-codes-go").hidden = kind === "good";
+        $("safety-codes").hidden = false;
+      }
+      if (safety.passkeys !== null) {
+        const n = safety.passkeys;
+        $("safety-passkeys-mark").className = "stat-mark " + (n ? "good" : "info");
+        $("safety-passkeys-title").textContent = n === 0 ? "No passkey yet" : n === 1 ? "1 passkey" : n + " passkeys";
+        $("safety-passkeys-detail").textContent = n === 0 ? "A passkey can stand in for the phone code." : "Signs you in with a fingerprint, face or PIN.";
+        $("safety-passkeys-go").hidden = n > 0 || $("passkey-add").hidden;
+        $("safety-passkeys").hidden = false;
+        $("safety-phone").textContent = n > 0 ? "Asked at sign-in, unless a passkey stands in." : "Asked at every sign-in.";
+      }
+      const worst = kinds.includes("bad") ? "bad" : kinds.includes("soon") ? "soon" : kinds.length ? "good" : "";
+      if (!worst) return;
+      $("safety-pill").className = "pill pill-" + worst;
+      $("safety-pill").textContent = worst === "bad" ? "Needs you now" : worst === "soon" ? "Needs a look" : "All set";
+      $("safety-pill").hidden = false;
+    };
+    // A row's button leads to the card that does it; it changes nothing itself.
+    const lead = (id) => {
+      $(id).scrollIntoView({ block: "center" });
+      $(id).focus({ preventScroll: true });
+    };
+    $("safety-codes-go").addEventListener("click", () => lead("codes-new"));
+    $("safety-passkeys-go").addEventListener("click", () => lead("passkey-name"));
+    const left = (n) => {
+      $("codes-left").textContent = n === 0 ? "None is left: make new ones." : n === 1 ? "1 is left." : n + " are left.";
+      safety.left = n;
+      drawSafety();
+    };
     void send("/api/session", undefined, "GET").then((answer) => {
       if (!answer.ok || !answer.value || answer.value.stage !== "ready") return window.location.assign("/login");
       name = String(answer.value.name || "");
@@ -369,6 +412,8 @@
     const passkeyList = $("passkeys");
     const drawPasskeys = (value) => {
       const list = value && Array.isArray(value.passkeys) ? value.passkeys : [];
+      safety.passkeys = list.length;
+      drawSafety();
       if (!list.length) {
         const empty = document.createElement("li");
         empty.className = "meta";

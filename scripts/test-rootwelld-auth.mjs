@@ -38,7 +38,8 @@ class Node {
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
   remove() {}
-  focus() { this.focused = true; }
+  focus(options) { this.focused = true; this.focusOptions = options; }
+  scrollIntoView(options) { this.scrolledTo = options; }
   click() { this.clicked = true; }
   querySelectorAll() { return this.buttons || []; }
 }
@@ -119,6 +120,26 @@ const typeIn = (node, value, inputType = "insertText") => { node.value = value; 
   assert.equal(noSwitch.toggle.textContent, "", "nothing is written on a switch it does not use");
 }
 
+// The Account page's sign-in summary starts with these hidden, and the script
+// shows each one only once it has an answer to draw.
+const startHidden = ["safety-pill", "safety-codes", "safety-passkeys", "safety-codes-go", "safety-passkeys-go"];
+{
+  const html = read("../cmd/rootwelld/auth/account.html");
+  for (const id of startHidden) {
+    const tag = html.match(new RegExp('<[a-z]+ [^>]*id="' + id + '"[^>]*>'));
+    assert.ok(tag, id + " is on the Account page");
+    assert.match(tag[0], / hidden>$/, id + " starts hidden");
+  }
+  // The summary sits beside the cards, inside the same page, and says only
+  // what is so: the password and the phone code are asked at every sign-in.
+  assert.match(html, /<aside class="account-side" aria-labelledby="safety-title">/);
+  assert.match(html, /<small id="safety-phone">Asked at every sign-in.<\/small>/);
+  assert.match(html, /from the last ten minutes\.<\/p>/);
+  assert.doesNotMatch(html, /narrow-page/, "the Account page uses the full width");
+  // On a narrow screen the summary comes first, as it is first in the page.
+  assert.ok(html.indexOf('class="account-side"') < html.indexOf('class="stack account-main"'), "the summary comes before the cards");
+}
+
 function load(mode, server, { fresh = async () => true, credentials = null, hash = "" } = {}) {
   const replaced = [];
   const nodes = {};
@@ -129,7 +150,8 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   const forms = ["password-form", "code-form", "setup-form", "phone-form"];
   for (const id of forms) $(id).buttons = [new Node("button")];
   $("code-form").hidden = true;
-  for (const id of ["phone-step", "codes-step"]) $(id).hidden = true;
+  // As the pages start them: hidden until the script has something to show.
+  for (const id of ["phone-step", "codes-step", ...startHidden]) $(id).hidden = true;
   const body = new Node("body");
   body.dataset.mode = mode;
   const document = {
@@ -513,6 +535,69 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   assert.match(page.$("status").textContent, /Nothing changed/);
   assert.equal(page.$("codes-step").hidden, true);
 }
+// ── Account: how you sign in, from what the page reads ─────────────────────
+{
+  // Before any answer the rows and the pill stay hidden: nothing is guessed.
+  const page = load("account", () => new Promise(() => {}));
+  await page.settle();
+  for (const id of ["safety-codes", "safety-passkeys", "safety-pill"]) assert.equal(page.$(id).hidden, true, id + " waits for an answer");
+}
+{
+  // The passkeys answer alone draws its row; the badge waits for the codes.
+  const page = load("account", (url) => url === "/api/passkeys" ? json(200, { passkeys: [] }) : new Promise(() => {}));
+  for (let i = 0; i < 3; i++) await page.settle();
+  assert.deepEqual([page.$("safety-passkeys").hidden, page.$("safety-codes").hidden, page.$("safety-pill").hidden], [false, true, true]);
+}
+{
+  // A session answer without the passkeys answer draws the codes row alone.
+  const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: 7 }) : text(503, "accounts unavailable"));
+  for (let i = 0; i < 3; i++) await page.settle();
+  assert.deepEqual([page.$("safety-codes").hidden, page.$("safety-passkeys").hidden], [false, true]);
+  assert.equal(page.$("safety-phone").textContent, "", "without the passkeys answer the page's own words stay");
+}
+for (const [left, kind, title, detail, pill] of [
+  [10, "good", "10 recovery codes left", "Each signs you in once without the phone.", "All set"],
+  [3, "good", "3 recovery codes left", "Each signs you in once without the phone.", "All set"],
+  [2, "soon", "2 recovery codes left", "Make new ones before they run out.", "Needs a look"],
+  [1, "soon", "1 recovery code left", "Make new ones before they run out.", "Needs a look"],
+  [0, "bad", "No recovery code left", "Without the phone you could not sign in.", "Needs you now"],
+]) {
+  const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: left }) :
+    url === "/api/passkeys" ? json(200, { passkeys: [] }) : text(428, "code"));
+  for (let i = 0; i < 3; i++) await page.settle();
+  assert.equal(page.$("safety-codes").hidden, false);
+  assert.equal(page.$("safety-codes-mark").className, "stat-mark " + kind);
+  assert.equal(page.$("safety-codes-title").textContent, title);
+  assert.equal(page.$("safety-codes-detail").textContent, detail);
+  assert.equal(page.$("safety-codes-go").hidden, kind === "good", "the button shows only when codes run low");
+  assert.deepEqual([page.$("safety-pill").hidden, page.$("safety-pill").className, page.$("safety-pill").textContent], [false, "pill pill-" + kind, pill]);
+  // No passkey is a choice, not a warning: it never moves the pill.
+  assert.deepEqual([page.$("safety-passkeys").hidden, page.$("safety-passkeys-mark").className, page.$("safety-passkeys-title").textContent],
+    [false, "stat-mark info", "No passkey yet"]);
+  assert.equal(page.$("safety-passkeys-go").hidden, true, "no button where this browser cannot make a passkey");
+  if (left === 0) {
+    // The row's button leads to the card that makes codes; it sends nothing.
+    const before = page.requests.length;
+    await page.$("safety-codes-go").fire("click");
+    // Objects made inside the page's sandbox compare as JSON.
+    assert.equal(JSON.stringify([page.$("codes-new").scrolledTo, page.$("codes-new").focused, page.$("codes-new").focusOptions]),
+      JSON.stringify([{ block: "center" }, true, { preventScroll: true }]));
+    assert.equal(page.requests.length, before, "leading to a card sends no request");
+    assert.equal(page.$("codes-new").clicked, undefined, "nor presses the card's button");
+    assert.equal(page.$("codes-step").hidden, true);
+  }
+}
+{
+  // New codes turn the row and the pill back to good.
+  const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: 0 }) :
+    url === "/api/recovery-codes" ? json(200, { recovery_codes: codes }) : json(200, { passkeys: [] }));
+  for (let i = 0; i < 3; i++) await page.settle();
+  assert.equal(page.$("safety-pill").textContent, "Needs you now");
+  await page.$("codes-new").fire("click");
+  assert.deepEqual([page.$("safety-codes-title").textContent, page.$("safety-codes-mark").className, page.$("safety-pill").textContent],
+    ["10 recovery codes left", "stat-mark good", "All set"]);
+  page.pageHandlers.pagehide();
+}
 for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left."]]) {
   const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: left }) : json(200, {}));
   await page.settle();
@@ -704,6 +789,10 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   for (let i = 0; i < 3; i++) await page.settle();
   assert.equal(page.$("passkeys").children[0].textContent, "No passkey yet.");
   assert.equal(page.$("passkey-add").hidden, false);
+  assert.deepEqual([page.$("safety-passkeys-title").textContent, page.$("safety-passkeys-go").hidden], ["No passkey yet", false]);
+  await page.$("safety-passkeys-go").fire("click");
+  assert.equal(JSON.stringify([page.$("passkey-name").focused, page.$("passkey-name").scrolledTo]), JSON.stringify([true, { block: "center" }]));
+  assert.equal(page.requests.some((r) => r.url.startsWith("/api/passkeys/")), false, "leading to a card sends no request");
   page.$("passkey-name").value = " Work laptop ";
   await page.$("passkey-add").fire("click");
   assert.equal(asked, 2, "the page asked for a fresh code, then asked again");
@@ -717,9 +806,14 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   assert.deepEqual(page.requests.find((r) => r.url === "/api/passkeys" && r.method === "POST").body,
     { client_data: "Bw", attestation: "CAk", name: "Work laptop" });
   assert.match(page.$("passkeys").children[0].children[0].textContent, /^Work laptop · added 2026-11-24/);
+  assert.deepEqual([page.$("safety-passkeys-title").textContent, page.$("safety-passkeys-mark").className, page.$("safety-passkeys-go").hidden,
+    page.$("safety-passkeys-detail").textContent, page.$("safety-phone").textContent],
+  ["1 passkey", "stat-mark good", true, "Signs you in with a fingerprint, face or PIN.", "Asked at sign-in, unless a passkey stands in."]);
+  assert.equal(page.$("safety-pill").textContent, "All set", "a passkey does not change the pill");
   await page.$("passkeys").children[0].children[1].fire("click");
   assert.deepEqual(page.requests.at(-1).body, { id: "AQID" });
   assert.equal(page.$("passkeys").children[0].textContent, "No passkey yet.");
+  assert.deepEqual([page.$("safety-passkeys-title").textContent, page.$("safety-phone").textContent], ["No passkey yet", "Asked at every sign-in."]);
 }
 
 {

@@ -667,6 +667,31 @@ button.stat:hover { border-color: var(--rule-strong); }
   .intro-tile { padding: var(--sp-3) var(--sp-4); }
 }
 
+/* ── Account: the cards that change sign-in, beside how you sign in ─────── */
+/* Wide enough, the cards sit on the left and the summary stays in sight on
+   the right; narrower, the summary comes first, as it does in the page. */
+.account { container-type: inline-size; }
+.account-grid { display: grid; gap: var(--sp-4); align-items: start; }
+@container (min-width: 860px) {
+  .account-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: var(--sp-5); }
+  .account-main { grid-column: 1; grid-row: 1; }
+  .account-side { grid-column: 2; grid-row: 1; position: sticky; top: var(--sp-5); }
+}
+.safety .card-head { padding-block: var(--sp-3); }
+.safety-list { margin: 0; padding: 0; list-style: none; }
+.safety-item { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--rule); }
+.safety-item:first-child { border-top: 0; }
+.safety-item .stat-mark { flex: none; width: 36px; height: 36px; }
+.safety-item > div { flex: 1 1 auto; min-width: 0; padding-top: 1px; }
+.safety-item strong { display: block; font-weight: 600; }
+.safety-item small { display: block; color: var(--ink-soft); font-size: var(--fs-14); }
+.safety-item .btn { margin-top: var(--sp-2); }
+.safety-foot { padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--rule); }
+@media (max-width: 720px) {
+  .safety-item, .safety-foot { padding-inline: var(--sp-4); }
+  .safety .card-head { padding-inline: var(--sp-4); }
+}
+
 /* ── Motion ─────────────────────────────────────────────────────────────── */
 /* Calm and short: a page and what loads into it rise a little into place, a
    sheet slides in from its side, a dialog grows from its middle, a lifetime
