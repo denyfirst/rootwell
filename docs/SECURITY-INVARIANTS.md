@@ -17,6 +17,22 @@ GitHub runner from the signed tag, which cannot sign; the maintainer rebuilds
 on their own machine, signs `SHA256SUMS` only if every byte matches, and
 `reproduce.yml` rebuilds once more after publication and checks the
 signature against `.allowed_signers`. The signing key is never in GitHub.
+
+Nothing is built, signed or called reproduced for a tag that
+`scripts/check-release-tag.sh` refuses: its name is `vX.Y.Z` or
+`vX.Y.Z-rcN`, it is annotated and carries that same name, it is signed by a
+key in the default branch's `.github/commit-signers`, and its commit is on
+the default branch. `build-release.yml`, `release.ps1` and `reproduce.yml`
+each run the default branch's copy of it, never the tag's own. `scripts/check-release-list.sh` requires `SHA256SUMS` to say
+exactly what the release holds: every line in sha256sum's own form, nothing
+listed twice, the release's own files named, every other name carrying its
+version, nothing in the folder off the list, every file there with its hash.
+`release.ps1` runs it on the draft, and `reproduce.yml` on the published
+release. `release.ps1` needs the tag checked out unchanged, takes the build
+script only from the tag, always rebuilds and compares, and stops if
+`.allowed_signers` is missing. Nobody can move or delete a `v*` tag, only an
+administrator can create one, and a published release cannot change
+(repository settings).
 CI refuses a second copy of the build command. The browser engine and its
 runtime are always built, never taken from the checkout, so files a
 development build left there change nothing.
@@ -39,11 +55,14 @@ A server installs from the release with the lines in `docs/install.md`. They
 check the signature over `SHA256SUMS` against the key they write out, made
 for Rootwell releases alone (`rootwell-release@denyfirst.dev`): the same key
 signs other Denyfirst products, and their signatures never pass. They check
-that the list names, line for line, `install.sh`, `docker-compose.yml` and
-the named release's image, so a list that does not name a file never vouches
-for it, and then the hashes of the files downloaded; otherwise they remove
-the download, so root is handed nothing to run. `release.ps1` signs for that
-namespace and no other, and `docs/verify.md` writes out the same key. `install.sh` changes nothing before its checks pass. It takes
+that the list names `install.sh`, `docker-compose.yml` and the named
+release's image, each exactly once, in sha256sum's form, and compared as
+plain text, so a list that does not name a file never vouches for it, and
+then the hashes of the files downloaded; otherwise they remove the download,
+so root is handed nothing to run. `release.ps1` signs for that namespace and
+no other, and `docs/verify.md` writes out the same key.
+
+`install.sh` changes nothing before its checks pass. It takes
 Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
@@ -66,7 +85,8 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestAPushWithoutCredentialsIsRefused`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
-it runs, and `scripts/test-install-versions.sh`.
+it runs, `scripts/test-install-versions.sh`, `scripts/test-release-tag.sh`
+and `scripts/test-release-list.sh`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once (ADR 0093)
 

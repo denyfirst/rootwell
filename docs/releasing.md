@@ -87,14 +87,25 @@ exist and exits, because none is queued yet. Wait a few seconds.
   `ghcr.io/denyfirst/rootwell` by digest and reads it back anonymously; if
   GitHub created the package private, make it public, link it to this
   repository, and run the workflow again for the same tag.
-- **Tags that cannot be deleted or moved**, a ruleset on this repository.
-  Without it a signature over a tag says nothing about what was released.
-- **`bash`**, for `-Compare`. Git for Windows ships one.
+- **Tags that nobody can delete or move, and that only an administrator
+  can create**: two `v*` tag rulesets on this repository. "Released tags
+  are immutable" restricts updates and deletions, with no bypass at all.
+  "Only admins create release tags" restricts creations, with Repository
+  admin allowed through. They are separate because a bypass applies to
+  every rule in its ruleset: one ruleset with the admin bypass would let
+  an administrator move a release tag too. Without the first, a signature
+  over a tag says nothing about what was released; without the second,
+  anybody able to push could start a release build.
+- **Immutable releases**, in the repository's settings: once published, a
+  release's files and tag never change, so the signature covers exactly
+  what users download. A draft can still be changed and deleted.
+- **`bash`**: the script checks the tag and the list, and rebuilds, with
+  it. Git for Windows ships one.
 - **A way to run the script.** Windows refuses script files by default. Run it
   in a child process instead of changing the machine's policy:
 
 ```powershell
-powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0 -Compare
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
 
 ---
@@ -102,7 +113,7 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0 -
 ## The dry run
 
 Once, on a tag you are not releasing, before the first release and after any
-change to `release.ps1` or `build.sh`:
+change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
 
 ```powershell
 git checkout main
@@ -112,11 +123,11 @@ git push origin v0.1.0-rc1
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 git checkout v0.1.0-rc1
-powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1 -Compare
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
 git checkout main
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc4` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc5` are used; the next dry run takes the
 next free number in every line above.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
@@ -179,11 +190,18 @@ gh run view $id --log | Select-String "Refuse to stage"
 
 ```powershell
 git checkout v0.1.0
-powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0 -Compare
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
 
-`-Compare` rebuilds every artifact from the checked-out tag and compares,
-the image and the compose file included. **Expect every artifact to match,
+The script needs the tag checked out, with nothing changed. It checks the
+tag first: signed by a key in the default branch's
+`.github/commit-signers`, carrying its own name, and on the default branch.
+It reads `SHA256SUMS` line by line against the draft's files: each listed
+once with its hash, the release's own files named, nothing in the draft off
+the list. Then it rebuilds every artifact from the checked-out tag and
+compares, the image and the compose file included. All of this always runs;
+`-Compare`, which made the comparison optional, is accepted and changes
+nothing. **Expect every artifact to match,
 on Windows too.** If the Go on your PATH is the version `go.mod` names, the
 build uses the installed `GOROOT`; read the `goroot` line in `BUILD` before
 treating a difference as anything else.
@@ -255,9 +273,9 @@ ran.
 | Signed tag | Which commit is being released, and by whom |
 | Public build | The binaries and the image correspond to that commit, in a log anyone can read |
 | Gates in the workflow | That commit passes its own tests and carries no known reachable vulnerability |
-| `release.ps1` checks | The build record names this tag, this commit, and a build script that exists in this history |
+| `release.ps1` checks | The tag is the maintainer's, signed and on the default branch; the build record names this tag, this commit and the tag's own build script; the list says exactly what the draft holds; every file rebuilds here to the same bytes |
 | The signature | The list of hashes came from the key in `.allowed_signers` |
-| `reproduce.yml` | Someone other than the maintainer can rebuild the same bytes, the release is signed, and the registry serves the signed image |
+| `reproduce.yml` | Someone other than the maintainer can rebuild the same bytes, the tag and the release are signed, every published file is on the signed list, and the registry serves the signed image |
 
 No one of these is enough alone.
 
@@ -267,5 +285,11 @@ No one of these is enough alone.
 
 - **Merge commits only.** Squash and rebase merging are disabled: a rebase
   cannot keep a commit signature, and GitHub does not re-sign.
-- **Tags cannot be deleted or moved.** Otherwise a signature over a tag says
-  nothing about what was released.
+- **Nobody can delete or move a `v*` tag, and only an administrator can
+  create one**, in two separate rulesets, because a bypass applies to every
+  rule in its ruleset. Otherwise a signature over a tag says nothing about
+  what was released, and anybody able to push could start a release build.
+- **Immutable releases.** A published release's files and tag never change.
+- The creation rule and immutable releases were turned on for Rootwell on
+  16 December 2026, after the review; the rule against moving or deleting
+  a tag dates from 21 September 2026.

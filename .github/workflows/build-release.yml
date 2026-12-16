@@ -18,8 +18,9 @@ name: Build release artifacts
 # and cannot sign, the maintainer signs and does not build, and compromising
 # either alone yields nothing. Before signing, the maintainer rebuilds every
 # artifact from the tag on their own machine and signs only if every byte
-# matches (scripts/release.ps1 -Compare); Porch measured on 2026-08-23 that a
-# build from Windows matches this one, and Rootwell's did on 2026-11-29.
+# matches (scripts/release.ps1, which always compares); Porch measured on
+# 2026-08-23 that a build from Windows matches this one, and Rootwell's did
+# on 2026-11-29.
 #
 # # Why a draft release rather than an artifact
 #
@@ -77,14 +78,40 @@ jobs:
       - name: Check out the tagged source
         run: |
           set -euo pipefail
+          # A release's name, before it goes into a refspec. A dispatched
+          # rebuild names its tag by hand.
+          if ! printf '%s' "${TAG}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "refs/tags/${TAG}"
-          git checkout -q FETCH_HEAD
+          # The tag itself, not only its commit, so its signature can be read.
+          git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout -q --detach "refs/tags/${TAG}"
           echo "commit $(git rev-parse HEAD)"
           # Every Go step uses exactly the toolchain go.mod names, fetched into
           # the module cache, never the runner's, as CI does.
           echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_ENV"
+
+      # A tag is a release only if the maintainer made it, on the default
+      # branch. Anyone able to push could otherwise put a v* tag on any
+      # commit, a side branch's included, and have this build it and stage a
+      # draft (review of 16 December 2026). The repository's tag ruleset now
+      # lets only an administrator create one, and that is what stops anybody
+      # else: on a tag push this workflow is the tag's own. This step catches
+      # the maintainer's mistakes and says in the log what was checked, with
+      # the same script release.ps1 runs before it signs: signed by a key in
+      # the default branch's .github/commit-signers, carrying its own name,
+      # and on the default branch.
+      - name: Refuse a tag that is not a signed release tag on the default branch
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags --unshallow origin "+refs/heads/main:refs/remotes/origin/main"
+          # The default branch's copy of the check, never the tag's own: a
+          # tag must not bring the script that decides whether it is trusted.
+          git show refs/remotes/origin/main:scripts/check-release-tag.sh >"${RUNNER_TEMP}/check-release-tag.sh"
+          sh "${RUNNER_TEMP}/check-release-tag.sh" "${TAG}" refs/remotes/origin/main
 
       # A release cut one merge early.
       #
@@ -295,6 +322,6 @@ jobs:
           # The child-process form, because the bare path does not work: a
           # default Windows installation refuses to run a script file at all.
           # The procedure is docs/releasing.md.
-          printf '%s\n' "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG} -Compare"
+          printf '%s\n' "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG}"
           echo
           echo "The procedure, including the dry run, is docs/releasing.md."

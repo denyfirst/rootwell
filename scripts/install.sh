@@ -33,8 +33,14 @@ refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 stopped() { printf 'install stopped: %s\n' "$1" >&2; exit 1; }
 say() { printf '==> %s\n' "$1"; }
 
-# A release: vX.Y.Z, or a candidate for it, vX.Y.Z-rcN.
+# A release: vX.Y.Z, or a candidate for it, vX.Y.Z-rcN. Its characters are
+# checked first: grep matches line by line, so a second line could otherwise
+# ride along behind a first one that matches.
 release_pattern='v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'
+is_release() {
+  case "$1" in '' | *[!A-Za-z0-9.-]*) return 1 ;; esac
+  printf '%s\n' "$1" | grep -Eqx "${release_pattern}"
+}
 
 version='' image=''
 for argument in "$@"; do
@@ -76,7 +82,7 @@ case "$(uname -sm)" in
   'Linux x86_64' | 'Linux aarch64') ;;
   *) refuse 'Linux on x86-64 or arm64 only' ;;
 esac
-printf '%s\n' "${version}" | grep -Eqx "${release_pattern}" \
+is_release "${version}" \
   || refuse 'give --version=vX.Y.Z (or vX.Y.Z-rcN), the release these files came from'
 for tool in sed grep tar cp install systemctl; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
@@ -133,7 +139,7 @@ same=no
 if [ "${upgrade}" = yes ]; then
   current=''
   test -f "${etc}/release" && current=$(cat "${etc}/release")
-  if [ -n "${current}" ] && ! printf '%s\n' "${current}" | grep -Eqx "${release_pattern}"; then
+  if [ -n "${current}" ] && ! is_release "${current}"; then
     refuse "${etc}/release names ${current}, which is not a release this script can place in order: write there the release this server runs, then run this again"
   fi
   grep -qF "${ref}" "${etc}/docker-compose.yml" && same=yes

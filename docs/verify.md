@@ -55,6 +55,10 @@ Good "rootwell-release@denyfirst.dev" signature for releases@denyfirst.dev with 
 Anything else means stop. A missing signature, a key that does not match, or a
 modified list are all the same answer.
 
+Every Rootwell release is signed for `rootwell-release@denyfirst.dev`. No
+release was ever published signed for `file`, the namespace the other
+Denyfirst products use, so there is no older release to check another way.
+
 ### About the key
 
 It is Denyfirst's release key, the one that signs Porch's releases too. Each
