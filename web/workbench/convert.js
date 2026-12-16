@@ -108,7 +108,7 @@
       notice.appendChild(ui.el("span", "", text));
       return status.replaceChildren(notice);
     }
-    status.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : "meta", text));
+    status.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : kind === "busy" ? "meta busy" : "meta", text));
   }
 
   async function read(file, limit) {
@@ -262,7 +262,7 @@
     if (!file || !source || !source.certs || busy) return;
     const ticket = generation;
     busy = true;
-    say("plain", "Reading the key…");
+    say("busy", "Reading the key…");
     let bytes = null;
     try {
       bytes = await read(file, keyLimit);
@@ -593,7 +593,7 @@
     const target = plan(choice);
     busy = true;
     download.disabled = true;
-    say("plain", "Making " + target.name + "…");
+    say("busy", "Making " + target.name + "…");
     const signal = (controller = new AbortController()).signal;
     let made = null;
     try {

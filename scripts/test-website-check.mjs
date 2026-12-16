@@ -203,6 +203,7 @@ for (const [reply, expected] of [
   const f = fixture({ reply });
   await f.submit("shop.example.com");
   assert.match(f.ids["site-status"].textContent, expected);
+  assert.equal(f.ids["site-status"].className, "error-text", "a failure stops the ring");
   assert.equal(f.ids["site-check"].disabled, false);
   assert.equal(f.ids["site-result"].children.length, 0, "a failed check draws no result");
 }
@@ -386,6 +387,8 @@ for (const bad of ["", "   ", "shop example.com"]) {
   assert.equal(f.requests.length, 1);
   assert.equal(JSON.parse(f.requests[0].options.body).target, "mail.example.com");
   assert.equal(f.ids["site-intro"].hidden, true, "the tiles step aside once a check runs");
+  assert.equal(f.ids["site-status"].textContent, "Checking mail.example.com\u2026");
+  assert.equal(f.ids["site-status"].className, "meta busy", "the check under way shows its ring");
   row.children[0].listeners.click();
   await settle();
   assert.equal(f.requests.length, 1, "no second check while one runs");
@@ -394,6 +397,7 @@ for (const bad of ["", "   ", "shop example.com"]) {
   await settle();
   assert.equal(f.ids["site-result"].hidden, false);
   assert.equal(f.ids["site-intro"].hidden, true);
+  assert.deepEqual([f.ids["site-status"].textContent, f.ids["site-status"].className], ["", "meta"], "the ring goes with the check");
 
   // Twelve at most.
   const many = fixture({ reply: () => answer(200, healthy), inventory: { status: 200, records: [rec(Array.from({ length: 15 }, (_, i) => "n" + i + ".example.com"), 40)], calls: 0 } });

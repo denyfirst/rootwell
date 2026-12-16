@@ -54,7 +54,7 @@
 
   function say(kind, text) {
     if (!text) return status.replaceChildren();
-    status.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : "meta", text));
+    status.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : kind === "busy" ? "meta busy" : "meta", text));
   }
 
   // ── Names ──────────────────────────────────────────────────────────────
@@ -259,7 +259,7 @@
     busy = true;
     create.disabled = true;
     forgetMade();
-    say("plain", kind === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
+    say("busy", kind === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
     if (kind !== "own") return keepOnServer(ticket, kind, params);
     const password = encoder.encode(ownPassword.value);
     ownPassword.value = "";

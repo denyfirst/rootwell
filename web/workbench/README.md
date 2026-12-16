@@ -50,7 +50,13 @@ The hidden Renewals page and its older stylesheet were removed on
 ## Shared files
 
 - `rootwell.css` — the graphite design: tokens for light and dark, fixed
-  sizes, the rail, cards, pills, the lifetime bar and the chain.
+  sizes, the rail, cards, pills, the lifetime bar and the chain. Its motion
+  is calm and short: a page and the blocks that load into it rise a little
+  into place, a sheet slides in, a dialog grows from its middle, a lifetime
+  bar fills up to today, and a small ring turns beside work under way
+  (the `busy` class). Only opacity and position move. The scrim, the sheet
+  and the dialogs stay outside every moving box. With reduced motion asked
+  for, nothing moves.
 - `ui.js` — helpers every page uses: elements built with `textContent`,
   icons, status pills, the lifetime bar, the chain order, drop zones, a ZIP
   writer and a password maker.
@@ -173,12 +179,19 @@ node scripts/test-request.mjs "$wasm" "$runtime"
 node scripts/test-website-check.mjs
 node scripts/test-session.mjs
 node scripts/test-rootwelld-auth.mjs
+node scripts/test-motion.mjs
 ```
 
 `test-rootwelld-auth.mjs` drives the sign-in, setup, Account and
 Installation pages and the fresh-code dialog, including a passkey at sign-in,
 one added and removed on Account, and a backup that asks for a fresh code
 once and arrives as a download.
+
+`test-motion.mjs` reads `rootwell.css` and every page: each animation is
+short, moves only opacity and position, waits hidden only in its first
+frame, and none loops but the work ring; no scrim, sheet or dialog sits
+inside a moving box; in-progress words bring the ring; reduced motion stops
+everything.
 
 `internal/uicontract` checks the design tokens, contrast, the shared rail,
 one stylesheet (`rootwell.css`) for every page and the capability boundaries

@@ -32,6 +32,10 @@ ACME and delivery to servers come after the first one.
   Alerts, Account and Installation. Sign-in and setup wear the same design.
 - No demo files, demo links or sample websites ship with the pages; the tests
   generate their own material.
+- Motion is calm and short: a page and what loads into it rise into place, a
+  sheet slides in, a dialog grows from its middle, a lifetime bar fills up
+  to today, and a small ring turns beside work under way. With reduced
+  motion asked for, nothing moves.
 
 **Tools (offline)**
 - They run in the browser through the Go core compiled to WebAssembly, and as
@@ -242,6 +246,13 @@ ACME and delivery to servers come after the first one.
   watched website that gave no answer at its first background check, and,
   with all of that cleared, the one calm line; at 1440, 390 and 320 pixels,
   light and dark, and with motion reduced; 53 checks passed.
+- The calm motion was tested in headless Edge against a throwaway build on
+  the Linux test machine, on 15 December 2026: a page, the blocks that load
+  into it, the sheet, the Add and phone-code dialogs and the lifetime bar
+  each moved and ended in place, centred or at the edge and fully shown; a
+  sheet opened from a link stood still while its page rose; the ring turned
+  while saving and while a website check ran, and went after; at 390 pixels;
+  and with reduced motion nothing moved; 40 checks passed.
 - Backups were tested on the same Linux test machine. A backup downloaded
   from the Installation page in a real browser was restored through the
   maintenance container into an empty data directory; the browser test then

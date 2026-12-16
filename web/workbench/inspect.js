@@ -323,7 +323,7 @@
     const controller = new AbortController();
     keyController = controller;
     keyCheck.disabled = true;
-    keyStatus.replaceChildren(ui.el("span", "meta", "Checking…"));
+    keyStatus.replaceChildren(ui.el("span", "meta busy", "Checking…"));
     let key = null, password = null, certificate = null;
     try {
       const engine = await globalThis.rootwellWorkbenchReady;

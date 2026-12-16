@@ -47,7 +47,7 @@
       box.appendChild(ui.el("span", "", text));
       return target.replaceChildren(box);
     }
-    target.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : "meta", text));
+    target.replaceChildren(ui.el("span", kind === "bad" ? "error-text" : kind === "busy" ? "meta busy" : "meta", text));
   }
 
   const state = (on) => ui.el("span", on ? "pill pill-good" : "pill pill-plain", on ? "On" : "Off");
@@ -73,7 +73,7 @@
     const chat = tg.chat.value.trim();
     if (!chat || (!token && !current.telegram)) return say(tg.status, "bad", "Enter the bot token and the chat ID.");
     tg.save.disabled = true;
-    say(tg.status, "plain", "Saving…");
+    say(tg.status, "busy", "Saving…");
     try {
       await call("/api/alerts/telegram", { token, keep_token: !token, chat_id: chat });
       tg.token.value = "";
@@ -127,7 +127,7 @@
     }
     if (to.length > 10) return say(em.status, "bad", "Use up to 10 recipients.");
     em.save.disabled = true;
-    say(em.status, "plain", "Saving…");
+    say(em.status, "busy", "Saving…");
     try {
       await call("/api/alerts/email", { host: em.host.value.trim().toLowerCase(), port, security: security(), username: em.user.value.trim(),
         password, keep_password: keep, from: em.from.value.trim(), to });
@@ -152,7 +152,7 @@
 
   async function test(channel, parts) {
     parts.test.disabled = true;
-    say(parts.status, "plain", "Sending a test…");
+    say(parts.status, "busy", "Sending a test…");
     try {
       await call("/api/alerts/test", { channel });
       say(parts.status, "good", channel === "telegram" ? "Sent. It should be in the chat now." : "Sent. It should arrive in a minute.");

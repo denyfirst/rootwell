@@ -398,7 +398,7 @@
     const timer = setTimeout(() => controller.abort(), 20000);
     button.disabled = true;
     status.textContent = "Checking " + site + "…";
-    status.className = "meta";
+    status.className = "meta busy";
     try {
       const response = await fetch("/api/website-check", {
         method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
@@ -418,6 +418,7 @@
         throw new Error("unexpected answer");
       }
       status.textContent = "";
+      status.className = "meta";
       show(report);
     } catch {
       if (controller === active) {
