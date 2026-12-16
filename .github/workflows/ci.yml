@@ -201,6 +201,16 @@ jobs:
       - name: install.sh places releases in order
         run: sh scripts/test-install-versions.sh
 
+      # The checks build-release.yml, reproduce.yml and release.ps1 make
+      # before a release is built, signed or called reproduced: the tag is
+      # the maintainer's, signed and on the default branch, and the list says
+      # exactly what the release holds. Each runs once per release, so a
+      # mistake in one would otherwise surface on the day it matters.
+      - name: The release tag and list checks refuse what they must
+        run: |
+          sh scripts/test-release-tag.sh
+          sh scripts/test-release-list.sh
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04

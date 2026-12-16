@@ -50,23 +50,47 @@ jobs:
       - name: Check out the tagged source
         run: |
           set -euo pipefail
+          # A release's name, before it goes into a refspec.
+          if ! printf '%s' "${TAG}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "refs/tags/${TAG}"
-          git checkout -q FETCH_HEAD
+          # The tag itself, not only its commit, so its signature can be read.
+          git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout -q --detach "refs/tags/${TAG}"
           echo "commit $(git rev-parse HEAD)"
           # The toolchain go.mod names, fetched into the module cache, as
           # build-release.yml uses.
           echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_ENV"
 
-      - name: Fetch the published checksums and build record
+      # The same check build-release.yml and release.ps1 make, said again in
+      # public once the release is out: the tag is signed by a key in the
+      # default branch's .github/commit-signers, carries its own name, and is
+      # on the default branch (review of 16 December 2026).
+      - name: Check that the tag is a signed release tag on the default branch
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags --unshallow origin "+refs/heads/main:refs/remotes/origin/main"
+          # The default branch's copy of the check, never the tag's own: a
+          # tag must not bring the script that decides whether it is trusted.
+          git show refs/remotes/origin/main:scripts/check-release-tag.sh >"${RUNNER_TEMP}/check-release-tag.sh"
+          sh "${RUNNER_TEMP}/check-release-tag.sh" "${TAG}" refs/remotes/origin/main
+
+      # Every file of the release, not only the list: a list is a claim about
+      # files, and the files are what a user downloads. Each has to be on it
+      # once, with its hash, and nothing else may be there unlisted. The
+      # tag's own copy of this check, which the step above has just shown to
+      # be the maintainer's, so it names the files that tag's build makes.
+      - name: Fetch the published release and check every file against its list
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p published
-          gh release download "${TAG}" --pattern SHA256SUMS --dir published --clobber
-          gh release download "${TAG}" --pattern BUILD --dir published --clobber
+          gh release download "${TAG}" --dir published --clobber
+          sh scripts/check-release-list.sh published "${TAG}"
 
           echo "── how the release was built ──"
           cat published/BUILD
@@ -130,10 +154,14 @@ jobs:
           # It is checked against the tag's own .allowed_signers, which is the
           # file a reader checking out that tag would use, and the step below
           # then requires that file to be the one on the default branch, whose
-          # key verify.md and install.md write out for a reader. Either alone can be
-          # moved by whoever can write to this repository; disagreeing is the
-          # thing worth catching.
-          gh release download "${TAG}" --pattern SHA256SUMS.sig --dir published --clobber
+          # key verify.md and install.md write out for a reader. Either alone
+          # can be moved by whoever can write to this repository; disagreeing
+          # is the thing worth catching. The signature came down with every
+          # other file above.
+          if [ ! -f published/SHA256SUMS.sig ]; then
+            echo "::error::${TAG} is published without SHA256SUMS.sig." >&2
+            exit 1
+          fi
 
           ssh-keygen -Y verify \
             -f .allowed_signers \

@@ -291,6 +291,11 @@ through ACME and delivery to servers come after the first one.
   - a workflow builds from the signed tag and cannot sign; the maintainer
     rebuilds, compares and signs `SHA256SUMS`; another workflow rebuilds
     after publication and checks the signature;
+  - since the review of 16 December 2026, nothing is built or signed for a
+    tag that is not signed by the maintainer, on the default branch and
+    named as it was made; the list is read line by line against the
+    release's files; the comparison always runs; only an administrator can
+    create a release tag, and a published release cannot change;
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;

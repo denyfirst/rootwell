@@ -10,8 +10,9 @@
 #     root and runs nothing. A good release reaches it with exactly the checked
 #     files. A changed file, another key, a signature made for another use,
 #     another release's or another product's list, a list that does not name a
-#     file, no signature or a missing file makes the lines print STOP and
-#     remove the download, so root is handed nothing to install.
+#     file exactly once and as plain text, no signature or a missing file makes
+#     the lines print STOP and remove the download, so root is handed nothing
+#     to install.
 #   sh scripts/install-lines-test.sh --install [--offline] <build dir>
 #     Only a good release, installed for real with sudo, from a terminal:
 #     making the vault asks for SAVED. --offline runs the block without a
@@ -252,6 +253,51 @@ release
 sed 's/  install\.sh$/  install.sh.old/' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
 sign
 stops 'a list that names the install script only inside another name'
+
+# A list that names only a file the lines write themselves, whose bytes
+# anybody knows: sha256sum --ignore-missing checks that one, passes over the
+# rest and succeeds. Only the check that the list names the release's own
+# files stops it (from the same finding's work on Porch).
+release
+printf 'echo not Rootwell\n' >"${rel}/install.sh"
+printf '%s  allowed_signers\n' "$(printf 'releases@denyfirst.dev %s\n' "$(cut -d' ' -f1,2 "${tmp}/key.pub")" |
+	sha256sum | cut -c1-64)" >"${rel}/SHA256SUMS"
+sign
+stops 'a list that names only the key file the lines write'
+
+# Names are compared as plain text: a version's dots are not "any character".
+release
+sed "s/  rootwell-image_${version}\\.tar\$/  rootwell-image_$(printf '%s' "${version}" | tr . x).tar/" \
+	"${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops "a list naming the image of a version that differs only where the dots are" online
+
+release
+{
+	cat "${tmp}/SHA256SUMS"
+	grep ' install\.sh$' "${tmp}/SHA256SUMS"
+} >"${rel}/SHA256SUMS"
+sign
+stops 'a list that names the install script twice'
+
+release
+sed 's/  install\.sh$/  install.sh /' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list whose install script line ends in a space'
+
+# A line sha256sum cannot read is one it warns about and passes over, so a
+# script named only on such a line would go unchecked.
+release
+printf 'echo not Rootwell\n' >"${rel}/install.sh"
+sed 's/^.\(.*  install\.sh\)$/\1/' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list whose install script line has a hash one digit short'
+
+release
+printf 'echo not Rootwell\n' >"${rel}/install.sh"
+sed 's/^.\(.*  install\.sh\)$/g\1/' "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"
+sign
+stops 'a list whose install script line has a hash that is not hex'
 
 release
 grep -v " ${image}\$" "${tmp}/SHA256SUMS" >"${rel}/SHA256SUMS"

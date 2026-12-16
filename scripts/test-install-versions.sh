@@ -13,10 +13,10 @@ definitions=$(mktemp)
 trap 'rm -f "${definitions}"' EXIT
 
 awk '/^release_pattern=/ { print }
-	$0 ~ /^rank\(\)/ || $0 ~ /^older\(\)/ { inside = 1 }
+	$0 ~ /^is_release\(\)/ || $0 ~ /^rank\(\)/ || $0 ~ /^older\(\)/ { inside = 1 }
 	inside { print }
 	inside && /^}/ { inside = 0 }' "${here}/install.sh" >"${definitions}"
-for name in 'release_pattern=' 'rank()' 'older()'; do
+for name in 'release_pattern=' 'is_release()' 'rank()' 'older()'; do
 	grep -q "^${name}" "${definitions}" || {
 		echo "install.sh no longer defines ${name}" >&2
 		exit 1
@@ -51,14 +51,15 @@ not_before v0.1.0-rc2 v0.1.0-rc2
 not_before v0.1.0-beta1 v0.1.0
 not_before v0.1 v0.1.0
 
-release() { printf '%s\n' "$1" | grep -Eqx "${release_pattern}"; }
+release() { is_release "$1"; }
 for good in v0.1.0 v10.20.30 v0.1.0-rc1 v1.2.3-rc12; do
 	if release "${good}"; then echo "ok    ${good} is a release"; else
 		echo "WRONG: ${good} is refused"
 		failed=1
 	fi
 done
-for bad in 0.1.0 v0.1 v0.1.0-beta v0.1.0-rc v0.1.0-rc1x 'v0.1.0 ' v0.1.0-RC1 'v0.1.0;id' ''; do
+for bad in 0.1.0 v0.1 v0.1.0-beta v0.1.0-rc v0.1.0-rc1x 'v0.1.0 ' v0.1.0-RC1 'v0.1.0;id' '' \
+	"$(printf 'v0.1.0\nv0.1.0')" "$(printf 'v0.1.0\n;id')"; do
 	if release "${bad}"; then
 		echo "WRONG: '${bad}' is taken for a release"
 		failed=1

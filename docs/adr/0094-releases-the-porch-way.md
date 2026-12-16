@@ -167,3 +167,53 @@ the key's line in `.allowed_signers` names the namespace as well, and
 
 Nothing published was signed for `file`: every dry run's draft was deleted
 unpublished.
+
+## Amendment, 16 December 2026: the tag and the list, checked the same way everywhere
+
+The same review found the steps around the signature looser than the
+signature:
+
+- `release.ps1` skipped list lines it could not read and trimmed names, so
+  it would have signed a list that left `install.sh` out, or named a file
+  with a space after it.
+- The comparison, the one step that rebuilds the bytes being signed, was
+  optional and off by default.
+- `release.ps1` also accepted a build script from the default branch, not
+  only the tag's.
+- Nothing checked that a release tag was signed, or on the default branch.
+  Anyone able to push could tag any commit and have the workflow stage a
+  draft.
+
+Now two scripts hold these checks, each tested by its own test in CI, and
+every step that builds, signs or reproduces runs them:
+
+- `scripts/check-release-tag.sh`: a release name, an annotated tag carrying
+  that same name (a signed tag cannot be pushed again under another), a
+  signature by a key in the default branch's `.github/commit-signers`, and
+  a commit on the default branch. `build-release.yml`, `release.ps1` and
+  `reproduce.yml` run the default branch's copy of it: a tag must not bring
+  the script that decides whether it is trusted. On a tag push the workflow
+  itself is the tag's, so there it catches mistakes and records what was
+  checked; the tag ruleset is what stops anybody else.
+- `scripts/check-release-list.sh`: every line in sha256sum's own form,
+  nothing listed twice, the release's own files named, every other name
+  carrying the release's version, nothing in the folder off the list, every
+  file there with its hash. `release.ps1` runs it on the draft, and
+  `reproduce.yml` on every published file, not only the list.
+
+`release.ps1` needs the tag checked out with nothing changed, takes the
+build script only from the tag, always rebuilds and compares (`-Compare` is
+accepted and changes nothing), and stops if `.allowed_signers` is missing.
+
+The install lines compare the list's names as plain text with `awk`, each
+exactly once, instead of by a regular expression in which a version's dots
+match any character. That came from the same finding's work on Porch, as did
+the install-lines test of a list that names only the key file the lines
+write themselves.
+
+Two repository settings back this up. They were turned on the same day, at
+the owner's word: only an administrator can create a `v*` tag, and a
+published release is immutable. The creation rule is a ruleset of its own,
+beside the one that forbids everyone to move or delete a release tag: a
+bypass applies to every rule in its ruleset, so the administrators' bypass
+in a shared one would let them move release tags too.
