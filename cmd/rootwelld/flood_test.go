@@ -62,6 +62,8 @@ func TestAFloodNeverStartsANameOrDeviceCountAgain(t *testing.T) {
 			t.Fatalf("the device's failure %d: %d", i, w.Code)
 		}
 	}
+	// The flood comes later, so the counts above are the oldest in the tables.
+	e.clock.add(time.Second)
 	floodFrom(e.g, 2*maxLimitKeys)
 	for kind, table := range e.g.limits {
 		if len(table.counts) > maxLimitKeys {
@@ -87,7 +89,7 @@ func TestAFloodNeverStartsANameOrDeviceCountAgain(t *testing.T) {
 	if w := signInFrom(e.g, "198.51.100.202:1", testName, testPassword); w.Code != http.StatusNoContent {
 		t.Fatalf("the name an hour later: %d", w.Code)
 	}
-	for i, name := range []string{"late1", "late2"} {
+	for i, name := range []string{"late1", "late2", "late3"} {
 		if w := signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", 210+i), name, ""); w.Code != http.StatusUnauthorized {
 			t.Fatalf("a new name an hour after the flood: %d", w.Code)
 		}
@@ -108,8 +110,14 @@ func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 			e.g.limits[kind].counts[fmt.Sprintf("filler:%d", i)] = &failures{count: 99, last: now, until: now.Add(maxWait)}
 		}
 	}
-	// Nothing may be forgotten: the newcomer goes uncounted, and the tables
-	// are crowded for a minute.
+	// Nothing may be forgotten: a newcomer goes uncounted, and the tables are
+	// crowded for a minute from then on. crowd starts that minute again, as a
+	// newcomer would while the tables stay full.
+	crowd := func() {
+		for kind := range e.g.limits {
+			e.g.limits[kind].crowded = e.clock.now().Add(time.Minute)
+		}
+	}
 	if w := signInFrom(e.g, "203.0.113.1:1", "newcomer", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("the first newcomer: %d", w.Code)
 	}
@@ -142,7 +150,9 @@ func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 		t.Fatalf("a fresh code on the known device: %d %s", w.Code, w.Body)
 	}
 	ready = sessionCookie(t, w)
-	if w := callFrom(e.g, "203.0.113.3:1", "POST", "/api/fresh", `{"code":"`+e.code(t)+`"}`, ready); w.Code != http.StatusNoContent {
+	fresh := `{"code":"` + e.code(t) + `"}`
+	crowd()
+	if w := callFrom(e.g, "203.0.113.3:1", "POST", "/api/fresh", fresh, ready); w.Code != http.StatusNoContent {
 		t.Fatalf("a fresh code without the device cookie: %d %s", w.Code, w.Body)
 	}
 	// A setup code from the server works, and so does its phone code.
@@ -150,6 +160,7 @@ func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	crowd()
 	w = callFrom(e.g, "203.0.113.4:1", "POST", "/api/setup", `{"code":"`+code+`","name":"`+testName+`","password":"`+nextTestPassword+`"}`)
 	var started struct {
 		Key string `json:"key"`
@@ -158,8 +169,23 @@ func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 		t.Fatalf("the setup code: %d %s", w.Code, w.Body)
 	}
 	confirm := `{"code":"` + phoneCode(t, started.Key, e.clock.now()) + `"}`
+	crowd()
 	if w := callFrom(e.g, "203.0.113.4:1", "POST", "/api/setup/confirm", confirm, sessionCookie(t, w)); w.Code != http.StatusOK {
 		t.Fatalf("the setup's phone code: %d %s", w.Code, w.Body)
+	}
+}
+
+// A complete sign-in forgets the failures counted against the name.
+func TestACompleteSignInForgetsTheNamesFailures(t *testing.T) {
+	e := newTestEnv(t).withAccount(t)
+	for i := range nameFailures - 1 {
+		signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", i), testName, "not the password at all")
+	}
+	e.signIn(t)
+	for i := range nameFailures - 1 {
+		if w := signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", 10+i), testName, "not the password at all"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d after a complete sign-in: %d", i, w.Code)
+		}
 	}
 }
 

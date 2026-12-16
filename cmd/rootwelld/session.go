@@ -397,11 +397,9 @@ func (g *gate) failLocked(now time.Time, keys []limitKey) {
 		if !ok {
 			if len(t.counts) >= maxLimitKeys && !t.makeRoom(now, k.kind == bySource) {
 				// Nothing in the full table may be forgotten yet. Rather than
-				// forget a count, every key the table has not counted waits a
-				// minute; a lenient attempt goes on uncounted.
-				if !k.lenient {
-					t.crowded = now.Add(time.Minute)
-				}
+				// forget a count, this attempt goes uncounted, and keys the
+				// table has not counted wait a minute from now on.
+				t.crowded = now.Add(time.Minute)
 				continue
 			}
 			f = &failures{}
