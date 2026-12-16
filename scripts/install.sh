@@ -33,6 +33,9 @@ refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 stopped() { printf 'install stopped: %s\n' "$1" >&2; exit 1; }
 say() { printf '==> %s\n' "$1"; }
 
+# A release: vX.Y.Z, or a candidate for it, vX.Y.Z-rcN.
+release_pattern='v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'
+
 version='' image=''
 for argument in "$@"; do
   case "${argument}" in
@@ -52,12 +55,16 @@ label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
 # a docker-compose.override.yml there by itself, as a person's command does.
 compose() { (cd "${etc}" && docker compose "$@"); }
 
-# The release's core version, vX.Y.Z, as three numbers.
-core() { printf '%s\n' "$1" | sed -E 's/^v([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/'; }
-older() { # true when $1's core version is lower than $2's
-  # shellcheck disable=SC2046 # six numbers, split on purpose
-  set -- $(core "$1") $(core "$2")
-  [ "$1" -lt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -lt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -lt "$6" ]; }; }; }
+# A release's place in the order of releases, as five numbers: X, Y and Z,
+# then 1 for a release or 0 for a candidate, then the candidate's number. A
+# release comes after every candidate for it, and rc10 after rc9.
+rank() {
+  printf '%s\n' "$1" | sed -nE 's/^v([0-9]+)\.([0-9]+)\.([0-9]+)$/\1 \2 \3 1 0/p
+    s/^v([0-9]+)\.([0-9]+)\.([0-9]+)-rc([0-9]+)$/\1 \2 \3 0 \4/p'
+}
+older() { # true when release $1 comes before release $2
+  printf '%s %s\n' "$(rank "$1")" "$(rank "$2")" |
+    awk 'NF == 10 { for (i = 1; i <= 5; i++) if ($i != $(i + 5)) exit !($i < $(i + 5)) } { exit 1 }'
 }
 
 # A setting of the installation's .env, read without running the file.
@@ -69,8 +76,8 @@ case "$(uname -sm)" in
   'Linux x86_64' | 'Linux aarch64') ;;
   *) refuse 'Linux on x86-64 or arm64 only' ;;
 esac
-printf '%s\n' "${version}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' \
-  || refuse 'give --version=vX.Y.Z, the release these files came from'
+printf '%s\n' "${version}" | grep -Eqx "${release_pattern}" \
+  || refuse 'give --version=vX.Y.Z (or vX.Y.Z-rcN), the release these files came from'
 for tool in sed grep tar cp install systemctl; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
@@ -126,6 +133,9 @@ same=no
 if [ "${upgrade}" = yes ]; then
   current=''
   test -f "${etc}/release" && current=$(cat "${etc}/release")
+  if [ -n "${current}" ] && ! printf '%s\n' "${current}" | grep -Eqx "${release_pattern}"; then
+    refuse "${etc}/release names ${current}, which is not a release this script can place in order: write there the release this server runs, then run this again"
+  fi
   grep -qF "${ref}" "${etc}/docker-compose.yml" && same=yes
 fi
 if [ "${same}" = yes ]; then

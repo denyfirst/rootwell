@@ -30,17 +30,18 @@ record of what was released.
 # The release you are checking, as its tag. Every command below reads it.
 V=v0.1.0
 
-# The public key that signs releases, from this repository.
-curl -fsSLO https://raw.githubusercontent.com/denyfirst/rootwell/main/.allowed_signers
+# The public key that signs releases, written out rather than fetched: a key
+# fetched from GitHub comes from the same place as the release.
+echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 
 # The list and its signature, from the release.
 curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/SHA256SUMS"
 curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/SHA256SUMS.sig"
 
 ssh-keygen -Y verify \
-  -f .allowed_signers \
+  -f allowed_signers \
   -I releases@denyfirst.dev \
-  -n file \
+  -n rootwell-release@denyfirst.dev \
   -s SHA256SUMS.sig \
   < SHA256SUMS
 ```
@@ -48,7 +49,7 @@ ssh-keygen -Y verify \
 A pass prints:
 
 ```
-Good "file" signature for releases@denyfirst.dev with ED25519 key SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y
+Good "rootwell-release@denyfirst.dev" signature for releases@denyfirst.dev with ED25519 key SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y
 ```
 
 Anything else means stop. A missing signature, a key that does not match, or a
@@ -56,7 +57,11 @@ modified list are all the same answer.
 
 ### About the key
 
-It is Denyfirst's release key, the one that signs Porch's releases too.
+It is Denyfirst's release key, the one that signs Porch's releases too. Each
+product signs for itself: Rootwell's lists are signed for
+`rootwell-release@denyfirst.dev` alone, so a signature over another
+product's list never passes the check above. The same key is in
+`.allowed_signers` in this repository.
 
 The signing key is not the key used to push to GitHub. They are separate so
 that losing one does not cost the other, and so that compromising the GitHub

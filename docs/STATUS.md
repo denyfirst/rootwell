@@ -22,7 +22,8 @@ installed each release candidate from zero on a clean machine and used it as
 a new user would; what they ran into is fixed, and on 14 December the
 retest of `v0.1.0-rc4` passed. The independent review
 that a release needs (Phase 4) ran on 16 December; its fixes land one at a
-time, the sign-in limits first, and all come before any release. Renewal
+time, the sign-in limits first, then the install lines, and all come before
+any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists
@@ -336,6 +337,12 @@ through ACME and delivery to servers come after the first one.
     changed compose file, script or image, another key, no signature,
     another release's list, or a missing file stops them. Four deliberate
     breakages of the lines were each caught.
+  - Since the review of 16 December, the lines take only a list signed for
+    Rootwell releases that names `install.sh`, the compose file and the
+    release's image line for line. Before, a list the same key had signed
+    for another Denyfirst product, served with a script of somebody else's,
+    would have handed root that script; the test now serves exactly that,
+    and lists that leave out any of the three files, and each stops.
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image

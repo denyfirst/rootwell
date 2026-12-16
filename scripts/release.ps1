@@ -81,7 +81,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')]
+    # A release, or a candidate for one: the only two forms install.sh can
+    # place in order.
+    [ValidatePattern('^v\d+\.\d+\.\d+(-rc\d+)?$')]
     [string]$Tag,
 
     [string]$SigningKey = "$env:USERPROFILE\.ssh\id_ed25519_denyfirst_release",
@@ -93,6 +95,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# What the signature is for. The release key signs other Denyfirst products
+# too, so Rootwell's lists are signed for Rootwell alone, and the install
+# lines accept no other (review of 16 December 2026). Fixed, not a parameter:
+# a list signed for anything else is a list no install will take.
+$Namespace = 'rootwell-release@denyfirst.dev'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
@@ -428,7 +436,7 @@ the thing this check exists to avoid. Nothing was signed.
     # every artifact, and the list itself is the record of what was released.
 
     Write-Host "`nSigning SHA256SUMS" -ForegroundColor Cyan
-    ssh-keygen -Y sign -f $SigningKey -n file $checksums
+    ssh-keygen -Y sign -f $SigningKey -n $Namespace $checksums
     if ($LASTEXITCODE -ne 0) {
         Remove-Item -Force "$checksums.sig" -ErrorAction SilentlyContinue
         throw 'Signing failed.'
@@ -449,7 +457,7 @@ the thing this check exists to avoid. Nothing was signed.
         # commands. It is an operator-supplied parameter rather than anything
         # a stranger sends, which makes this cheap rather than urgent — and
         # cheap is not a reason to leave it.
-        cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I `"$Identity`" -n file -s `"$checksums.sig`" < `"$checksums`""
+        cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I `"$Identity`" -n `"$Namespace`" -s `"$checksums.sig`" < `"$checksums`""
         if ($LASTEXITCODE -ne 0) {
             # Removed, so that a signature nobody could verify is not there
             # for the upload to find.
