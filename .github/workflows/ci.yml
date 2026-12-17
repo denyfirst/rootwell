@@ -84,6 +84,12 @@ jobs:
           node scripts/test-release-guards.mjs
           bash scripts/test-container-volume.sh
 
+      # install.sh as root against a stand-in Docker, in throwaway containers
+      # of the Dockerfile's Go image, run by sh, which is dash there as on the
+      # servers it installs (ADR 0104).
+      - name: install.sh keeps secrets on the terminal, the key apart, and one upgrade copy
+        run: sh scripts/test-install-script.sh
+
       # The release image is built without Docker (ADR 0094), so its public
       # roots come from the repository. They have to be the bundle the
       # Dockerfile's pinned Go image carries, the one the development image

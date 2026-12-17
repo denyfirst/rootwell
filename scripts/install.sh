@@ -21,9 +21,12 @@
 #     server's address, its authority's fingerprint and, last, the setup
 #     link for the first account.
 # An upgrade copies the vault into the backup directory first, then starts
-# the new release on it.
+# the new release on it; only the last upgrade's copy is kept (ADR 0104).
+# Run again with the release a server runs, it starts it again, and prints
+# the setup link if no account was made yet.
 #
-# Every check runs before the first change.
+# Every check runs before the first change. The recovery code and the setup
+# link go to a terminal only.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -84,9 +87,10 @@ case "$(uname -sm)" in
 esac
 is_release "${version}" \
   || refuse 'give --version=vX.Y.Z (or vX.Y.Z-rcN), the release these files came from'
-for tool in sed grep tar cp install systemctl; do
+for tool in sed grep tar cp install systemctl date realpath; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
+realpath -m -- / >/dev/null 2>&1 || refuse 'realpath does not take -m: install GNU coreutils'
 
 # The compose file starts one image, by digest, and builds nothing.
 test -f docker-compose.yml || refuse 'run it in the folder that holds the checked docker-compose.yml'
@@ -126,6 +130,25 @@ if test -f "${etc}/.env"; then
 else
   data="${srv}/data" keydir="${etc}/key" backup="${srv}/backup"
 fi
+# The key stays apart from the vault and its copies, by where the paths
+# really lead, through every link (realpath -m, also for parts not made yet):
+# no copy of the data or of the backups may carry the key that opens them.
+within() { # true when real path $1 is real path $2 or lies inside it
+  case "$1/" in "$2"/*) return 0 ;; esac
+  return 1
+}
+realdata=$(realpath -m -- "${data}")
+realkey=$(realpath -m -- "${keydir}")
+realbackup=$(realpath -m -- "${backup}")
+for dir in "${realdata}" "${realkey}" "${realbackup}"; do
+  test "${dir}" != / || refuse "the data, key and backup directories must not be / itself"
+done
+if within "${realkey}" "${realdata}" || within "${realdata}" "${realkey}"; then
+  refuse "the key directory ${keydir} and the data directory ${data} overlap where their links lead (${realkey} and ${realdata}): keep the key apart, so a copy of the data never carries it"
+fi
+if within "${realkey}" "${realbackup}" || within "${realbackup}" "${realkey}"; then
+  refuse "the key directory ${keydir} and the backup directory ${backup} overlap where their links lead (${realkey} and ${realbackup}): keep the key apart, so a copy of the backups never carries it"
+fi
 if test -f "${data}/rootwell.db" && test -f "${keydir}/instance.key"; then
   test -f "${etc}/docker-compose.yml" || refuse "${data} holds a vault, but ${etc} has no docker-compose.yml"
   upgrade=yes
@@ -154,8 +177,9 @@ elif [ "${upgrade}" = yes ]; then
     refuse "${backup}/rootwell-before-${version}.db is there already: this server was upgraded to ${version} before. Move that copy away, then run this again"
   fi
 else
-  # Making the vault asks for SAVED on the terminal.
-  test -t 0 || refuse 'run it from a terminal: making the vault shows a recovery code and asks you to type SAVED'
+  # Making the vault asks for SAVED on the terminal, and shows the recovery
+  # code there: never in a file or a pipe behind the command.
+  { test -t 0 && test -t 1; } || refuse 'run it from a terminal, with nothing after it: making the vault shows a recovery code once, on the screen, and asks you to type SAVED'
   if command -v ss >/dev/null 2>&1 && ss -Hltn 'sport = :4180' | grep -q .; then
     refuse 'something on this server listens on port 4180 already, where Rootwell answers'
   fi
@@ -177,9 +201,109 @@ else
   command -v apt-get >/dev/null 2>&1 || refuse 'missing apt-get'
 fi
 
+# A start counts only by what the service writes after it begins: the lines
+# of an earlier start stay in the container's log across a stop.
+since=''
+mark() { since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ); }
+since_start() { compose logs --no-log-prefix --since "${since}" rootwell 2>/dev/null; }
+start() { mark && compose up -d rootwell; }
+started() {
+  # The service prints its authority's fingerprint once it answers, then,
+  # while the vault has no account, that it has none.
+  tries=0
+  until since_start | grep -q 'fingerprint is'; do
+    tries=$((tries + 1))
+    if [ "${tries}" -ge 60 ]; then
+      compose logs --no-log-prefix --tail 20 rootwell >&2 || true
+      return 1
+    fi
+    sleep 1
+  done
+  sleep 2
+  compose ps --status running --services 2>/dev/null | grep -qx rootwell
+}
+no_account() { since_start | grep -q '^No account yet'; }
+
+# What the person needs, in order, with the setup link last, where it is
+# easy to find: the address they reach this server at, and the fingerprint
+# of the authority Rootwell made on its first start. The link goes to a
+# terminal only; elsewhere the line that makes one is printed instead.
+finish() {
+  fingerprint=$(since_start | grep -A1 'fingerprint is' | tail -n 1 | tr -d ' \r')
+  address=$(reached)
+  [ -n "${address}" ] || address=$(hostname)
+  newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
+  cat <<END
+
+Rootwell ${version} runs, on port 4180 of this server's loopback only.
+Its settings are in ${etc}, and its commands run there:
+  cd ${etc} && sudo docker compose ...
+END
+  if command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | grep -qix 'allowtcpforwarding no'; then
+    cat <<END
+
+This server's SSH refuses forwarding. To allow this one address only:
+  printf 'AllowTcpForwarding local\nPermitOpen 127.0.0.1:4180\n' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell.conf
+  sudo sshd -t && sudo systemctl reload ssh
+END
+  fi
+  cat <<END
+
+To start, on your own computer:
+
+1. Open a terminal and connect with this line. Keep that window open while
+   you use Rootwell:
+
+     ssh -L 4180:127.0.0.1:4180 ${SUDO_USER:-you}@${address}
+
+2. Browsers warn about Rootwell's pages until they trust its own
+   certificate authority. Download https://localhost:4180/rootwell-ca.pem,
+   check that its fingerprint is this one (compare it; nothing to type)
+
+     ${fingerprint}
+
+   and trust it (docs/RECOVERY.md).
+
+3. Open the setup link, the last line below, in your browser and choose a
+   name and a password. No link, or it ran out? This line, on this server,
+   makes a new one:
+
+     ${newlink}
+
+END
+  if ! test -t 1; then
+    printf 'The setup link is shown on a terminal only: run the line in step 3 there.\n'
+    return
+  fi
+  # The link is made last: the vault is closed to it while Rootwell runs.
+  compose stop rootwell >/dev/null 2>&1
+  compose run --rm maintenance setup-code /data /key/instance.key \
+    || printf '\nThe setup link was not made. Make one with the line in step 3.\n'
+  start >/dev/null 2>&1
+  started || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
+}
+# The address the person's SSH session reached this server at: sudo drops
+# SSH_CONNECTION, but sudo's own environment, this script's parent, keeps it.
+# Then the address of the default route, then the name.
+reached() {
+  # shellcheck disable=SC2046,SC2086 # client, its port, server, its port: split on purpose
+  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' <"/proc/${PPID}/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p')
+  if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+}
+
+# The release this server runs, started again: with what .env and an
+# override say now, and checked by its own lines. A first install stopped
+# before the setup link ends here, so it is printed now.
 if [ "${same}" = yes ]; then
-  say "This server runs ${version} already"
-  compose up -d rootwell
+  say "This server runs ${version} already; starting it again"
+  compose stop rootwell >/dev/null 2>&1 || true
+  start
+  started || stopped "Rootwell ${version} did not start; see: cd ${etc} && sudo docker compose logs rootwell"
+  if no_account; then
+    say 'No account was made yet'
+    finish
+  fi
   exit 0
 fi
 
@@ -204,38 +328,44 @@ else
 fi
 docker image inspect "${ref}" >/dev/null 2>&1 || stopped "Docker does not find ${ref}; nothing of Rootwell's was changed"
 
-started() {
-  # The service prints its authority's fingerprint once it answers.
-  tries=0
-  until compose logs --no-log-prefix rootwell 2>/dev/null | grep -q 'fingerprint is'; do
-    tries=$((tries + 1))
-    if [ "${tries}" -ge 60 ]; then
-      compose logs --no-log-prefix --tail 20 rootwell >&2 || true
-      return 1
-    fi
-    sleep 1
-  done
-  sleep 2
-  compose ps --status running --services 2>/dev/null | grep -qx rootwell
-}
-
 if [ "${upgrade}" = yes ]; then
+  copy="${backup}/rootwell-before-${version}.db"
   say "Stopping Rootwell ${current:-}"
   compose stop rootwell
-  say "Copying the vault to ${backup}/rootwell-before-${version}.db"
-  cp -a "${data}/rootwell.db" "${backup}/rootwell-before-${version}.db"
+  say "Copying the vault to ${copy}"
+  if ! cp -a "${data}/rootwell.db" "${copy}"; then
+    # Nothing else changed yet: the release this server ran starts again.
+    rm -f -- "${copy}"
+    if start && started; then
+      stopped "the vault could not be copied to ${backup}, so nothing changed and Rootwell ${current:-} runs again. Make room there, then run this again"
+    fi
+    stopped "the vault could not be copied to ${backup}, so nothing changed, but Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
+  fi
   # The compose file of the release this server leaves, which going back starts again.
   cp "${etc}/docker-compose.yml" "${etc}/docker-compose-${current:-previous}.yml"
   install -m 0644 docker-compose.yml "${etc}/docker-compose.yml"
   printf '%s\n' "${version}" >"${etc}/release"
   say "Starting Rootwell ${version}"
-  compose up -d rootwell
-  started || stopped "Rootwell ${version} did not start on the vault; the copy from before is ${backup}/rootwell-before-${version}.db (docs/install.md, Going back)"
+  start
+  started || stopped "Rootwell ${version} did not start on the vault; the copy from before is ${copy} (docs/install.md, Going back)"
   # Every Rootwell image no container uses now, picked by the label each one
   # carries, so no other image on the server is touched.
   docker image prune -a -f --filter "label=${label}" >/dev/null || true
-  compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is'
+  # Only this upgrade's copy is kept: going back starts from it. An earlier
+  # one holds the vault as it was then, with every key deleted since (ADR
+  # 0104). Only Rootwell's own copies go, never a link, nor another file.
+  for old in "${backup}"/rootwell-before-v*.db; do
+    test -f "${old}" && ! test -L "${old}" || continue
+    was=${old##*/}
+    was=${was#rootwell-before-}
+    was=${was%.db}
+    is_release "${was}" && [ "${was}" != "${version}" ] || continue
+    rm -f -- "${old}"
+    say "Removed ${old}, the copy an earlier upgrade made"
+  done
+  since_start | grep -A1 'fingerprint is'
   say "Rootwell ${version} runs. Everyone signs in again: sessions live in memory."
+  say "The copy from before, ${copy}, holds every key the vault held, also those you delete from now on. Once ${version} runs well, remove it: sudo rm ${copy}"
   exit 0
 fi
 
@@ -252,67 +382,6 @@ compose run --rm maintenance init /data /key/instance.key --no-setup-code \
   || stopped 'the vault was not made. Run the same command again to start over'
 
 say "Starting Rootwell ${version}"
-compose up -d rootwell
+start
 started || stopped "Rootwell did not start; see: cd ${etc} && sudo docker compose logs rootwell"
-
-# What the person needs, in order, with the setup link last, where it is
-# easy to find: the address they reach this server at, and the fingerprint
-# of the authority Rootwell made on its first start.
-fingerprint=$(compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is' | tail -n 1 | tr -d ' \r')
-# The address the person's SSH session reached this server at: sudo drops
-# SSH_CONNECTION, but sudo's own environment, this script's parent, keeps it.
-# Then the address of the default route, then the name.
-reached() {
-  # shellcheck disable=SC2046,SC2086 # client, its port, server, its port: split on purpose
-  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' <"/proc/${PPID}/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p')
-  if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
-  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
-}
-address=$(reached)
-[ -n "${address}" ] || address=$(hostname)
-newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
-
-cat <<EOF
-
-Rootwell ${version} runs, on port 4180 of this server's loopback only.
-Its settings are in ${etc}, and its commands run there:
-  cd ${etc} && sudo docker compose ...
-EOF
-if command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | grep -qix 'allowtcpforwarding no'; then
-  cat <<EOF
-
-This server's SSH refuses forwarding. To allow this one address only:
-  printf 'AllowTcpForwarding local\nPermitOpen 127.0.0.1:4180\n' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell.conf
-  sudo sshd -t && sudo systemctl reload ssh
-EOF
-fi
-cat <<EOF
-
-To start, on your own computer:
-
-1. Open a terminal and connect with this line. Keep that window open while
-   you use Rootwell:
-
-     ssh -L 4180:127.0.0.1:4180 ${SUDO_USER:-you}@${address}
-
-2. Browsers warn about Rootwell's pages until they trust its own
-   certificate authority. Download https://localhost:4180/rootwell-ca.pem,
-   check that its fingerprint is this one (compare it; nothing to type)
-
-     ${fingerprint}
-
-   and trust it (docs/RECOVERY.md).
-
-3. Open the setup link, the last line below, in your browser and choose a
-   name and a password. No link, or it ran out? This line, on this server,
-   makes a new one:
-
-     ${newlink}
-
-EOF
-# The link is made last: the vault is closed to it while Rootwell runs.
-compose stop rootwell >/dev/null 2>&1
-compose run --rm maintenance setup-code /data /key/instance.key \
-  || printf '\nThe setup link was not made. Make one with the line in step 3.\n'
-compose up -d rootwell >/dev/null 2>&1
-started || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
+finish

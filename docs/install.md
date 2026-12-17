@@ -82,6 +82,17 @@ safe to paste on its own: one runs whether or not the one before it worked.
 
 If you do not type `SAVED`, nothing is made: run the last line again.
 
+Run it in a terminal, as it is: `install.sh` refuses a first install whose
+input or output is not the terminal, such as `| tee install.log` or
+`> install.log` after it, so the recovery code and the setup link never land
+in a file. It also refuses a key directory that leads into the data or the
+backup directory, or holds them, through a link too: a copy of the data or of
+the backups must never carry the key that opens them.
+
+Stopped before the setup link, by a lost connection say? Run the last line
+again: `install.sh` finds the vault, starts Rootwell again and, while no
+account is made, prints the setup link.
+
 Every `docker` command runs with `sudo`. Adding yourself to the `docker`
 group instead is root without a password: anyone with your login could start
 a container that reads the vault.
@@ -151,6 +162,11 @@ names, then goes on as above.
 | Vault | `/srv/rootwell/data` |
 | Backups to restore from | `/srv/rootwell/backup` |
 
+The key is kept apart from the vault so that a copy of the data never
+carries it. A backup of the whole server, or `etckeeper`'s history of
+`/etc`, holds both: keep such a copy as you keep the key, or leave
+`/etc/rootwell/key` out of it.
+
 Rootwell's commands run in `/etc/rootwell`, with `sudo`:
 
 ```sh
@@ -205,13 +221,20 @@ moving to. `install.sh` finds the vault and upgrades it instead:
 1. it fetches the new image before it stops anything, so a failed fetch
    changes nothing;
 2. it stops Rootwell and copies the vault to
-   `/srv/rootwell/backup/rootwell-before-V.db`;
+   `/srv/rootwell/backup/rootwell-before-V.db`. If the copy cannot be made,
+   a full disk say, nothing else changes and the release it stopped starts
+   again;
 3. it keeps the compose file of the release it leaves, as
    `/etc/rootwell/docker-compose-OLD.yml`, puts the new one in its place and
    starts it;
 4. once the new release runs, it removes every Rootwell image no container
    uses, picked by the label each one carries, so no other image on the
-   server is touched.
+   server is touched, and the vault copies earlier upgrades made: only this
+   upgrade's copy stays, the one going back starts from.
+
+That copy holds the vault as it was, with every key in it then, also those
+you delete afterwards. Once the new release runs well, remove it; the next
+upgrade removes it too. `install.sh` prints the line.
 
 The data, the key, the account and `docker-compose.override.yml` stay.
 Sessions live in memory, so everyone signs in again. `install.sh` refuses a
