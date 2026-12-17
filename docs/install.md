@@ -158,6 +158,13 @@ cd /etc/rootwell
 sudo docker compose logs rootwell
 ```
 
+Docker keeps the last 30 MB or so of Rootwell's output, in three files, and
+drops the oldest. Every connection that fails its handshake can add a line,
+so Rootwell writes at most ten of those a minute and counts the rest. The
+line with the authority's fingerprint is written at every start: after a
+long flood of broken connections it may be gone, and
+`sudo docker compose restart rootwell` writes it again.
+
 ## Reach it from another machine
 
 To open Rootwell from the LAN or a VPN without SSH, add the server's address,

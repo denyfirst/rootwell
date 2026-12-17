@@ -133,6 +133,26 @@ if [[ "$mounts" != "/data,/key" ]]; then
   echo "server received an unexpected mount: ${mounts}" >&2
   exit 1
 fi
+# Docker keeps the server's output rotated, and strangers write only a few
+# lines of it: 100 broken handshakes, in far less than a minute, leave at most
+# two minutes' worth, ten a minute (ADR 0099).
+log_config="$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$container_id")"
+if [[ "$log_config" != "local 10m 3" ]]; then
+  echo "the server's log is not rotated as compose.yaml says: ${log_config}" >&2
+  exit 1
+fi
+for _ in $(seq 100); do
+  exec 3<>/dev/tcp/127.0.0.1/4180
+  printf 'SSH-2.0-scanner\r\n' >&3
+  cat <&3 >/dev/null || true
+  exec 3>&-
+done
+sleep 1
+handshake_lines="$(docker compose -f compose.yaml -p rootwell-volume-ci logs --no-color rootwell | grep -c 'TLS handshake error' || true)"
+if (( handshake_lines < 1 || handshake_lines > 20 )); then
+  echo "100 broken handshakes wrote ${handshake_lines} lines to the server's log" >&2
+  exit 1
+fi
 volume_test busy
 server_logs="$(docker compose -f compose.yaml -p rootwell-volume-ci logs --no-color rootwell)"
 if [[ -s "$drill_root/recovery/setup-code" ]] && grep -Fq "$(cat "$drill_root/recovery/setup-code")" <<< "$server_logs"; then

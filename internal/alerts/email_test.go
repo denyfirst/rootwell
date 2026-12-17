@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -48,13 +49,16 @@ func authority(t *testing.T) (*x509.CertPool, tls.Certificate) {
 // fakeMail is just enough of a mail server: TLS or STARTTLS, AUTH PLAIN
 // after TLS only, and one message.
 type fakeMail struct {
-	listener  net.Listener
-	cert      tls.Certificate
-	implicit  bool
-	starttls  bool
-	user      string
-	password  string
-	refuseTo  string
+	listener net.Listener
+	cert     tls.Certificate
+	implicit bool
+	starttls bool
+	user     string
+	password string
+	refuseTo string
+	// flood sends without end: "greeting" lines, a greeting that is one
+	// "line", or "after-tls" replies to the EHLO after STARTTLS.
+	flood     string
 	mu        sync.Mutex
 	commands  []string
 	data      string
@@ -75,6 +79,14 @@ func (f *fakeMail) serve() {
 	secure := f.implicit
 	r := bufio.NewReader(conn)
 	say := func(line string) { _, _ = conn.Write([]byte(line + "\r\n")) }
+	switch f.flood {
+	case "greeting":
+		endless(conn, "", "220-"+strings.Repeat("x", 60)+"\r\n")
+		return
+	case "line":
+		endless(conn, "220 ", strings.Repeat("x", 1024))
+		return
+	}
 	say("220 " + mailHost + " ESMTP")
 	for {
 		line, err := r.ReadString('\n')
@@ -88,6 +100,10 @@ func (f *fakeMail) serve() {
 		verb := strings.ToUpper(strings.SplitN(line, " ", 2)[0])
 		switch {
 		case verb == "EHLO" || verb == "HELO":
+			if secure && f.flood == "after-tls" {
+				endless(conn, "", "250-"+strings.Repeat("x", 60)+"\r\n")
+				return
+			}
 			extensions := []string{mailHost}
 			if f.starttls && !secure {
 				extensions = append(extensions, "STARTTLS")
@@ -156,6 +172,31 @@ func (f *fakeMail) serve() {
 			say("502 what")
 		}
 	}
+}
+
+// endless writes start, then again and again, until the client stops reading.
+func endless(conn net.Conn, start, again string) {
+	if _, err := conn.Write([]byte(start)); err != nil {
+		return
+	}
+	chunk := []byte(strings.Repeat(again, 64))
+	for {
+		if _, err := conn.Write(chunk); err != nil {
+			return
+		}
+	}
+}
+
+// countedConn counts what the sender reads from the wire.
+type countedConn struct {
+	net.Conn
+	read *atomic.Int64
+}
+
+func (c *countedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
 }
 
 func startMail(t *testing.T, f *fakeMail) emailSender {
@@ -242,6 +283,54 @@ func TestEmailRefusesWhatItCannotVerify(t *testing.T) {
 		tc.f.mu.Unlock()
 		if delivered || (tc.want == ErrEmailTLS && strings.Contains(commands, "MAIL")) || strings.Contains(commands, "AUTH") && tc.want == ErrEmailTLS {
 			t.Fatalf("%s: went on after the refusal:\n%s", tc.name, commands)
+		}
+	}
+}
+
+// A server that never stops sending ends the sending once it has sent more
+// than any mail server sends for one message: before TLS, under TLS from the
+// first byte, and after STARTTLS, long before the deadline.
+func TestEmailStopsReadingAServerThatNeverStops(t *testing.T) {
+	if maxEmailRead != 256<<10 {
+		t.Fatalf("one sending reads up to %d bytes; ADR 0099 says 256 KiB", maxEmailRead)
+	}
+	roots, cert := authority(t)
+	for _, tc := range []struct {
+		name, flood, security string
+		port                  int
+		implicit              bool
+	}{
+		{"a greeting of endless lines", "greeting", "starttls", 587, false},
+		{"a greeting that is one endless line", "line", "starttls", 587, false},
+		{"endless lines under TLS from the first byte", "greeting", "tls", 465, true},
+		{"an endless line under TLS from the first byte", "line", "tls", 465, true},
+		{"endless replies after STARTTLS", "after-tls", "starttls", 587, false},
+	} {
+		f := &fakeMail{cert: cert, implicit: tc.implicit, starttls: !tc.implicit, user: "alerts", password: "a mail password", flood: tc.flood}
+		s := startMail(t, f)
+		var read atomic.Int64
+		dial := s.dial
+		s.dial = func(ctx context.Context, address string) (net.Conn, error) {
+			conn, err := dial(ctx, address)
+			if err != nil {
+				return nil, err
+			}
+			return &countedConn{Conn: conn, read: &read}, nil
+		}
+		start := time.Now()
+		err := s.send(context.Background(), settings(tc.security, tc.port), roots, "Rootwell test", "x", time.Now())
+		took := time.Since(start)
+		if !errors.Is(err, ErrEmailTooLong) || !strings.Contains(Explain(err), "stopped reading") {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if n := read.Load(); n > maxEmailRead || n < maxEmailRead/2 || took > 5*time.Second {
+			t.Fatalf("%s: read %d bytes in %v", tc.name, n, took)
+		}
+		f.mu.Lock()
+		commands := strings.Join(f.commands, "\n")
+		f.mu.Unlock()
+		if strings.Contains(commands, "AUTH") || strings.Contains(commands, "MAIL") {
+			t.Fatalf("%s: went on after the flood:\n%s", tc.name, commands)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/denyfirst/rootwell/internal/servecert"
 	"github.com/denyfirst/rootwell/internal/servingstore"
@@ -88,7 +90,7 @@ func TestTheServerSpeaksTLS13OnlyAndTheAuthorityVerifiesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: e.g, TLSConfig: tlsConfig(&current)}
+	server := newServer(e.g, &current, io.Discard, time.Now)
 	go func() { _ = server.ServeTLS(plainListener, "", "") }()
 	t.Cleanup(func() { _ = server.Close() })
 	roots := x509.NewCertPool()

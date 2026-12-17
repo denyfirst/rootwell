@@ -21,6 +21,14 @@ services:
         source: ${ROOTWELL_KEY_DIR:?set a separate absolute private key path}
         target: /key
         read_only: true
+    # Docker keeps the server's output in three files of at most 10 MB, the
+    # older two compressed, and drops the oldest: anybody who reaches the port
+    # can make the server write a line (ADR 0099).
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: "no"
 
   maintenance:

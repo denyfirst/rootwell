@@ -36,6 +36,14 @@ export function checkContainerConfig(config) {
     (options === undefined || (options !== null && typeof options === 'object' &&
       !Array.isArray(options) && Object.keys(options).length === 0)),
     'maintenance.logging');
+  // Anybody who reaches the port can make the server write a line, so Docker
+  // keeps its output rotated: three files of at most 10 MB (ADR 0099).
+  const serverOptions = server.logging?.options;
+  requireBoundary(server.logging?.driver === 'local' && serverOptions !== null &&
+    typeof serverOptions === 'object' && !Array.isArray(serverOptions) &&
+    JSON.stringify(Object.entries(serverOptions).sort()) ===
+      JSON.stringify([['max-file', '3'], ['max-size', '10m']]),
+    'server.logging');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

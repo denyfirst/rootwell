@@ -9,7 +9,8 @@ const restricted = {
 };
 const valid = {
   services: {
-    rootwell: { ...restricted, network_mode: 'host', volumes: [{ target: '/data' }, { target: '/key', read_only: true }] },
+    rootwell: { ...restricted, network_mode: 'host', volumes: [{ target: '/data' }, { target: '/key', read_only: true }],
+      logging: { driver: 'local', options: { 'max-size': '10m', 'max-file': '3' } } },
     maintenance: { ...restricted, network_mode: 'none',
       volumes: [{ target: '/data' }, { target: '/key' }, { target: '/backup', read_only: true }],
       stdin_open: true, tty: true, logging: { driver: 'none' } },
@@ -19,10 +20,20 @@ checkContainerConfig(valid);
 const explicitEmptyLogOptions = structuredClone(valid);
 explicitEmptyLogOptions.services.maintenance.logging.options = {};
 checkContainerConfig(explicitEmptyLogOptions);
-// Serving diagnostics remain available; only interactive maintenance is silent.
-const serverDiagnostics = structuredClone(valid);
-serverDiagnostics.services.rootwell.logging = { driver: 'local' };
-checkContainerConfig(serverDiagnostics);
+// Serving diagnostics remain available, rotated; only interactive maintenance
+// is silent. Anybody who reaches the port can make the server write a line, so
+// a log Docker never rotates, or rotates larger, is refused.
+for (const logging of [undefined, null, false, 'local', [], {}, { driver: 'none' },
+  { driver: 'local' }, { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
+  { driver: 'local', options: null }, { driver: 'local', options: [] },
+  { driver: 'local', options: { 'max-size': '10m' } }, { driver: 'local', options: { 'max-file': '3' } },
+  { driver: 'local', options: { 'max-size': '100m', 'max-file': '3' } },
+  { driver: 'local', options: { 'max-size': '10m', 'max-file': '30' } },
+  { driver: 'local', options: { 'max-size': '10m', 'max-file': '3', compress: 'false' } }]) {
+  const unrotated = structuredClone(valid);
+  unrotated.services.rootwell.logging = logging;
+  assert.throws(() => checkContainerConfig(unrotated), /server\.logging/, JSON.stringify(logging));
+}
 
 for (const logging of [undefined, null, false, 'none', [], {}, { driver: 'json-file' },
   { driver: 'local' }, { driver: 'syslog' }, { driver: 'none', options: { tag: 'unsafe' } },
