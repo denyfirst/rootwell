@@ -27,8 +27,9 @@ checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
 limits on certificate files, then on mail replies and the server's log, then
 the alerts about watched websites, then the alert channels and the mail
 server's authority, then what the vault file keeps after a removal, then
-how `install.sh` meets a terminal, links and partial failures, and all come
-before any release. Renewal through ACME and delivery to servers come after
+how `install.sh` meets a terminal, links and partial failures, then SSH
+forwarding for one account, a restore that opens every record and the
+recovery guides, and all come before any release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists

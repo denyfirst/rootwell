@@ -24,7 +24,9 @@ network.
 
 On a Linux host you control, choose **three different** absolute directories:
 one for data, one for the instance key and one for backups. None may be inside
-another, or on the same volume as the backups.
+another. A backup directory on the same disk as the data, as `install.sh`
+makes it, guards against a bad change, not against losing the disk: keep
+backups you rely on off this host too.
 
 ```sh
 export ROOTWELL_UID="$(id -u)" ROOTWELL_GID="$(id -g)"
@@ -139,6 +141,9 @@ saves `rootwell-backup-<date and time>.db`. The service keeps running.
   had when it was made, or that key's recovery code.
 - Keep it off-site, apart from the recovery code. To restore it, copy it into
   `ROOTWELL_BACKUP_DIR`, readable by the same UID.
+- Without the key, a backup still shows how many records of each kind it
+  holds, which certificates have a saved key, and roughly how large each
+  record is; never their content. Keep it as private as the vault.
 - Rootwell makes no automatic backups. Make a new one after changes you want
   to keep, and rehearse a restore from time to time.
 - A backup keeps what the vault held when it was made: a key deleted in
@@ -175,8 +180,8 @@ docker compose up -d rootwell
 
 - The maintenance container sees `/backup` read-only: `restore` only reads
   the backup, and nothing run there can change or remove one.
-- `restore` keeps the backup only if it opens with `/key/instance.key`;
-  otherwise it leaves `/data` empty. A backup opens only with the key the
+- `restore` keeps the backup only if it opens with `/key/instance.key` and
+  every record in it opens too; otherwise it leaves `/data` empty. A backup opens only with the key the
   vault had when it was made: after a key rotation, an older backup needs the
   old key, or its old recovery code.
 - **If the key file is lost too,** point `ROOTWELL_KEY_DIR` at an empty `0700`
@@ -190,7 +195,9 @@ with the password and phone of that time, and check that the certificates
 are there. If those are lost, make a setup code with the account's name, as
 above. The certificate authority and its names come back as they were too,
 and so do the account's passkeys: on the Account page, remove again any you
-removed since the backup.
+removed since the backup. Recovery codes used since the backup work again,
+and so does the phone of that time: on the Account page, **Make new codes**,
+and **Move to a new phone** if you changed phones since.
 
 ## Lost key file
 
@@ -228,7 +235,13 @@ docker compose up -d rootwell
   stays as it was.
 - **Backups made before keep opening with the old key and its old recovery
   code only.** Keep the old code as long as you keep those backups, and make
-  a new backup after rotating.
+  a new backup after rotating. On a server set up by `install.sh`, the copy
+  from before the last upgrade, `rootwell-before-<release>.db` in the backup
+  directory, is one of them: remove it once the release runs well.
+- If a copy of the vault may be in other hands with the old key or its code,
+  rotating is the first step only: [`RECOVERY.md`](RECOVERY.md#if-a-copy-may-have-been-taken)
+  lists what else to replace. Here `serving-names` runs as in
+  [Reach Rootwell from another machine](#reach-rootwell-from-another-machine).
 - If it is interrupted, the next `key-rotate` finds `instance.key.new` beside
   the key file, refuses and says what to do, as in
   [`RECOVERY.md`](RECOVERY.md#move-to-a-new-instance-key).

@@ -90,6 +90,12 @@ jobs:
       - name: install.sh keeps secrets on the terminal, the key apart, and one upgrade copy
         run: sh scripts/test-install-script.sh
 
+      # The SSH lines install.sh prints, against OpenSSH itself in throwaway
+      # Ubuntu 24.04 and Debian 13 containers, over real connections
+      # (ADR 0105).
+      - name: The SSH lines let one account reach Rootwell's port and change nothing else
+        run: sh scripts/test-ssh-rule.sh
+
       # The release image is built without Docker (ADR 0094), so its public
       # roots come from the repository. They have to be the bundle the
       # Dockerfile's pinned Go image carries, the one the development image
