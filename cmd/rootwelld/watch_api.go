@@ -107,7 +107,8 @@ func dayOf(value string) string {
 }
 
 // watchMessage says what changed on a watched website, with a link to check
-// it again.
+// it again. It holds only the target the person entered, dates, and sentences
+// of Rootwell's own: nothing the server wrote (ADR 0100).
 func watchMessage(c watchstore.Change, link func(string) string) (string, string) {
 	site := c.Site
 	var subject string
@@ -115,7 +116,7 @@ func watchMessage(c watchstore.Change, link func(string) string) (string, string
 	switch {
 	case c.NewCertificate:
 		subject = "Rootwell: " + site.Target + " now serves another certificate"
-		b.WriteString(site.Target + " now serves " + site.LeafName)
+		b.WriteString(site.Target + " now serves another certificate")
 		if end := dayOf(site.NotAfter); end != "" {
 			b.WriteString(", until " + end)
 		}

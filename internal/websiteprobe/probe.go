@@ -264,12 +264,19 @@ func observe(ctx context.Context, deps dependencies, target Target, address stri
 	}
 	switch {
 	case handshakeErr != nil:
+		// The certificates arrive before the server proves it holds the
+		// website certificate's key, and anyone can send a copy of a public
+		// certificate. A handshake that did not finish proves nothing, so it
+		// is never verified (ADR 0100).
 		r.TLS = ""
-		r.Findings = append(r.Findings, websitechain.Finding{Code: "handshake-incomplete", Level: "note",
-			Title:        "The server stopped after sending its certificates",
-			Detail:       "The certificates below were received, but the server ended the connection before it finished. It may ask visitors for a client certificate.",
-			Action:       "",
+		r.Findings = append(r.Findings, websitechain.Finding{Code: "handshake-incomplete", Level: "attention",
+			Title:        "The server stopped before it proved it holds the certificate's key",
+			Detail:       "The certificates below were received, but the server ended the connection before it proved it holds the website certificate's key. A copy of a public certificate proves nothing without its key. A server that asks visitors for a client certificate can also stop here.",
+			Action:       "If this website asks visitors for a client certificate, this is expected. If not, check that the server's key and certificate files belong together.",
 			Certificates: []string{}})
+		if r.State == "verified" {
+			r.State = "attention"
+		}
 	case state.Version == tls.VersionTLS13:
 		r.TLS = "TLS 1.3"
 	default:

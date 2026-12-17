@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 	"github.com/denyfirst/rootwell/internal/websitechain"
@@ -235,7 +236,8 @@ func (g *gate) websiteTurn(ctx context.Context) bool {
 
 // checkWatched checks the watched sites not checked in the last six hours, one
 // at a time, as Website check does, and tells the person what changed: another
-// certificate, or a new problem (ADR 0093).
+// certificate, or a new problem (ADR 0093). A change no channel delivered
+// stays untold, and the next check says it again (ADR 0100).
 func (g *gate) checkWatched(ctx context.Context) error {
 	if g.websiteCheck == nil && !websiteprobe.Available() {
 		return nil
@@ -272,23 +274,35 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if change != nil && g.alerts != nil {
+		if change == nil {
+			continue
+		}
+		if g.notify != nil {
 			subject, text := watchMessage(*change, g.alertSite)
-			if err := g.alerts.Notify(ctx, subject, text); err != nil {
+			err := g.notify(ctx, subject, text)
+			if errors.Is(err, alerts.ErrNotDelivered) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
+		}
+		if err := g.watches.Told(site.Target, change.Key); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 // watchResult keeps what a person needs from one check: the verdict, the
-// first problem, and the certificate the site served.
+// first problem in a sentence of Rootwell's own, and the fingerprint and end
+// of the certificate the site served. A finding's title can quote names the
+// server wrote, so it is never kept (ADR 0100).
 func watchResult(report websitechain.Report) watchstore.Result {
 	result := watchstore.Result{State: report.State}
 	for _, finding := range report.Findings {
 		if finding.Level == "failed" || (finding.Level == "attention" && result.Problem == "") {
-			result.Problem = finding.Title
+			result.Problem = watchProblem(finding.Code)
 			if finding.Level == "failed" {
 				break
 			}
@@ -296,8 +310,39 @@ func watchResult(report websitechain.Report) watchstore.Result {
 	}
 	for _, c := range report.Presented {
 		if c.Position == 1 {
-			result.Leaf, result.LeafName, result.NotAfter = c.Fingerprint, c.Subject, c.NotAfter
+			result.Leaf, result.NotAfter = c.Fingerprint, c.NotAfter
 		}
 	}
 	return result
+}
+
+// watchProblems say, for each finding that changes a verdict, what is wrong
+// in Rootwell's own words, without a name the server sent.
+var watchProblems = map[string]string{
+	"hostname":             "The certificate does not cover this website's name.",
+	"usage":                "The certificate is not meant for websites.",
+	"validity":             "A certificate in the chain has expired, or is not valid yet.",
+	"not-a-ca":             "A certificate in the chain may not issue certificates.",
+	"constraints":          "An issuer in the chain is not allowed to vouch for this certificate.",
+	"validation":           "The chain could not be checked.",
+	"self-signed":          "The website certificate is self-signed.",
+	"issuer-ambiguous":     "More than one sent issuer signs the same certificate.",
+	"untrusted-root":       "The chain ends at a root that is neither public nor saved in Rootwell.",
+	"issuer-not-linked":    "The server sends the wrong issuer certificate.",
+	"missing-issuer":       "An issuer certificate is missing from the chain.",
+	"unrelated":            "The server sends a certificate that does not belong here.",
+	"extra-expired":        "The server also sends an out-of-date certificate.",
+	"expires-soon":         "A certificate in the chain expires soon.",
+	"weak-algorithm":       "A certificate in the chain uses an outdated algorithm or a small key.",
+	"order":                "The certificates are sent in the wrong order.",
+	"repeated":             "The server sends the same certificate more than once.",
+	"handshake-incomplete": "The server stopped before it proved it holds the certificate's key.",
+}
+
+// watchProblem names a finding in Rootwell's own words.
+func watchProblem(code string) string {
+	if problem, ok := watchProblems[code]; ok {
+		return problem
+	}
+	return "The check found a problem. Open Website check to see it."
 }

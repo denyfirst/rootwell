@@ -46,16 +46,27 @@ type Site struct {
 	// State is the last verdict: "verified", "attention", "failed" (the
 	// chain or the name is wrong) or "unreachable"; "" before the first check.
 	State string `json:"state,omitempty"`
-	// Problem says, in one sentence, what is wrong; "" when nothing is.
+	// Problem says, in one sentence of Rootwell's own, what is wrong; ""
+	// when nothing is.
 	Problem string `json:"problem,omitempty"`
-	// Leaf is the fingerprint of the certificate the site served, its name
-	// and its end; Since is when the site began to serve it.
-	Leaf     string `json:"leaf,omitempty"`
-	LeafName string `json:"leaf_name,omitempty"`
-	NotAfter string `json:"not_after,omitempty"`
-	Since    string `json:"since,omitempty"`
-	// Told is what the last alert was about, so one change is told once.
+	// Leaf is the fingerprint of the certificate the site served and its
+	// end; Since is when the site began to serve it, and PreviousEnd is the
+	// end of the one it served before. Nothing the server wrote, such as a
+	// name, is kept (ADR 0100).
+	Leaf        string `json:"leaf,omitempty"`
+	NotAfter    string `json:"not_after,omitempty"`
+	Since       string `json:"since,omitempty"`
+	PreviousEnd string `json:"previous_end,omitempty"`
+	// Told is what the last alert that was delivered was about, so one
+	// change is told once, and told again until it arrives.
 	Told string `json:"told,omitempty"`
+}
+
+// record is a site as the vault keeps it. Older versions also kept the name
+// the site served; it is read so their records still open, and dropped.
+type record struct {
+	Site
+	ServedName string `json:"leaf_name,omitempty"`
 }
 
 // Result is what one check found. A site that could not be reached has an
@@ -64,19 +75,20 @@ type Result struct {
 	State    string
 	Problem  string
 	Leaf     string
-	LeafName string
 	NotAfter string
 }
 
 // Change is what a check changed that a person should hear about.
 type Change struct {
 	Site Site
-	// NewCertificate says the site now serves another certificate;
-	// Previous names the end of the one it served before.
+	// NewCertificate says the site now serves another certificate than the
+	// one last told; PreviousEnd names the end of the one it served before.
 	NewCertificate bool
 	PreviousEnd    string
-	// NewProblem says the site has a problem it did not have.
+	// NewProblem says the site has a problem not told yet.
 	NewProblem bool
+	// Key is what Told marks once the change was delivered.
+	Key string
 }
 
 // Store reads and changes the watched sites. It is safe for concurrent use.
@@ -109,11 +121,12 @@ func (s *Store) read(t *vault.Tx, id string) (Site, error) {
 		}
 		return Site{}, ErrUnavailable
 	}
-	var site Site
-	if strict(plain, &site) != nil || site.Target == "" || s.v.Index(kind, site.Target) != id || site.AddedAt == "" {
+	var kept record
+	site := &kept.Site
+	if strict(plain, &kept) != nil || site.Target == "" || s.v.Index(kind, site.Target) != id || site.AddedAt == "" {
 		return Site{}, ErrUnavailable
 	}
-	return site, nil
+	return *site, nil
 }
 
 func (s *Store) put(t *vault.Tx, site Site) error {
@@ -208,10 +221,12 @@ func (s *Store) Due(now time.Time) ([]Site, error) {
 	return due, nil
 }
 
-// Record keeps what one check found and says what changed: another
-// certificate, or a problem the site did not have. Each change is told once:
-// a site that stays broken, or keeps serving the new certificate, says
-// nothing more. A site removed meanwhile is left removed.
+// Record keeps what one check found and says what changed since the last
+// change that was told: another certificate, or a problem. A change stays
+// untold until Told marks it, so a change no channel delivered is said again
+// at the next check; once told, a site that stays broken, or keeps serving
+// the new certificate, says nothing more. A site removed meanwhile is left
+// removed.
 func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) {
 	var change *Change
 	err := s.v.Update(func(t *vault.Tx) error {
@@ -226,26 +241,23 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 		at := now.UTC().Format(time.RFC3339)
 		next := site
 		next.CheckedAt, next.State, next.Problem = at, r.State, r.Problem
-		c := Change{}
 		if r.Leaf != "" {
 			if r.Leaf != site.Leaf {
-				next.Since = at
-				c.NewCertificate = !first && site.Leaf != ""
-				c.PreviousEnd = site.NotAfter
+				next.Since, next.PreviousEnd = at, site.NotAfter
 			}
-			next.Leaf, next.LeafName, next.NotAfter = r.Leaf, r.LeafName, r.NotAfter
+			next.Leaf, next.NotAfter = r.Leaf, r.NotAfter
 		}
-		key := next.Leaf + "|" + next.State
+		key := told(next)
 		if first {
 			// The person saw this result when they chose to watch the site.
 			next.Told = key
 			return s.put(t, next)
 		}
-		if r.State != "verified" && key != site.Told {
-			c.NewProblem = true
-		}
+		toldLeaf, _, _ := strings.Cut(site.Told, "|")
+		c := Change{Key: key, PreviousEnd: next.PreviousEnd}
+		c.NewCertificate = toldLeaf != "" && next.Leaf != toldLeaf
+		c.NewProblem = r.State != "verified" && key != site.Told
 		if c.NewCertificate || c.NewProblem {
-			next.Told = key
 			c.Site = next
 			change = &c
 		} else if r.State == "verified" {
@@ -258,3 +270,27 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 	}
 	return change, nil
 }
+
+// Told marks a change as delivered, so it is not said again. It marks only
+// what the site's last check found: a site checked again, or removed, since
+// the change is left as it is.
+func (s *Store) Told(target, key string) error {
+	return s.v.Update(func(t *vault.Tx) error {
+		site, err := s.read(t, s.v.Index(kind, target))
+		if errors.Is(err, ErrNotWatched) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if told(site) != key || site.Told == key {
+			return nil
+		}
+		site.Told = key
+		return s.put(t, site)
+	})
+}
+
+// told is what an alert about a site's last check is about: the certificate
+// it served and its verdict.
+func told(site Site) string { return site.Leaf + "|" + site.State }
