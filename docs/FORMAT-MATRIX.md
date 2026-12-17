@@ -64,7 +64,7 @@ tests when parsing begins:
 
 - maximum public-object input per command: 16 MiB;
 - maximum private-key input for matching: 64 KiB;
-- maximum accepted private-key size: 16,384 bits;
+- maximum accepted RSA key size, private or in a certificate or request: 8,192 bits (ADR 0098);
 - maximum decoded PEM blocks: 64 for verification and public exploration bundles; single-certificate inspection accepts exactly one;
 - browser Explore collection: at most 8 files, 16 MiB total, 64 distinct certificates, and 1 MiB aggregate subject/issuer text;
 - maximum certificates in one chain operation: 64;

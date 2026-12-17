@@ -257,7 +257,7 @@ func parsePKCS8(der []byte, encoding Encoding) (any, Encoding, error) {
 			return nil, "", ErrInvalidPrivateKey
 		}
 	}
-	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxPrivateKeyBits {
+	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxRSAKeyBits {
 		return nil, "", ErrPrivateKeyResourceLimit
 	}
 	key, err := x509.ParsePKCS8PrivateKey(der)
@@ -281,7 +281,7 @@ func parsePKCS1(der []byte, encoding Encoding) (any, Encoding, error) {
 	if err := validatePKCS1Structure(der); err != nil {
 		return nil, "", err
 	}
-	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxPrivateKeyBits {
+	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxRSAKeyBits {
 		return nil, "", ErrPrivateKeyResourceLimit
 	}
 	key, err := x509.ParsePKCS1PrivateKey(der)
@@ -555,7 +555,7 @@ func positiveIntegerBits(encoded []byte) int {
 func validatePrivateKey(key any) error {
 	switch value := key.(type) {
 	case *rsa.PrivateKey:
-		if value == nil || value.N == nil || value.N.BitLen() > limits.MaxPrivateKeyBits {
+		if value == nil || value.N == nil || value.N.BitLen() > limits.MaxRSAKeyBits {
 			return ErrPrivateKeyResourceLimit
 		}
 		if err := value.Validate(); err != nil {
@@ -563,7 +563,7 @@ func validatePrivateKey(key any) error {
 		}
 		return nil
 	case *ecdsa.PrivateKey:
-		if value == nil || value.Curve == nil || value.Curve.Params() == nil || value.Curve.Params().BitSize > limits.MaxPrivateKeyBits {
+		if value == nil || value.Curve == nil || value.Curve.Params() == nil || value.Curve.Params().BitSize > limits.MaxRSAKeyBits {
 			return ErrInvalidPrivateKey
 		}
 		raw, err := value.Bytes()

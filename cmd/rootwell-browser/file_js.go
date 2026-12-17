@@ -29,6 +29,8 @@ func fileCode(err error) string {
 		return "certificate-request"
 	case errors.Is(err, fileformat.ErrBadCertificate):
 		return "damaged-certificate"
+	case errors.Is(err, fileformat.ErrKeyTooLarge):
+		return "key-too-large"
 	case errors.Is(err, fileformat.ErrSeveralKeys):
 		return "several-keys"
 	case errors.Is(err, fileformat.ErrTooManyCertificates):

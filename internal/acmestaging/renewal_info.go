@@ -3,7 +3,6 @@ package acmestaging
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/acmeplan"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/providerretry"
 	"github.com/denyfirst/rootwell/internal/renewalpolicy"
 	"github.com/denyfirst/rootwell/internal/renewalrecord"
@@ -69,7 +69,7 @@ func renewalInformation(parent context.Context, permit func() bool, deps depende
 	bad := func() (ariObservation, error) { return ariObservation{}, &ariFailure{} }
 	// Public ID computation performs no trust verification or OS certificate I/O.
 	id, err := renewalpolicy.CertificateID(der)
-	cert, parseErr := x509.ParseCertificate(der)
+	cert, parseErr := certinspect.ParseDER(der)
 	started := time.Now().UTC()
 	if err != nil || parseErr != nil || replaced || started.Before(cert.NotBefore) || !started.Before(cert.NotAfter) {
 		return bad()

@@ -69,7 +69,7 @@ func check(private, csr []byte, names []string, response [][]byte, at time.Time,
 	if err != nil {
 		return bad()
 	}
-	parsedCSR, err := x509.ParseCertificateRequest(csr)
+	parsedCSR, err := certinspect.ParseRequestDER(csr)
 	if err != nil {
 		return bad()
 	}

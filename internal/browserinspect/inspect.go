@@ -21,6 +21,7 @@ const (
 	ErrorUnsupportedEncoding ErrorCode = "unsupported-encoding"
 	ErrorTrailingData        ErrorCode = "trailing-data"
 	ErrorResourceLimit       ErrorCode = "metadata-limit"
+	ErrorKeyTooLarge         ErrorCode = "key-too-large"
 	ErrorInvalidCertificate  ErrorCode = "invalid-certificate"
 	ErrorInvalidRequest      ErrorCode = "invalid-browser-request"
 	ErrorInternal            ErrorCode = "internal-failure"
@@ -83,6 +84,8 @@ func classify(err error) ErrorCode {
 		return ErrorTrailingData
 	case errors.Is(err, certinspect.ErrResourceLimit):
 		return ErrorResourceLimit
+	case errors.Is(err, certinspect.ErrKeyTooLarge):
+		return ErrorKeyTooLarge
 	default:
 		return ErrorInvalidCertificate
 	}
@@ -100,6 +103,8 @@ func failureMessage(code ErrorCode) string {
 		return "Choose exactly one complete certificate with no trailing data."
 	case ErrorResourceLimit:
 		return "The certificate metadata exceeds the inspection limit."
+	case ErrorKeyTooLarge:
+		return "The certificate's RSA key is larger than 8,192 bits, the most Rootwell reads."
 	case ErrorInvalidCertificate:
 		return "The file is not a valid X.509 certificate."
 	case ErrorInvalidRequest:

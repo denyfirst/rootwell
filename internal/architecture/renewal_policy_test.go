@@ -15,7 +15,10 @@ import (
 func TestRenewalPolicyCannotAcquireRuntimeOrNetworkAuthority(t *testing.T) {
 	_, current, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
-	allowed := map[string]bool{"bytes": true, "encoding/json": true, "errors": true, "io": true, "regexp": true, "strconv": true, "strings": true, "time": true, "unicode/utf8": true, "crypto/x509": true, "encoding/asn1": true, "encoding/base64": true, "crypto/rand": true, "math/big": true}
+	allowed := map[string]bool{"bytes": true, "encoding/json": true, "errors": true, "io": true, "regexp": true, "strconv": true, "strings": true, "time": true, "unicode/utf8": true, "crypto/x509": true, "encoding/asn1": true, "encoding/base64": true, "crypto/rand": true, "math/big": true,
+		// certinspect only parses: it reads one certificate, with no network,
+		// storage or clock, and is where every certificate is read.
+		"github.com/denyfirst/rootwell/internal/certinspect": true}
 	exports := map[string]bool{"CertificateID": true, "ParseInformation": true, "NextCheck": true, "ErrorCheckAt": true, "FallbackWindow": true, "Select": true}
 	policyConsumers := map[string]bool{"internal/acmestaging/renewal_info.go": true, "internal/inventorystore/renewal_timing.go": true, "internal/inventorystore/renewal_timing_operation.go": true, "internal/renewalrecord/record.go": true}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {

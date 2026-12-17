@@ -8,7 +8,8 @@
 // password-free and PBMAC1 PFX files, a P7B, one PEM with the certificate,
 // key and chain, openssl pkcs12 -nodes output, a certificate after a byte
 // order mark, an EC key after its EC PARAMETERS, and an old-style encrypted
-// key. Printed as JSON; nothing is written to disk.
+// key. Besides, a certificate whose RSA key is one bit larger than Rootwell
+// reads. Printed as JSON; nothing is written to disk.
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/limits"
 	"github.com/denyfirst/rootwell/internal/pfxcreate"
 	"github.com/youmark/pkcs8"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -106,6 +108,11 @@ func main() {
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "shop.test"},
 		DNSNames: []string{"shop.test", "www.shop.test"}}, leafKey)
 	check(err)
+	// Only the public half of this key exists.
+	largeModulus := new(big.Int).SetBit(new(big.Int), limits.MaxRSAKeyBits, 1)
+	largeModulus.SetBit(largeModulus, 0, 1)
+	largeKeyDER, _ := issue(&x509.Certificate{SerialNumber: big.NewInt(4), Subject: pkix.Name{CommonName: "large-key.shop.test"},
+		NotBefore: start, NotAfter: start.AddDate(0, 0, 90)}, issuer, &rsa.PublicKey{N: largeModulus, E: 65537}, issuerKey)
 	leafPEM, issuerPEM, keyPEM := encode("CERTIFICATE", leafDER), encode("CERTIFICATE", issuerDER), encode("PRIVATE KEY", leafPKCS8)
 	pfx, err := pfxcreate.Create(leafPEM, keyPEM, issuerPEM, pfxPassword)
 	check(err)
@@ -150,6 +157,7 @@ func main() {
 		"other_key":       b64(encode("PRIVATE KEY", otherPKCS8)),
 		"rsa_key":         b64(encode("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(rsaKey))),
 		"csr":             b64(encode("CERTIFICATE REQUEST", csr)),
+		"large_key":       b64(encode("CERTIFICATE", largeKeyDER)),
 		"pfx":             b64(pfx),
 		"pfx_password":    pfxPassword,
 		"key_password":    keyPassword,

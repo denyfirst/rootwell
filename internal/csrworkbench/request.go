@@ -371,7 +371,7 @@ func parse(input []byte) (*x509.CertificateRequest, string, error) {
 		}
 		der, format = block.Bytes, "pem"
 	}
-	request, err := x509.ParseCertificateRequest(der)
+	request, err := certinspect.ParseRequestDER(der)
 	if err != nil || request.Version != 0 || !bytes.Equal(request.Raw, der) ||
 		strictAttributes(request) != nil || certverify.CheckRequestPolicy(request) != nil {
 		return nil, "", ErrInvalid
@@ -466,7 +466,7 @@ func summarize(request *x509.CertificateRequest, format string) (Summary, error)
 	switch public := request.PublicKey.(type) {
 	case *rsa.PublicKey:
 		result.Algorithm, result.Bits = "RSA", public.N.BitLen()
-		if result.Bits > limits.MaxPrivateKeyBits {
+		if result.Bits > limits.MaxRSAKeyBits {
 			return Summary{}, ErrInvalid
 		}
 	case *ecdsa.PublicKey:

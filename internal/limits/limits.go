@@ -9,9 +9,13 @@ const (
 	// reduces parser work on attacker-controlled big integers while leaving
 	// generous room for the largest key Rootwell accepts.
 	MaxPrivateKeyBytes int64 = 64 << 10
-	// MaxPrivateKeyBits bounds accepted keys. RSA inputs receive a shallow
-	// modulus-size check before standard-library private-key arithmetic.
-	MaxPrivateKeyBits = 16384
+	// MaxRSAKeyBits bounds every RSA key Rootwell reads: a private key, and
+	// the public key of a certificate or a request, before any signature is
+	// checked against it, since a check costs the square of the key's size.
+	// It is the limit Go's own TLS puts on the keys a server sends. Private
+	// keys receive a shallow modulus-size check before standard-library
+	// private-key arithmetic.
+	MaxRSAKeyBits = 8192
 	// MaxMetadataTextBytes limits certificate-derived text before terminal
 	// escaping can amplify it.
 	MaxMetadataTextBytes = 1 << 20

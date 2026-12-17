@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/pfxinspect"
 	"github.com/youmark/pkcs8"
@@ -52,7 +53,7 @@ func Export(input []byte, pfxPassword, fingerprint string, outputPassword []byte
 			return ErrInvalid
 		}
 		defer clear(selected)
-		leaf, err := x509.ParseCertificate(selected)
+		leaf, err := certinspect.ParseDER(selected)
 		if err != nil {
 			return ErrInvalid
 		}

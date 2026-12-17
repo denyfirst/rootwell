@@ -8,6 +8,34 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C120 — No signature is checked against an RSA key larger than Rootwell reads, and a file is counted as it is read (ADR 0098)
+
+Every RSA key Rootwell reads is at most `limits.MaxRSAKeyBits`, 8,192 bits: a
+private key, and the public key of a certificate or a request. Every
+certificate and request is read by `certinspect.ParseDER` or
+`certinspect.ParseRequestDER`, which refuse a larger RSA key before anything
+else sees it, so no signature is ever checked against one, on a page or on
+the server; nothing else in `cmd/` or `internal/` calls crypto/x509's
+readers. A TLS handshake reads a server's certificates itself, and Go's TLS
+refuses an RSA key over the same 8,192 bits. The pages, Inspect and
+`rootwell inspect` name the refusal.
+Saving a file of certificates checks each pair once, however many choices it
+offers, so a file of at most 16 costs at most 256 checks. A P7B is counted
+while it is read: one element more than a level may hold stops the reading,
+before the rest are decoded.
+
+Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateIsRead`,
+`TestARequestWhoseRSAKeyIsTooLargeIsRefusedBeforeItsSignature`,
+`TestOnlyRSAKeysHaveASizeToLimit`,
+`TestEveryCertificateIsReadWhereItsKeyIsBounded`,
+`TestSplitNamesACertificateWhoseRSAKeyIsTooLarge`,
+`TestProcessNamesAnRSAKeyTooLargeToRead`,
+`TestInspectNamesAnRSAKeyTooLargeToRead`,
+`TestEachPairOfCertificatesIsCheckedOnce`,
+`TestTheBundleReaderChecksSignaturesInOnePlace`,
+`TestABundleOfManyElementsIsRefusedBeforeTheyAreRead` and
+`scripts/test-browser-wasm.mjs`.
+
 ## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094)
 
 One build command, `scripts/build.sh`, makes every release artifact: the

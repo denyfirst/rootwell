@@ -111,7 +111,7 @@ func CreateWithParsedKeyProfile(certificateInput []byte, key any, chainInput []b
 	}
 	switch value := key.(type) {
 	case *rsa.PrivateKey:
-		if value == nil || value.N == nil || value.N.BitLen() > limits.MaxPrivateKeyBits || value.Validate() != nil {
+		if value == nil || value.N == nil || value.N.BitLen() > limits.MaxRSAKeyBits || value.Validate() != nil {
 			return nil, ErrInvalidInput
 		}
 	case *ecdsa.PrivateKey:

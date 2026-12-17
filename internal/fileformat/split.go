@@ -39,6 +39,7 @@ var (
 	ErrSeveralKeys         = errors.New("the file holds more than one private key")
 	ErrTooManyCertificates = errors.New("the file holds more than 64 certificates")
 	ErrPKCS7               = errors.New("the PKCS#7 bundle holds something other than certificates")
+	ErrKeyTooLarge         = errors.New("the file holds a certificate whose RSA key is larger than Rootwell reads")
 	ErrKeyParameters       = errors.New("the EC parameters do not belong to the key")
 	ErrNoKey               = errors.New("the file holds no private key")
 	ErrPasswordRequired    = errors.New("the key is locked with a password")
@@ -96,6 +97,9 @@ func splitBinary(input []byte) (Parts, error) {
 		return Parts{PFX: true}, nil
 	case pkcs7certs.IsPKCS7(input):
 		certificates, err := pkcs7certs.Parse(input)
+		if errors.Is(err, certinspect.ErrKeyTooLarge) {
+			return Parts{}, ErrKeyTooLarge
+		}
 		if err != nil {
 			return Parts{}, ErrPKCS7
 		}
@@ -103,6 +107,8 @@ func splitBinary(input []byte) (Parts, error) {
 	}
 	if _, _, err := certinspect.Parse(input); err == nil {
 		return certificatePart([][]byte{bytes.Clone(input)}), nil
+	} else if errors.Is(err, certinspect.ErrKeyTooLarge) {
+		return Parts{}, ErrKeyTooLarge
 	}
 	if int64(len(input)) > limits.MaxPrivateKeyBytes {
 		return Parts{}, ErrUnreadable
@@ -208,7 +214,9 @@ func splitText(text []byte) (Parts, error) {
 			if len(block.Headers) != 0 {
 				return fail(ErrUnknownBlock)
 			}
-			if _, _, err := certinspect.Parse(block.Bytes); err != nil {
+			if _, _, err := certinspect.Parse(block.Bytes); errors.Is(err, certinspect.ErrKeyTooLarge) {
+				return fail(ErrKeyTooLarge)
+			} else if err != nil {
 				return fail(ErrBadCertificate)
 			}
 			certificates = append(certificates, block.Bytes)
@@ -217,6 +225,9 @@ func splitText(text []byte) (Parts, error) {
 				return fail(ErrUnknownBlock)
 			}
 			bundle, err := pkcs7certs.Parse(block.Bytes)
+			if errors.Is(err, certinspect.ErrKeyTooLarge) {
+				return fail(ErrKeyTooLarge)
+			}
 			if err != nil {
 				return fail(ErrPKCS7)
 			}

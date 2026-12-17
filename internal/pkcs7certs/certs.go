@@ -42,10 +42,15 @@ func IsPKCS7(input []byte) bool {
 	return len(input) >= header+len(signedDataOID) && bytes.Equal(input[header:header+len(signedDataOID)], signedDataOID)
 }
 
-// elements splits DER content into its top-level elements.
-func elements(content []byte) ([]asn1.RawValue, bool) {
+// elements decodes the elements of content, at most limit of them: content
+// that holds more is refused before the rest are read, so a file of millions
+// of empty elements costs no more than one of limit.
+func elements(content []byte, limit int) ([]asn1.RawValue, bool) {
 	var out []asn1.RawValue
 	for len(content) != 0 {
+		if len(out) == limit {
+			return nil, false
+		}
 		var element asn1.RawValue
 		rest, err := asn1.Unmarshal(content, &element)
 		if err != nil {
@@ -71,7 +76,7 @@ func Parse(input []byte) ([][]byte, error) {
 	if rest, err := asn1.Unmarshal(input, &outer); err != nil || len(rest) != 0 || !is(outer, asn1.ClassUniversal, asn1.TagSequence, true) {
 		return nil, ErrUnsupported
 	}
-	contentInfo, ok := elements(outer.Bytes)
+	contentInfo, ok := elements(outer.Bytes, 2)
 	if !ok || len(contentInfo) != 2 || !is(contentInfo[1], asn1.ClassContextSpecific, 0, true) {
 		return nil, ErrUnsupported
 	}
@@ -79,11 +84,11 @@ func Parse(input []byte) ([][]byte, error) {
 	if rest, err := asn1.Unmarshal(contentInfo[0].FullBytes, &contentType); err != nil || len(rest) != 0 || !contentType.Equal(oidSignedData) {
 		return nil, ErrUnsupported
 	}
-	wrapped, ok := elements(contentInfo[1].Bytes)
+	wrapped, ok := elements(contentInfo[1].Bytes, 1)
 	if !ok || len(wrapped) != 1 || !is(wrapped[0], asn1.ClassUniversal, asn1.TagSequence, true) {
 		return nil, ErrUnsupported
 	}
-	fields, ok := elements(wrapped[0].Bytes)
+	fields, ok := elements(wrapped[0].Bytes, 6)
 	if !ok || len(fields) < 4 || len(fields) > 6 {
 		return nil, ErrUnsupported
 	}
@@ -98,7 +103,7 @@ func Parse(input []byte) ([][]byte, error) {
 		return nil, ErrUnsupported
 	}
 	// The content is "data" and absent.
-	content, ok := elements(fields[2].Bytes)
+	content, ok := elements(fields[2].Bytes, 1)
 	if !ok || !is(fields[2], asn1.ClassUniversal, asn1.TagSequence, true) || len(content) != 1 {
 		return nil, ErrUnsupported
 	}
@@ -115,7 +120,7 @@ func Parse(input []byte) ([][]byte, error) {
 	if len(optional) == 2 && (!is(optional[1], asn1.ClassContextSpecific, 1, true) || len(optional[1].Bytes) != 0) {
 		return nil, ErrUnsupported
 	}
-	items, ok := elements(optional[0].Bytes)
+	items, ok := elements(optional[0].Bytes, limits.MaxCertificatesPerBundle)
 	if !ok || len(items) == 0 || len(items) > limits.MaxCertificatesPerBundle {
 		return nil, ErrUnsupported
 	}
@@ -128,7 +133,9 @@ func Parse(input []byte) ([][]byte, error) {
 			return nil, ErrUnsupported
 		}
 		der := bytes.Clone(item.FullBytes)
-		if _, _, err := certinspect.Parse(der); err != nil {
+		if _, _, err := certinspect.Parse(der); errors.Is(err, certinspect.ErrKeyTooLarge) {
+			return nil, certinspect.ErrKeyTooLarge
+		} else if err != nil {
 			return nil, ErrUnsupported
 		}
 		digest := sha256.Sum256(der)
