@@ -8,6 +8,30 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C121 — What a mail server or a stranger sends is read and written in bounded amounts (ADR 0099)
+
+One sending of mail reads at most 256 KiB from the mail server, TLS included:
+its greeting, its certificates and every reply, before TLS, under TLS from
+the first byte, and after STARTTLS. Past it the sending stops with its own
+error and the page says why.
+
+The HTTPS server `rootwelld serve` runs is made only by `newServer`, whose
+`ErrorLog` writes at most ten of the server's own messages a minute and then
+the count of the rest. Each message is one line of at most 2 KiB, every
+character that is not printable written as an escape, so no message starts a
+line of its own. No other `http.Server` is made in `cmd/` or `internal/`,
+and net/http's `ListenAndServe` and `Serve` are not called. Docker keeps
+the server's output with its `local` driver in three files of at most 10 MB,
+in both compose files and in the running container.
+
+Guarded by `TestEmailStopsReadingAServerThatNeverStops`,
+`TestAFewMessagesAMinuteAreWrittenAndTheRestCounted`,
+`TestAMessageLeftOutIsStillTakenWhole`,
+`TestAMessageIsWrittenAsOneBoundedLine`,
+`TestStrangersWriteOnlyAFewBoundedLinesToTheServersMessages`,
+`TestEveryHTTPServerBoundsItsMessages`, `scripts/test-container-config.mjs`
+and `scripts/test-container-volume.sh`.
+
 ## C120 — No signature is checked against an RSA key larger than Rootwell reads, and a file is counted as it is read (ADR 0098)
 
 Every RSA key Rootwell reads is at most `limits.MaxRSAKeyBits`, 8,192 bits: a

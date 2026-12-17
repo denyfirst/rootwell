@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/accountstore"
+	"github.com/denyfirst/rootwell/internal/loglimit"
 	"github.com/denyfirst/rootwell/internal/servingstore"
 	"github.com/denyfirst/rootwell/internal/vault"
 	"github.com/denyfirst/rootwell/internal/version"
@@ -248,6 +250,23 @@ func tlsConfig(current *atomic.Pointer[tls.Certificate]) *tls.Config {
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return current.Load(), nil }}
 }
 
+// serverMessagesPerMinute bounds the HTTPS server's own messages. It writes
+// one for every connection that fails its handshake, so anybody who reaches
+// the port can make it write; the rest are counted, not written (ADR 0099).
+const serverMessagesPerMinute = 10
+
+// newServer is the HTTPS server serve runs: bounded reads, writes and
+// headers, and its own messages bounded on their way to messages.
+func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
+	return &http.Server{
+		Handler: handler, TLSConfig: tlsConfig(current),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 8192,
+		ErrorLog:       log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
+	}
+}
+
 func serve(dir, keyFile, assetsDir string, listen []string) error {
 	if !custody() {
 		return errLinuxOnly
@@ -283,12 +302,7 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	defer gate.Close()
 	var current atomic.Pointer[tls.Certificate]
 	current.Store(serving.Certificate)
-	server := &http.Server{
-		Handler: gate, TLSConfig: tlsConfig(&current),
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 8192,
-	}
+	server := newServer(gate, &current, os.Stderr, time.Now)
 	listeners, err := listenLoopback(4180)
 	if err != nil {
 		return err

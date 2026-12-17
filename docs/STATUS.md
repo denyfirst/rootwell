@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-16 December 2026. Rootwell is in development and has not been released: use
+17 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -24,7 +24,8 @@ retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. The independent review
 that a release needs (Phase 4) ran on 16 December; its fixes land one at a
 time, the sign-in limits first, then the install lines and the release
 checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
-limits on certificate files, and all come before any release. Renewal
+limits on certificate files, then on mail replies and the server's log, and
+all come before any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists

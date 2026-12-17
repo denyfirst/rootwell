@@ -57,9 +57,39 @@ var (
 	// ErrEmailRefused says the server refused the sender, a recipient or the
 	// message.
 	ErrEmailRefused = errors.New("the mail server refused the message")
+	// ErrEmailTooLong says the server sent more than any mail server sends
+	// for one message, so Rootwell stopped reading.
+	ErrEmailTooLong = errors.New("the mail server sent more than Rootwell reads")
 )
 
 const maxRecipients = 10
+
+// maxEmailRead bounds what one sending reads from the mail server, TLS
+// included: its greeting, its certificates and every reply. A mail server
+// sends a few kilobytes for one message; without a bound, one that never
+// stops would fill Rootwell's memory until the deadline (ADR 0099).
+const maxEmailRead = 256 << 10
+
+// cappedReads counts what is read from the mail server, under any TLS, and
+// ends the conversation past maxEmailRead.
+type cappedReads struct {
+	net.Conn
+	left int
+	over bool
+}
+
+func (c *cappedReads) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		c.over = true
+		return 0, ErrEmailTooLong
+	}
+	if len(p) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= n
+	return n, err
+}
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -178,6 +208,17 @@ func (s emailSender) send(ctx context.Context, e Email, roots *x509.CertPool, su
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
+	capped := &cappedReads{Conn: conn, left: maxEmailRead}
+	err = converse(ctx, capped, e, roots, subject, text, now)
+	if err != nil && capped.over {
+		return ErrEmailTooLong
+	}
+	return err
+}
+
+// converse speaks to the mail server on conn, under TLS from its first byte
+// or after STARTTLS, and delivers one message.
+func converse(ctx context.Context, conn net.Conn, e Email, roots *x509.CertPool, subject, text string, now time.Time) error {
 	config := &tls.Config{ServerName: e.Host, RootCAs: roots, MinVersion: tls.VersionTLS12}
 	if e.Security == "tls" {
 		secure := tls.Client(conn, config)
