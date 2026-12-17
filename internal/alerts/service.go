@@ -25,9 +25,9 @@ type Service struct {
 	// certificates lists the certificates alerts are about: the saved ones
 	// that are not replaced.
 	certificates func() ([]Certificate, error)
-	// roots verifies a mail server: the public roots and the authorities
-	// saved in Certificates.
-	roots func() *x509.CertPool
+	// roots verifies a mail server: the public roots for "", or only the
+	// authority saved in Certificates with that fingerprint (ADR 0102).
+	roots func(root string) (*x509.CertPool, error)
 	// link is the address of a certificate's sheet, or "".
 	link     func(fingerprint string) string
 	now      func() time.Time
@@ -37,7 +37,7 @@ type Service struct {
 }
 
 // NewService sends through the real networks.
-func NewService(store *Store, certificates func() ([]Certificate, error), roots func() *x509.CertPool, link func(string) string) *Service {
+func NewService(store *Store, certificates func() ([]Certificate, error), roots func(string) (*x509.CertPool, error), link func(string) string) *Service {
 	return &Service{store: store, certificates: certificates, roots: roots, link: link, now: time.Now,
 		email: newEmailSender(), telegram: newTelegramSender()}
 }
@@ -146,7 +146,11 @@ func (s *Service) deliver(ctx context.Context, email *Email, telegram *Telegram,
 	entry := Entry{At: now.UTC(), Subject: subject, Results: map[string]string{}}
 	if email != nil {
 		entry.Results["email"] = ""
-		if err := s.email.send(ctx, *email, s.roots(), subject, text, now); err != nil {
+		roots, err := s.roots(email.Root)
+		if err == nil {
+			err = s.email.send(ctx, *email, roots, subject, text, now)
+		}
+		if err != nil {
 			entry.Results["email"] = Explain(err)
 		}
 	}

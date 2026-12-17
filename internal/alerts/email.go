@@ -25,14 +25,18 @@ import (
 
 // Email sends alerts through the person's own mail server, always over TLS:
 // TLS from the first byte (usually port 465) or STARTTLS (usually 587). The
-// server's certificate must verify against the public roots or a certificate
-// authority saved in Certificates, as Website check's does.
+// server's certificate must verify against the public roots or, when the
+// owner chose one, against that one authority saved in Certificates and
+// nothing else (ADR 0102).
 type Email struct {
 	// Host is the mail server's DNS name or IP address.
 	Host string
 	Port int
 	// Security is "tls" or "starttls".
 	Security string
+	// Root is "" for the public roots, or the SHA-256 fingerprint of the one
+	// authority saved in Certificates that vouches for the server.
+	Root string
 	// Username and Password sign in to the mail server; both may be empty
 	// for a server that takes mail from this host without signing in. The
 	// password is a secret: sealed in the vault, never shown or logged.
@@ -48,6 +52,9 @@ var (
 	// ErrEmailPasswordAgain says a kept password was asked for another
 	// server or user than the one it was given for.
 	ErrEmailPasswordAgain = errors.New("the mail server or user changed, so the password must be entered again")
+	// ErrEmailRoot says the authority chosen for the mail server is not
+	// saved in Certificates, or no longer.
+	ErrEmailRoot = errors.New("the authority chosen for the mail server is not saved in Certificates")
 	// ErrEmailAddress says the mail server's address may not be reached.
 	ErrEmailAddress = errors.New("the mail server is on an address Rootwell does not reach")
 	// ErrEmailUnreachable says nothing answered.
@@ -96,6 +103,9 @@ func (c *cappedReads) Read(p []byte) (int, error) {
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// rootFingerprint is a SHA-256 fingerprint as Certificates shows it.
+var rootFingerprint = regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`)
+
 // plainAddress reads one bare address, such as alerts@example.com.
 func plainAddress(value string) bool {
 	if value == "" || len(value) > 254 || strings.ContainsAny(value, "\r\n<>\" ,") {
@@ -128,6 +138,9 @@ func (e Email) Check() error {
 		}
 	}
 	if e.Port < 1 || e.Port > 65535 || (e.Security != "tls" && e.Security != "starttls") {
+		return ErrEmailSettings
+	}
+	if e.Root != "" && !rootFingerprint.MatchString(e.Root) {
 		return ErrEmailSettings
 	}
 	if len(e.Username) > 256 || len(e.Password) > 1024 || (e.Password != "" && e.Username == "") ||
@@ -193,7 +206,7 @@ func (s emailSender) address(ctx context.Context, host string) (netip.Addr, erro
 }
 
 // send delivers one message to every recipient, or none. roots are the
-// public roots and the authorities saved in Certificates.
+// public roots, or only the authority chosen for the server.
 func (s emailSender) send(ctx context.Context, e Email, roots *x509.CertPool, subject, text string, now time.Time) error {
 	if err := e.Check(); err != nil {
 		return err

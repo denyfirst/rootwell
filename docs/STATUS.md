@@ -25,8 +25,8 @@ that a release needs (Phase 4) ran on 16 December; its fixes land one at a
 time, the sign-in limits first, then the install lines and the release
 checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
 limits on certificate files, then on mail replies and the server's log, then
-the alerts about watched websites, then the alert channels, and all come
-before any release. Renewal
+the alerts about watched websites, then the alert channels and the mail
+server's authority, and all come before any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists
@@ -124,8 +124,8 @@ through ACME and delivery to servers come after the first one.
 - **Alerts** go by e-mail, Telegram or both, 30, 14 and 7 days before a
   certificate ends and on the day it ends, once each; a replaced certificate
   gets none. E-mail goes over TLS only, to the person's mail server, checked
-  against the public roots or an authority saved in Certificates; Telegram
-  through a bot. The page shows what was sent and why a channel failed, and
+  against the public roots, or only the one authority from Certificates the
+  owner chose for it on Alerts (ADR 0102); Telegram through a bot. The page shows what was sent and why a channel failed, and
   sends a test. The mail password and the bot token are sealed apart and
   never shown; saving or turning off a channel needs a phone code.
 - **Watched websites:** after a check, Website check offers to watch the

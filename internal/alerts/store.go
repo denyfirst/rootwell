@@ -32,9 +32,12 @@ type Settings struct {
 
 // EmailSettings is Email without its password.
 type EmailSettings struct {
-	Host     string   `json:"host"`
-	Port     int      `json:"port"`
-	Security string   `json:"security"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security"`
+	// Root is the fingerprint of the one saved authority trusted for the
+	// server, or "" for the public roots.
+	Root     string   `json:"root,omitempty"`
 	Username string   `json:"username,omitempty"`
 	From     string   `json:"from"`
 	To       []string `json:"to"`
@@ -139,7 +142,7 @@ func (s *Store) channels() (*Email, *Telegram, error) {
 	var email *Email
 	var telegram *Telegram
 	if e := settings.Email; e != nil {
-		email = &Email{Host: e.Host, Port: e.Port, Security: e.Security, Username: e.Username, Password: keep.EmailPassword, From: e.From, To: slices.Clone(e.To)}
+		email = &Email{Host: e.Host, Port: e.Port, Security: e.Security, Root: e.Root, Username: e.Username, Password: keep.EmailPassword, From: e.From, To: slices.Clone(e.To)}
 	}
 	if settings.Telegram != nil && keep.TelegramToken != "" {
 		telegram = &Telegram{Token: keep.TelegramToken, ChatID: settings.Telegram.ChatID}
@@ -171,9 +174,9 @@ func (s *Store) change(edit func(*Settings, *secrets) error) error {
 
 // SetEmail keeps the mail settings. With keepPassword, the password kept
 // before stays; the page never has it to send back. It stays only for the
-// server and user it was given for: another host, port, security or user
-// name needs it typed again, so it never goes to a server it was not meant
-// for (ADR 0101).
+// server, user and trust it was given for: another host, port, security,
+// user name or authority needs it typed again, so it never goes to a server
+// it was not meant for (ADR 0101, ADR 0102).
 func (s *Store) SetEmail(e Email, keepPassword bool) error {
 	return s.change(func(settings *Settings, keep *secrets) error {
 		if keepPassword {
@@ -181,7 +184,7 @@ func (s *Store) SetEmail(e Email, keepPassword bool) error {
 			if saved == nil || !saved.HasPassword || e.Password != "" {
 				return ErrEmailSettings
 			}
-			if saved.Host != e.Host || saved.Port != e.Port || saved.Security != e.Security || saved.Username != e.Username {
+			if saved.Host != e.Host || saved.Port != e.Port || saved.Security != e.Security || saved.Username != e.Username || saved.Root != e.Root {
 				return ErrEmailPasswordAgain
 			}
 			e.Password = keep.EmailPassword
@@ -189,7 +192,7 @@ func (s *Store) SetEmail(e Email, keepPassword bool) error {
 		if err := e.Check(); err != nil {
 			return err
 		}
-		settings.Email = &EmailSettings{Host: e.Host, Port: e.Port, Security: e.Security, Username: e.Username, From: e.From, To: slices.Clone(e.To), HasPassword: e.Password != ""}
+		settings.Email = &EmailSettings{Host: e.Host, Port: e.Port, Security: e.Security, Root: e.Root, Username: e.Username, From: e.From, To: slices.Clone(e.To), HasPassword: e.Password != ""}
 		keep.EmailPassword = e.Password
 		return nil
 	})

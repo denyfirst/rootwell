@@ -10,6 +10,7 @@ const read = (name) => fs.readFileSync(new URL("../web/workbench/" + name, impor
 const uiSource = read("ui.js");
 const source = read("alerts.js");
 const html = read("alerts.html");
+assert.match(html, /<input type="radio" name="email-trust" value="public" checked>/, "a public authority is the default");
 for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "localStorage", "sessionStorage",
   "indexedDB", ".files", "arrayBuffer", "FileReader", "Worker(", "https://", "http://"]) {
   assert.ok(!source.includes(forbidden), `alerts.js must not use ${forbidden}`);
@@ -22,14 +23,14 @@ assert.doesNotMatch(html, /style="|demo|<input class="input[^>]*value=/i, "no in
 
 // ── A stand-in for /api/alerts ───────────────────────────────────────────
 const token = "123456789:AAH-synthetic_token_for_tests_only_000";
-const api = { email: null, telegram: null, log: [], fresh: true, freshAnswer: true, freshAsked: 0, calls: [], token: "", password: "", testFails: "" };
+const api = { email: null, telegram: null, log: [], authorities: [], fresh: true, freshAnswer: true, freshAsked: 0, calls: [], token: "", password: "", testFails: "" };
 const reply = (status, body) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": typeof body === "string" ? "text/plain" : "application/json" } });
 async function fetch(url, options) {
   const body = options.body ? JSON.parse(options.body) : null;
   api.calls.push({ url, body });
   assert.equal(options.headers["X-Rootwell-Request"], "1");
   assert.equal(options.credentials, "same-origin");
-  if (url === "/api/alerts") return reply(200, { email: api.email, telegram: api.telegram, log: api.log });
+  if (url === "/api/alerts") return reply(200, { email: api.email, telegram: api.telegram, log: api.log, authorities: api.authorities });
   if (url === "/api/alerts/test") {
     if (api.testFails) return reply(502, { error: api.testFails });
     api.log.unshift({ at: "2026-11-27T10:00:00Z", subject: "Rootwell: a test alert", test: true, results: { [body.channel]: "" } });
@@ -43,13 +44,18 @@ async function fetch(url, options) {
       api.telegram = { chat_id: body.chat_id };
       return new Response(null, { status: 204 });
     case "/api/alerts/email":
-      // As the daemon: a kept password stays only for its server and user.
+      // As the daemon: an authority only from Certificates, and a kept
+      // password only for its server, user and authority.
+      if (body.root && !api.authorities.some((a) => a.fingerprint === body.root)) {
+        return reply(400, { error: "The authority chosen for the mail server is not in Certificates. Choose another, or a public authority, on Alerts." });
+      }
       if (body.keep_password && !(api.email && api.email.host === body.host && api.email.port === body.port &&
-        api.email.security === body.security && api.email.username === body.username)) {
-        return reply(400, { error: "The mail server or the user name changed, so enter the password again. A saved password only goes to the server it was saved for." });
+        api.email.security === body.security && api.email.username === body.username && (api.email.root || "") === body.root)) {
+        return reply(400, { error: "The mail server, the user name or the authority changed, so enter the password again. A saved password only goes to the server it was saved for." });
       }
       if (!body.keep_password) api.password = body.password;
-      api.email = { host: body.host, port: body.port, security: body.security, username: body.username, from: body.from, to: body.to, has_password: !!api.password };
+      api.email = { host: body.host, port: body.port, security: body.security, ...(body.root ? { root: body.root } : {}), username: body.username,
+        from: body.from, to: body.to, has_password: !!api.password };
       return new Response(null, { status: 204 });
     case "/api/alerts/remove":
       if (body.channel === "telegram") { api.telegram = null; api.token = ""; } else { api.email = null; api.password = ""; }
@@ -84,6 +90,16 @@ for (const value of ["starttls", "tls"]) {
   Object.assign(radio, { type: "radio", value, checked: value === "starttls" });
   $("email-security").appendChild(new Node("label")).appendChild(radio);
 }
+for (const value of ["public", "saved"]) {
+  const radio = new Node("input");
+  Object.assign(radio, { type: "radio", value, checked: value === "public" });
+  $("email-trust").appendChild(new Node("label")).appendChild(radio);
+}
+const trustRadio = (value) => $("email-trust").querySelectorAll("input").find((r) => r.value === value);
+const chooseTrust = (value) => {
+  for (const radio of $("email-trust").querySelectorAll("input")) radio.checked = radio.value === value;
+  trustRadio(value).listeners.change();
+};
 const document = { getElementById: $, createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag), body: new Node("body") };
 const win = {
   rootwellFresh: async () => { api.freshAsked++; api.fresh = api.freshAnswer; return api.freshAnswer; },
@@ -145,7 +161,7 @@ $("email-password").value = "a mail password";
 $("email-from").value = "rootwell@example.test";
 $("email-to").value = "ops@example.test, web@example.test";
 await submit("email-form");
-assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "tls", username: "alerts", password: "a mail password",
+assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "tls", root: "", username: "alerts", password: "a mail password",
   keep_password: false, from: "rootwell@example.test", to: ["ops@example.test", "web@example.test"] });
 assert.equal($("email-state").text(), "On");
 assert.equal($("email-password").value, "");
@@ -171,7 +187,7 @@ for (const [field, value] of [["email-host", "mail.other.test"], ["email-port", 
   $(field).listeners.input();
   assert.equal($("email-password").placeholder, "Enter it again for this server.");
   await submit("email-form");
-  assert.match($("email-status").text(), /The mail server or the user name changed, so enter the password again\./);
+  assert.match($("email-status").text(), /The mail server, the user name or the authority changed, so enter the password again\./);
   assert.equal(api.calls.filter((c) => c.url === "/api/alerts/email").length, saves, field + " sent a kept password elsewhere");
   $(field).value = before;
   $(field).listeners.input();
@@ -187,9 +203,78 @@ assert.equal(api.calls.filter((c) => c.url === "/api/alerts/email").length, save
 // Typed again, the new server is saved with it.
 $("email-password").value = "the other password";
 await submit("email-form");
-assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "starttls", username: "alerts", password: "the other password",
+assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "starttls", root: "", username: "alerts", password: "the other password",
   keep_password: false, from: "rootwell@example.test", to: ["night@example.test"] });
 assert.equal(api.password, "the other password");
+assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
+
+// The mail server's authority: a public one, unless one saved in
+// Certificates is chosen, and then only that one. With none saved, there is
+// nothing to choose.
+const sends = () => api.calls.filter((c) => c.url === "/api/alerts/email").length;
+const company = "AA:" + "01:".repeat(30) + "01", lab = "BB:" + "02:".repeat(30) + "02";
+assert.equal(trustRadio("public").checked, true);
+assert.equal(trustRadio("saved").disabled, true, "with none saved, a saved authority cannot be chosen");
+assert.equal($("email-trust-note").text(), "None is saved in Certificates yet");
+assert.equal($("email-authority-field").hidden, true);
+api.authorities = [{ fingerprint: company, name: "Company Root", not_after: "2036-01-01T00:00:00Z" }, { fingerprint: lab, name: "Lab Root", not_after: "2030-06-01T00:00:00Z" }];
+await $("email-test").listeners.click();
+await settle();
+assert.equal(trustRadio("saved").disabled, false);
+assert.equal($("email-trust-note").text(), "Only the one you choose");
+assert.deepEqual($("email-authority").children.map((o) => o.value), ["", company, lab]);
+assert.match($("email-authority").children[1].textContent, /^Company Root · ends .+2036/);
+chooseTrust("saved");
+assert.equal($("email-authority-field").hidden, false);
+let before = sends();
+await submit("email-form");
+assert.match($("email-status").text(), /Choose the authority that vouches for the mail server\./);
+assert.equal(sends(), before, "saved without an authority");
+$("email-authority").value = lab;
+$("email-authority").listeners.change();
+assert.equal($("email-authority-print").text(), "SHA-256 " + lab, "the page shows which authority, by its fingerprint");
+assert.equal($("email-password").placeholder, "Enter it again for this server.");
+await submit("email-form");
+assert.match($("email-status").text(), /the authority changed, so enter the password again\./);
+assert.equal(sends(), before, "another authority sent a kept password");
+$("email-password").value = "the lab password";
+await submit("email-form");
+assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "starttls", root: lab, username: "alerts", password: "the lab password",
+  keep_password: false, from: "rootwell@example.test", to: ["night@example.test"] });
+assert.equal(api.email.root, lab);
+assert.equal(trustRadio("saved").checked, true);
+assert.equal($("email-authority").value, lab);
+assert.equal($("email-authority-field").hidden, false);
+assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
+$("email-to").value = "day@example.test";
+await submit("email-form");
+assert.deepEqual([last("/api/alerts/email").body.root, last("/api/alerts/email").body.keep_password], [lab, true], "the same authority keeps the password");
+// A public authority, with the saved one still in the list, is another trust.
+chooseTrust("public");
+assert.equal($("email-authority-field").hidden, true);
+assert.equal($("email-authority-print").text(), "");
+assert.equal($("email-password").placeholder, "Enter it again for this server.");
+chooseTrust("saved");
+assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
+// Removed from Certificates, it is no longer offered, and the page says so.
+api.authorities = api.authorities.slice(0, 1);
+await $("email-test").listeners.click();
+await settle();
+assert.match($("email-status").text(), /The authority chosen for this server is no longer in Certificates\./);
+assert.deepEqual($("email-authority").children.map((o) => o.value), ["", company]);
+assert.equal($("email-authority").value, "");
+before = sends();
+await submit("email-form");
+assert.match($("email-status").text(), /Choose the authority that vouches for the mail server\./);
+assert.equal(sends(), before);
+// Back to a public authority: another trust, so the password again.
+chooseTrust("public");
+assert.equal($("email-authority-field").hidden, true);
+assert.equal($("email-password").placeholder, "Enter it again for this server.");
+$("email-password").value = "the public password";
+await submit("email-form");
+assert.equal(last("/api/alerts/email").body.root, "");
+assert.equal(api.email.root, undefined);
 assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
 
 // Turning off forgets the secret, and needs the phone code too.
@@ -219,4 +304,4 @@ win.listeners.pagehide();
 assert.equal($("email-password").value, "");
 assert.equal($("telegram-token").value, "");
 
-console.log("Alerts saves Telegram and e-mail, keeps secrets unseen, asks for a phone code to change them, and shows what was sent.");
+console.log("Alerts saves Telegram and e-mail, trusts only the mail authority chosen, keeps secrets unseen, asks for a phone code to change them, and shows what was sent.");
