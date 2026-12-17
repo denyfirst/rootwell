@@ -316,6 +316,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .choice span { color: var(--ink-faint); font-size: var(--fs-14); }
 .choice:has(input:checked) { border-color: var(--tool); box-shadow: 0 0 0 1px var(--tool); background: var(--tool-wash); }
 .choice:has(input:focus-visible) { outline: 2px solid var(--tool); outline-offset: 2px; }
+.choice:has(input:disabled) { cursor: default; opacity: 0.6; }
 
 /* ── A yes-or-no beside its sentence ───────────────────────────────────── */
 .check { display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-14); cursor: pointer; }

@@ -10,7 +10,7 @@
   const ui = globalThis.rootwellUI;
   const $ = (id) => document.getElementById(id);
   const pageStatus = $("page-status");
-  let current = { email: null, telegram: null, log: [] };
+  let current = { email: null, telegram: null, log: [], authorities: [] };
 
   class Plain extends Error {}
   const messages = {
@@ -90,38 +90,79 @@
 
   const em = { form: $("email-form"), host: $("email-host"), port: $("email-port"), security: $("email-security"), user: $("email-user"),
     password: $("email-password"), from: $("email-from"), to: $("email-to"), save: $("email-save"), test: $("email-test"),
-    off: $("email-off"), status: $("email-status"), state: $("email-state") };
+    off: $("email-off"), status: $("email-status"), state: $("email-state"), trust: $("email-trust"), trustNote: $("email-trust-note"),
+    authorityField: $("email-authority-field"), authority: $("email-authority"), print: $("email-authority-print") };
 
   function security() {
     const radio = em.security.querySelector("input:checked");
     return radio ? radio.value : "starttls";
   }
 
+  // The mail server's certificate is checked against the public authorities,
+  // or against only the one saved authority chosen here (ADR 0102).
+  function trust() {
+    const radio = em.trust.querySelector("input:checked");
+    return radio ? radio.value : "public";
+  }
+
+  function root() {
+    return trust() === "saved" ? em.authority.value : "";
+  }
+
+  function drawAuthorities() {
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "Choose an authority";
+    em.authority.replaceChildren(blank, ...current.authorities.map((a) => {
+      const option = document.createElement("option");
+      option.value = a.fingerprint;
+      option.textContent = a.name + " · ends " + ui.formatDate(a.not_after);
+      return option;
+    }));
+    const none = !current.authorities.length;
+    for (const radio of em.trust.querySelectorAll("input")) radio.disabled = radio.value === "saved" && none && trust() !== "saved";
+    em.trustNote.textContent = none ? "None is saved in Certificates yet" : "Only the one you choose";
+  }
+
+  function showTrust() {
+    em.authorityField.hidden = trust() !== "saved";
+    em.print.textContent = root() ? "SHA-256 " + root() : "";
+  }
+
   function drawEmail() {
     const e = current.email;
     em.state.replaceChildren(state(!!e));
+    let chosen = root();
     if (e) {
       em.host.value = e.host;
       em.port.value = String(e.port);
       for (const radio of em.security.querySelectorAll("input")) radio.checked = radio.value === e.security;
+      for (const radio of em.trust.querySelectorAll("input")) radio.checked = radio.value === (e.root ? "saved" : "public");
+      chosen = e.root || "";
       em.user.value = e.username || "";
       em.from.value = e.from;
       em.to.value = e.to.join(", ");
     } else if (!em.port.value) {
       em.port.value = "587";
     }
+    // The list is drawn again; an authority no longer saved is not offered.
+    drawAuthorities();
+    const found = !chosen || current.authorities.some((a) => a.fingerprint === chosen);
+    em.authority.value = found ? chosen : "";
+    if (e && !found) say(em.status, "bad", "The authority chosen for this server is no longer in Certificates. Choose another, or a public authority.");
     em.password.value = "";
+    showTrust();
     hintPassword();
     em.test.hidden = !e;
     em.off.hidden = !e;
   }
 
-  // A saved password stays only for the server and user it was saved for
-  // (ADR 0101): another one needs it typed again.
+  // A saved password stays only for the server, user and authority it was
+  // saved for (ADR 0101, ADR 0102): another one needs it typed again.
   function sameServer() {
     const e = current.email;
     return !!e && e.host === em.host.value.trim().toLowerCase() && e.port === Number(em.port.value) &&
-      e.security === security() && (e.username || "") === em.user.value.trim();
+      e.security === security() && (e.username || "") === em.user.value.trim() && (e.root || "") === root();
   }
 
   function hintPassword() {
@@ -140,13 +181,14 @@
       return say(em.status, "bad", "Enter the mail server, its port, the sender and at least one recipient.");
     }
     if (to.length > 10) return say(em.status, "bad", "Use up to 10 recipients.");
+    if (trust() === "saved" && !root()) return say(em.status, "bad", "Choose the authority that vouches for the mail server.");
     if (!password && saved && em.user.value.trim() && !keep) {
-      return say(em.status, "bad", "The mail server or the user name changed, so enter the password again.");
+      return say(em.status, "bad", "The mail server, the user name or the authority changed, so enter the password again.");
     }
     em.save.disabled = true;
     say(em.status, "busy", "Saving…");
     try {
-      await call("/api/alerts/email", { host: em.host.value.trim().toLowerCase(), port, security: security(), username: em.user.value.trim(),
+      await call("/api/alerts/email", { host: em.host.value.trim().toLowerCase(), port, security: security(), root: root(), username: em.user.value.trim(),
         password, keep_password: keep, from: em.from.value.trim(), to });
       em.password.value = "";
       await load();
@@ -166,6 +208,8 @@
     });
   }
   for (const field of [em.host, em.port, em.user]) field.addEventListener("input", hintPassword);
+  for (const radio of em.trust.querySelectorAll("input")) radio.addEventListener("change", () => { showTrust(); hintPassword(); });
+  em.authority.addEventListener("change", () => { showTrust(); hintPassword(); });
 
   // ── Both ───────────────────────────────────────────────────────────────
 
@@ -221,7 +265,8 @@
       const text = await response.text();
       if (text.length > 1024 * 1024) throw new Error("large");
       const answer = JSON.parse(text);
-      current = { email: answer.email || null, telegram: answer.telegram || null, log: Array.isArray(answer.log) ? answer.log : [] };
+      current = { email: answer.email || null, telegram: answer.telegram || null, log: Array.isArray(answer.log) ? answer.log : [],
+        authorities: Array.isArray(answer.authorities) ? answer.authorities : [] };
       drawTelegram();
       drawEmail();
       drawLog();

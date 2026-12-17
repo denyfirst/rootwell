@@ -2,7 +2,6 @@ package alerts
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -116,10 +115,11 @@ func TestAKeptPasswordStaysWithItsServer(t *testing.T) {
 	kept := mail
 	kept.Password = ""
 	for name, change := range map[string]func(*Email){
-		"host":     func(e *Email) { e.Host = "mail.evil.test" },
-		"port":     func(e *Email) { e.Port = 2525 },
-		"security": func(e *Email) { e.Security, e.Port = "tls", 587 },
-		"user":     func(e *Email) { e.Username = "someone-else" },
+		"host":      func(e *Email) { e.Host = "mail.evil.test" },
+		"port":      func(e *Email) { e.Port = 2525 },
+		"security":  func(e *Email) { e.Security, e.Port = "tls", 587 },
+		"user":      func(e *Email) { e.Username = "someone-else" },
+		"authority": func(e *Email) { e.Root = testRoot },
 	} {
 		moved := kept
 		moved.To = []string{"moved@rootwell.test"}
@@ -131,7 +131,7 @@ func TestAKeptPasswordStaysWithItsServer(t *testing.T) {
 			t.Fatal("the page does not say what to do")
 		}
 		email, _, err := s.channels()
-		if err != nil || email.Host != mail.Host || email.Port != mail.Port || email.Username != mail.Username || email.Password != mail.Password || email.To[0] != mail.To[0] {
+		if err != nil || email.Host != mail.Host || email.Port != mail.Port || email.Username != mail.Username || email.Root != mail.Root || email.Password != mail.Password || email.To[0] != mail.To[0] {
 			t.Fatalf("a refused change after another %s changed the settings: %+v %v", name, email, err)
 		}
 		// Typed again, the same change is saved.
@@ -150,6 +150,27 @@ func TestAKeptPasswordStaysWithItsServer(t *testing.T) {
 	}
 	if email, _, _ := s.channels(); email.Password != mail.Password || email.From != "night@rootwell.test" {
 		t.Fatalf("the password was not kept for the same server: %+v", email)
+	}
+	// The chosen authority is kept, shown, and given to each send; the same
+	// authority keeps the password too.
+	chosen := mail
+	chosen.Root = testRoot
+	if err := s.SetEmail(chosen, false); err != nil {
+		t.Fatal(err)
+	}
+	chosen.Password, chosen.From = "", "day@rootwell.test"
+	if err := s.SetEmail(chosen, true); err != nil {
+		t.Fatalf("the same authority did not keep the password: %v", err)
+	}
+	settings, _, _ := s.Settings()
+	email, _, _ := s.channels()
+	if settings.Email.Root != testRoot || email.Root != testRoot || email.Password != mail.Password {
+		t.Fatalf("the authority was not kept: %+v %+v", settings.Email, email)
+	}
+	// Back to the public roots is another trust, so the password again.
+	chosen.Root = ""
+	if err := s.SetEmail(chosen, true); !errors.Is(err, ErrEmailPasswordAgain) {
+		t.Fatalf("the public roots kept a password given with an authority: %v", err)
 	}
 }
 
@@ -206,7 +227,7 @@ func TestAlertsGoOutOnceAndRetryWhenNothingArrived(t *testing.T) {
 		{Fingerprint: "CC", Name: "far.test", NotAfter: now.Add(200 * day)},
 	}
 	f := &telegramStandIn{down: true}
-	service := &Service{store: s, certificates: func() ([]Certificate, error) { return listed, nil }, roots: x509.NewCertPool,
+	service := &Service{store: s, certificates: func() ([]Certificate, error) { return listed, nil }, roots: noRoots,
 		link: func(fp string) string { return "https://rootwell.lab.test:4180/certificates#" + strings.ToLower(fp) }, now: func() time.Time { return now },
 		telegram: f.start(t)}
 	// Telegram is down: nothing is recorded as sent, and the log says why.
@@ -265,7 +286,7 @@ func TestAlertsGoOutOnceAndRetryWhenNothingArrived(t *testing.T) {
 func TestNotifySaysWhenNothingArrived(t *testing.T) {
 	s, _ := newTestStore(t)
 	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
-	service := &Service{store: s, roots: x509.NewCertPool, now: func() time.Time { return now }}
+	service := &Service{store: s, roots: noRoots, now: func() time.Time { return now }}
 	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); err != nil {
 		t.Fatalf("no channel set up: %v", err)
 	}

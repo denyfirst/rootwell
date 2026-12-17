@@ -4,7 +4,10 @@
 
 Accepted on 27 November 2026. It is the first part of the alerts in
 PRODUCT-PLAN section 3, with the channels the owner chose: e-mail and
-Telegram. Webhooks for Teams and Slack are not built.
+Telegram. Webhooks for Teams and Slack are not built. Amended on 17 December
+2026 by [ADR 0102](0102-the-mail-server-trusts-only-the-authority-chosen.md):
+the mail server is checked against the public roots, or only the one saved
+authority the owner chose for it, not every authority saved in Certificates.
 
 ## Context
 

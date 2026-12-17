@@ -61,6 +61,11 @@
           <label class="choice"><input type="radio" name="email-security" value="starttls" checked><strong>STARTTLS</strong><span>Usually port 587</span></label>
           <label class="choice"><input type="radio" name="email-security" value="tls"><strong>TLS</strong><span>Usually port 465</span></label>
         </div></div>
+        <div class="field"><span class="label">Its certificate comes from</span><div class="choices" id="email-trust">
+          <label class="choice"><input type="radio" name="email-trust" value="public" checked><strong>A public authority</strong><span>As at most mail providers</span></label>
+          <label class="choice"><input type="radio" name="email-trust" value="saved"><strong>An authority you saved</strong><span id="email-trust-note">Only the one you choose</span></label>
+        </div></div>
+        <div class="field" id="email-authority-field" hidden><label for="email-authority">Authority<span class="muted">From Certificates. No other saved authority vouches for this server.</span></label><select class="select" id="email-authority"></select><p class="meta mono" id="email-authority-print"></p></div>
         <div class="split">
           <div class="field"><label for="email-user">User name<span class="muted">If the server asks for one</span></label><input class="input" id="email-user" type="text" autocomplete="off" spellcheck="false"></div>
           <div class="field"><label for="email-password">Password</label><input class="input" id="email-password" type="password" autocomplete="new-password"></div>

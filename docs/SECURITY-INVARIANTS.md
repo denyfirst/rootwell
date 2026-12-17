@@ -176,7 +176,7 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
 
-## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101)
+## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102)
 
 `rootwelld serve` checks a minute after it starts and every hour, and sends
 an alert 30, 14 and 7 days before a saved certificate ends and on the day it
@@ -192,10 +192,13 @@ public roots, with no environment proxy, no redirects and a time limit. Its
 errors are four fixed sentences: never the URL, which holds the token, nor
 Telegram's words. A message longer than 4000 UTF-16 units goes as at most ten
 marked parts, split at line ends, so none passes Telegram's limit. E-mail
-goes only over TLS, implicit or STARTTLS; a server
-without STARTTLS is left before anything is sent, and its certificate must
-verify for its name against the public roots or an authority saved in
-Certificates. Signing in is PLAIN over that TLS only. The server's address,
+goes only over TLS, implicit or STARTTLS; a server without STARTTLS is left
+before anything is sent, and its certificate must verify for its name
+against the public roots alone or, when the owner chose one, only that one
+self-signed authority saved in Certificates, named by its fingerprint. No
+other saved authority vouches for it; one removed from Certificates vouches
+for nothing, and the send stops before any lookup. Signing in is PLAIN over
+that TLS only. The server's address,
 and every address its name resolves to, must pass `netpolicy.Reachable`, the
 rule Website check uses: loopback, link-local, metadata, multicast,
 documentation and reserved ranges are never dialled. Sender and recipients
@@ -210,8 +213,9 @@ carries one. `GET /api/alerts` needs a signed-in session and the page header.
 `POST /api/alerts/email`, `/telegram` and `/remove` need the exact Origin, the
 header and a fresh code (C111): without it, 428 and nothing changes. A secret
 is kept only when the page asks to keep it and sends none, and the mail
-password only for the host, port, security and user it was given for;
-another one needs it typed again, and nothing changes. Turning a channel off
+password only for the host, port, security, user and authority it was given
+for; another one needs it typed again, and nothing changes. An authority not
+saved in Certificates is refused. Turning a channel off
 forgets its secret. `POST /api/alerts/test` needs a signed-in session, runs
 one at a time, at most one every ten seconds and 20 in a UTC day (429 with
 `Retry-After`).
@@ -227,6 +231,9 @@ Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
 `TestTheSecretsAreKeptApartAndNeverShown`, `TestAlertRecordsAreReadStrictly`,
 `TestAlertsGoOutOnceAndRetryWhenNothingArrived`, `TestNoChannelSendsNothing`,
 `TestPlainTextStaysOnOneLine`, `TestAKeptPasswordStaysWithItsServer`,
+`TestTheMailAuthorityIsAFingerprintOrNone`,
+`TestMailIsCheckedOnlyAgainstTheAuthorityChosenForIt`,
+`TestLinuxTheMailServerTrustsOnlyTheAuthorityChosenForIt`,
 `TestTelegramSplitsWhatIsTooLongForOneMessage`,
 `TestAMailSubjectIsFoldedAndBounded`,
 `TestOneMessageListsABoundedNumberOfCertificates`,

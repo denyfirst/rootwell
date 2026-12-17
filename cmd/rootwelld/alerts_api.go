@@ -11,6 +11,7 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certinspect"
+	"github.com/denyfirst/rootwell/internal/servecert"
 )
 
 // testGap is the least time between two test messages; one runs at a time.
@@ -25,12 +26,22 @@ type alertsOutput struct {
 	Email    *alerts.EmailSettings    `json:"email"`
 	Telegram *alerts.TelegramSettings `json:"telegram"`
 	Log      []alerts.Entry           `json:"log"`
+	// Authorities are the saved authorities the page offers for the mail
+	// server; only the one chosen ever vouches for it (ADR 0102).
+	Authorities []authorityOutput `json:"authorities"`
+}
+
+type authorityOutput struct {
+	Fingerprint string `json:"fingerprint"`
+	Name        string `json:"name"`
+	NotAfter    string `json:"not_after"`
 }
 
 type emailInput struct {
 	Host         string   `json:"host"`
 	Port         int      `json:"port"`
 	Security     string   `json:"security"`
+	Root         string   `json:"root"`
 	Username     string   `json:"username"`
 	Password     string   `json:"password"`
 	KeepPassword bool     `json:"keep_password"`
@@ -75,7 +86,7 @@ func (g *gate) alertsEndpoint(w http.ResponseWriter, r *http.Request, s session,
 		if log == nil {
 			log = []alerts.Entry{}
 		}
-		writeJSON(w, http.StatusOK, alertsOutput{Email: settings.Email, Telegram: settings.Telegram, Log: log})
+		writeJSON(w, http.StatusOK, alertsOutput{Email: settings.Email, Telegram: settings.Telegram, Log: log, Authorities: g.alertAuthorities()})
 		return
 	}
 	if !signedIn {
@@ -100,7 +111,14 @@ func (g *gate) alertsEndpoint(w http.ResponseWriter, r *http.Request, s session,
 			needFresh(w)
 			return
 		}
-		err = g.alertStore.SetEmail(alerts.Email{Host: strings.TrimSpace(input.Host), Port: input.Port, Security: input.Security,
+		// An authority is chosen only from those saved in Certificates.
+		if input.Root != "" {
+			if _, err := g.alertRoots(input.Root); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": alerts.Explain(err)})
+				return
+			}
+		}
+		err = g.alertStore.SetEmail(alerts.Email{Host: strings.TrimSpace(input.Host), Port: input.Port, Security: input.Security, Root: input.Root,
 			Username: input.Username, Password: input.Password, From: strings.TrimSpace(input.From), To: input.To}, input.KeepPassword)
 	case "/api/alerts/telegram":
 		var input telegramInput
@@ -234,17 +252,43 @@ func (g *gate) alertCertificates() ([]alerts.Certificate, error) {
 	return out, nil
 }
 
-// alertRoots verify a mail server: the public roots and the authorities saved
-// in Certificates, as Website check's do.
-func (g *gate) alertRoots() *x509.CertPool {
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
+// alertRoots verify a mail server: the public roots alone for "", or only
+// the authority saved in Certificates with that fingerprint. Saving a root to
+// follow its end never makes it vouch for the server that gets the mail
+// password; the owner chooses it on Alerts (ADR 0102).
+func (g *gate) alertRoots(root string) (*x509.CertPool, error) {
+	if root == "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		return pool, nil
 	}
+	for _, saved := range g.savedRoots() {
+		if servecert.Fingerprint(saved) == root {
+			pool := x509.NewCertPool()
+			pool.AddCert(saved)
+			return pool, nil
+		}
+	}
+	return nil, alerts.ErrEmailRoot
+}
+
+// alertAuthorities are the authorities saved in Certificates that the page
+// offers for the mail server, as Website check finds them.
+func (g *gate) alertAuthorities() []authorityOutput {
+	out := []authorityOutput{}
 	for _, root := range g.savedRoots() {
-		pool.AddCert(root)
+		name := root.Subject.CommonName
+		if name == "" && len(root.Subject.Organization) > 0 {
+			name = root.Subject.Organization[0]
+		}
+		if name == "" {
+			name = "An authority without a name"
+		}
+		out = append(out, authorityOutput{Fingerprint: servecert.Fingerprint(root), Name: name, NotAfter: root.NotAfter.UTC().Format(time.RFC3339)})
 	}
-	return pool
+	return out
 }
 
 // alertLink is the address of a certificate's sheet, on the first name
