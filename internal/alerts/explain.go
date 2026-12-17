@@ -13,6 +13,7 @@ var explained = []struct {
 	{ErrTelegramUnreachable, "Rootwell could not reach Telegram. This server needs to reach api.telegram.org on port 443."},
 	{ErrTelegramRefused, "Telegram did not take the message. Try again in a while."},
 	{ErrEmailSettings, "Fill in the mail server, its port, the sender and at least one recipient. A password needs a user name."},
+	{ErrEmailPasswordAgain, "The mail server or the user name changed, so enter the password again. A saved password only goes to the server it was saved for."},
 	{ErrEmailAddress, "Rootwell does not send mail to this machine itself, link-local or reserved addresses. Use the mail server's own name or address."},
 	{ErrEmailUnreachable, "Rootwell could not reach the mail server. Check its name and port, and that this server may reach it."},
 	{ErrEmailTLS, "The mail server's TLS could not be checked. It needs STARTTLS or TLS, and a certificate from a public authority or one saved in Certificates."},

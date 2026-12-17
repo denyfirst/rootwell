@@ -111,9 +111,22 @@
       em.port.value = "587";
     }
     em.password.value = "";
-    em.password.placeholder = e && e.has_password ? "Saved. Leave empty to keep it." : "";
+    hintPassword();
     em.test.hidden = !e;
     em.off.hidden = !e;
+  }
+
+  // A saved password stays only for the server and user it was saved for
+  // (ADR 0101): another one needs it typed again.
+  function sameServer() {
+    const e = current.email;
+    return !!e && e.host === em.host.value.trim().toLowerCase() && e.port === Number(em.port.value) &&
+      e.security === security() && (e.username || "") === em.user.value.trim();
+  }
+
+  function hintPassword() {
+    const saved = !!(current.email && current.email.has_password);
+    em.password.placeholder = !saved ? "" : sameServer() ? "Saved. Leave empty to keep it." : "Enter it again for this server.";
   }
 
   async function saveEmail(event) {
@@ -121,11 +134,15 @@
     const to = em.to.value.split(/[\s,;]+/).filter(Boolean);
     const port = Number(em.port.value);
     const password = em.password.value;
-    const keep = !password && !!(current.email && current.email.has_password) && !!em.user.value.trim();
+    const saved = !!(current.email && current.email.has_password);
+    const keep = !password && saved && !!em.user.value.trim() && sameServer();
     if (!em.host.value.trim() || !Number.isInteger(port) || port < 1 || port > 65535 || !em.from.value.trim() || !to.length) {
       return say(em.status, "bad", "Enter the mail server, its port, the sender and at least one recipient.");
     }
     if (to.length > 10) return say(em.status, "bad", "Use up to 10 recipients.");
+    if (!password && saved && em.user.value.trim() && !keep) {
+      return say(em.status, "bad", "The mail server or the user name changed, so enter the password again.");
+    }
     em.save.disabled = true;
     say(em.status, "busy", "Saving…");
     try {
@@ -145,8 +162,10 @@
   for (const radio of em.security.querySelectorAll("input")) {
     radio.addEventListener("change", () => {
       if (em.port.value === "587" || em.port.value === "465" || !em.port.value) em.port.value = security() === "tls" ? "465" : "587";
+      hintPassword();
     });
   }
+  for (const field of [em.host, em.port, em.user]) field.addEventListener("input", hintPassword);
 
   // ── Both ───────────────────────────────────────────────────────────────
 

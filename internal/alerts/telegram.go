@@ -10,7 +10,10 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // Telegram sends alerts with a bot the person made with @BotFather, to one
@@ -24,6 +27,14 @@ type Telegram struct {
 }
 
 const telegramHost = "api.telegram.org"
+
+// Telegram takes at most 4096 characters in one message, counted in UTF-16.
+// A longer alert goes as several messages, split at line ends, each with room
+// for its "(2/3)" mark, and at most maxTelegramParts of them (ADR 0101).
+const (
+	maxTelegramText  = 4000
+	maxTelegramParts = 10
+)
 
 var (
 	telegramToken = regexp.MustCompile(`^[0-9]{5,16}:[A-Za-z0-9_-]{30,64}$`)
@@ -81,12 +92,88 @@ func newTelegramSender() telegramSender {
 	}}
 }
 
-// send posts one message. Errors are the ones above: never the URL, which
-// holds the token, and never Telegram's own words.
+// send posts a message, as several when it is longer than Telegram takes,
+// in order. It stops at the first that is refused.
 func (s telegramSender) send(ctx context.Context, t Telegram, text string) error {
 	if err := t.Check(); err != nil {
 		return err
 	}
+	parts := telegramParts(text)
+	for i, part := range parts {
+		if len(parts) > 1 {
+			part += "\n(" + strconv.Itoa(i+1) + "/" + strconv.Itoa(len(parts)) + ")"
+		}
+		if err := s.post(ctx, t, part); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// telegramParts splits text at line ends into parts of at most
+// maxTelegramText UTF-16 units; a longer line is cut between characters. Past
+// maxTelegramParts, the last part says the rest was left out.
+func telegramParts(text string) []string {
+	var parts []string
+	var part strings.Builder
+	size := 0
+	flush := func() {
+		if part.Len() > 0 {
+			parts = append(parts, part.String())
+			part.Reset()
+			size = 0
+		}
+	}
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if size+units(line) > maxTelegramText {
+			flush()
+		}
+		for units(line) > maxTelegramText {
+			cut, n := len(line), 0
+			for i, r := range line {
+				if n+utf16.RuneLen(r) > maxTelegramText {
+					cut = i
+					break
+				}
+				n += utf16.RuneLen(r)
+			}
+			parts = append(parts, line[:cut])
+			line = line[cut:]
+		}
+		part.WriteString(line)
+		size += units(line)
+	}
+	flush()
+	for i := range parts {
+		parts[i] = strings.TrimRight(parts[i], "\n")
+	}
+	if len(parts) > maxTelegramParts {
+		parts = parts[:maxTelegramParts]
+		last := []rune(parts[maxTelegramParts-1])
+		const more = "\n\nThe rest did not fit in Telegram. Rootwell's pages show all of it."
+		for units(string(last))+units(more) > maxTelegramText {
+			last = last[:len(last)-1]
+		}
+		parts[maxTelegramParts-1] = string(last) + more
+	}
+	if len(parts) == 0 {
+		return []string{""}
+	}
+	return parts
+}
+
+// units counts text the way Telegram does: in UTF-16 code units.
+func units(text string) int {
+	n := 0
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// post posts one message. Errors are the ones above: never the URL, which
+// holds the token, and never Telegram's own words.
+func (s telegramSender) post(ctx context.Context, t Telegram, text string) error {
 	body, err := json.Marshal(map[string]any{"chat_id": t.ChatID, "text": text, "disable_web_page_preview": true})
 	if err != nil {
 		return ErrTelegramRefused

@@ -25,7 +25,8 @@ that a release needs (Phase 4) ran on 16 December; its fixes land one at a
 time, the sign-in limits first, then the install lines and the release
 checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
 limits on certificate files, then on mail replies and the server's log, then
-the alerts about watched websites, and all come before any release. Renewal
+the alerts about watched websites, then the alert channels, and all come
+before any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists

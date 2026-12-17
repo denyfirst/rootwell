@@ -151,15 +151,16 @@ each a sealed vault record under an HMAC of its target, read strictly.
 
 The hourly loop checks each site not checked for six hours through the same
 checker, address rule, saved roots and limits as Website check (C103), and
-takes the same single slot and 5-second gap. It keeps the verdict, the first
-problem in a sentence of Rootwell's own chosen by the finding's code, and the
-served certificate's fingerprint and end; no name or other text a server sent
-is kept, and a name an older version kept is dropped (ADR 0100). A change is
-told through the alert channels (C117): another certificate than the one last
-told, or a problem not told yet. It counts as told only once a channel
-delivered it, or when none is set up; otherwise the next check says it again.
-The message holds the target, dates and Rootwell's sentences. The first check
-after watching tells nothing.
+takes the same single slot and 5-second gap; while it waits, a person does
+not take two turns in a row, so neither starves the other (ADR 0101). It
+keeps the verdict, the first problem in a sentence of Rootwell's own chosen
+by the finding's code, and the served certificate's fingerprint and end; no
+name or other text a server sent is kept, and a name an older version kept
+is dropped (ADR 0100). A change is told through the alert channels (C117):
+another certificate than the one last told, or a problem not told yet. It
+counts as told only once a channel delivered it, or when none is set up;
+otherwise the next check says it again. The message holds the target, dates
+and Rootwell's sentences. The first check after watching tells nothing.
 
 Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`,
 `TestEachChangeIsToldOnce`, `TestAChangeNotDeliveredIsToldAgain`,
@@ -169,24 +170,29 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
 `TestLinuxAWatchedChangeNotDeliveredIsSaidAgain`,
 `TestLinuxWatchedChangesGoThroughTheAlertService`,
+`TestPeopleAndWatchedChecksTakeTurns`,
+`TestLinuxAPersonCheckingWithoutPauseCannotStarveWatchedChecks`,
 `TestAWatchedSiteAlertHoldsOnlyRootwellsOwnWords`,
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
 
-## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092)
+## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101)
 
 `rootwelld serve` checks a minute after it starts and every hour, and sends
 an alert 30, 14 and 7 days before a saved certificate ends and on the day it
 ends, once per step and certificate, the nearest step only; a replaced
 certificate gets none. A step counts as sent only when a channel delivered
-it. All due certificates go in one message; text from a certificate loses
+it. All due certificates go in one message, which names at most ten of them
+and three places for each and counts the rest; text from a certificate loses
 its control, format, line and paragraph separator characters and is cut at
 200 characters.
 
 Telegram is reached only at `api.telegram.org:443`, over TLS against the
 public roots, with no environment proxy, no redirects and a time limit. Its
 errors are four fixed sentences: never the URL, which holds the token, nor
-Telegram's words. E-mail goes only over TLS, implicit or STARTTLS; a server
+Telegram's words. A message longer than 4000 UTF-16 units goes as at most ten
+marked parts, split at line ends, so none passes Telegram's limit. E-mail
+goes only over TLS, implicit or STARTTLS; a server
 without STARTTLS is left before anything is sent, and its certificate must
 verify for its name against the public roots or an authority saved in
 Certificates. Signing in is PLAIN over that TLS only. The server's address,
@@ -194,17 +200,20 @@ and every address its name resolves to, must pass `netpolicy.Reachable`, the
 rule Website check uses: loopback, link-local, metadata, multicast,
 documentation and reserved ranges are never dialled. Sender and recipients
 are bare addresses, at most ten; a line break in any setting or the subject
-is refused, the subject is MIME-encoded and the body quoted-printable, so no
-header can be added. Mail server text is never shown.
+is refused, the subject is cut at 250 characters, MIME-encoded and folded
+between its encoded words, and the body quoted-printable, so no header can
+be added and no line passes 998 octets. Mail server text is never shown.
 
 The settings and the secrets (mail password, bot token) are two sealed vault
 records, read strictly; reading the settings opens no secret, and no answer
 carries one. `GET /api/alerts` needs a signed-in session and the page header.
 `POST /api/alerts/email`, `/telegram` and `/remove` need the exact Origin, the
 header and a fresh code (C111): without it, 428 and nothing changes. A secret
-is kept only when the page asks to keep it and sends none; turning a channel
-off forgets its secret. `POST /api/alerts/test` needs a signed-in session,
-runs one at a time and at most one every ten seconds (429 with
+is kept only when the page asks to keep it and sends none, and the mail
+password only for the host, port, security and user it was given for;
+another one needs it typed again, and nothing changes. Turning a channel off
+forgets its secret. `POST /api/alerts/test` needs a signed-in session, runs
+one at a time, at most one every ten seconds and 20 in a UTC day (429 with
 `Retry-After`).
 
 Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
@@ -217,7 +226,11 @@ Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
 `TestEmailSettingsAreCheckedBeforeConnecting`,
 `TestTheSecretsAreKeptApartAndNeverShown`, `TestAlertRecordsAreReadStrictly`,
 `TestAlertsGoOutOnceAndRetryWhenNothingArrived`, `TestNoChannelSendsNothing`,
-`TestPlainTextStaysOnOneLine`,
+`TestPlainTextStaysOnOneLine`, `TestAKeptPasswordStaysWithItsServer`,
+`TestTelegramSplitsWhatIsTooLongForOneMessage`,
+`TestAMailSubjectIsFoldedAndBounded`,
+`TestOneMessageListsABoundedNumberOfCertificates`,
+`TestLinuxTestMessagesAreBoundedADay`,
 `TestLinuxAlertSettingsNeedAFreshCodeAndNeverShowSecrets`,
 `TestLinuxAlertInputIsRefused`,
 `TestLinuxATestNeedsAChannelAndWaitsBetweenTries`,

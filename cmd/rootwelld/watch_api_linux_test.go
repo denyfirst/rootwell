@@ -220,3 +220,61 @@ func TestLinuxWatchedChangesGoThroughTheAlertService(t *testing.T) {
 		t.Fatalf("the alert log: %+v %v", state.Log, err)
 	}
 }
+
+// A person who checks without pause cannot keep a watched check from its
+// turn: while it waits, people and watched checks take turns (ADR 0101).
+func TestLinuxAPersonCheckingWithoutPauseCannotStarveWatchedChecks(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": "shop.example"}); w.code != http.StatusCreated {
+		t.Fatalf("watch: %d", w.code)
+	}
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		return websitechain.Report{State: "verified", Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-01T00:00:00Z", Position: 1}}}, nil
+	}
+	// The gap waits on the real clock; the session stays young.
+	base, start := e.clock.now(), time.Now()
+	g.now = func() time.Time { return base.Add(time.Since(start)) }
+	stop := make(chan struct{})
+	turns := make(chan int, 1)
+	go func() {
+		taken := 0
+		for {
+			select {
+			case <-stop:
+				turns <- taken
+				return
+			default:
+			}
+			w := apiCall(g, "POST", "/api/website-check", `{"target":"website.example.org","confirm":true}`, cookie, "https://"+localHost, true)
+			switch w.Code {
+			case http.StatusOK:
+				taken++
+			case http.StatusTooManyRequests:
+			default:
+				t.Errorf("a person's check: %d %s", w.Code, w.Body)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := g.checkWatched(ctx)
+	close(stop)
+	taken := <-turns
+	if err != nil {
+		t.Fatalf("the watched check never got its turn: %v", err)
+	}
+	sites, _ := g.watches.List()
+	if len(sites) != 1 || sites[0].State != "verified" || taken == 0 {
+		t.Fatalf("watched %+v; the person took %d turns", sites, taken)
+	}
+	// Once the watched checks are done, nothing waits: a person may again
+	// take turn after turn.
+	g.mu.Lock()
+	waiting := g.websiteWaiting
+	g.mu.Unlock()
+	if waiting {
+		t.Fatal("a finished run still waits for the slot")
+	}
+}
