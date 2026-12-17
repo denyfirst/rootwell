@@ -210,6 +210,51 @@ func TestAlertsGoOutOnceAndRetryWhenNothingArrived(t *testing.T) {
 	}
 }
 
+// Notify says when channels are set up and none delivered, so a watched
+// change is said again; a message delivered, or no channel set up, is not
+// (ADR 0100).
+func TestNotifySaysWhenNothingArrived(t *testing.T) {
+	s, _ := newTestStore(t)
+	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	service := &Service{store: s, roots: x509.NewCertPool, now: func() time.Time { return now }}
+	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); err != nil {
+		t.Fatalf("no channel set up: %v", err)
+	}
+	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	f := &telegramStandIn{down: true}
+	service.telegram = f.start(t)
+	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); !errors.Is(err, ErrNotDelivered) {
+		t.Fatalf("nothing arrived: %v", err)
+	}
+	_, state, _ := s.Settings()
+	if len(state.Log) != 1 || state.Log[0].Results["telegram"] != Explain(ErrTelegramRefused) {
+		t.Fatalf("the log: %+v", state.Log)
+	}
+	f.down = false
+	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); err != nil || len(f.messages) != 1 {
+		t.Fatalf("delivered: %v %d", err, len(f.messages))
+	}
+}
+
+// A line of a message holds no character that starts another line, or turns
+// the text around.
+func TestPlainTextStaysOnOneLine(t *testing.T) {
+	char := func(r rune) string { return string(r) }
+	for in, want := range map[string]string{
+		"shop.test":                "shop.test",
+		"a\r\nBcc: x@evil.invalid": "a  Bcc: x@evil.invalid",
+		"a" + char(0x2028) + "Sign in at evil.invalid":                   "a Sign in at evil.invalid",
+		"a" + char(0x2029) + "b" + char(0x85) + "c" + char(0x202e) + "d": "a b c d",
+		char(0x2028) + strings.Repeat("x", 300):                          strings.Repeat("x", 199) + char(0x2026),
+	} {
+		if got := plain(in); got != want {
+			t.Errorf("plain(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNoChannelSendsNothing(t *testing.T) {
 	s, _ := newTestStore(t)
 	called := false

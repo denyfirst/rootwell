@@ -412,7 +412,10 @@ func TestIncompleteHandshakeStillShowsCertificatesAndRepeatsAreNamed(t *testing.
 		code   string
 		state  string
 	}{
-		{"client certificate required", &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAnyClientCert}, "handshake-incomplete", "verified"},
+		// In TLS 1.2 the server asks for a client certificate before the
+		// handshake finishes, so Rootwell cannot tell this from a server
+		// without the key: attention, never verified (ADR 0100).
+		{"client certificate required", &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAnyClientCert}, "handshake-incomplete", "attention"},
 		{"certificate sent twice", &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{repeated}}, "repeated", "attention"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,6 +426,50 @@ func TestIncompleteHandshakeStillShowsCertificatesAndRepeatsAreNamed(t *testing.
 			})
 			if err != nil || !r.Trusted || len(r.Presented) != 1 || r.Findings[len(r.Findings)-1].Code != tc.code || r.State != tc.state || len(srv.dialed) != 1 {
 				t.Fatalf("certificates not shown: %+v %v", r, err)
+			}
+		})
+	}
+}
+
+// A server that sends a copy of someone's public chain, but not with its key,
+// stops before the handshake finishes. It is never verified, whatever chain it
+// sent; a server that proves its key and then asks for a client certificate,
+// as TLS 1.3 does, still is.
+func TestAServerThatCannotProveItsKeyIsNeverVerified(t *testing.T) {
+	certificate, roots := tlsFixture(t)
+	_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := certificate
+	copied.PrivateKey = otherKey
+	for _, tc := range []struct {
+		name    string
+		config  *tls.Config
+		state   string
+		stopped bool
+	}{
+		{"a copied chain over TLS 1.3", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{copied}}, "attention", true},
+		{"a copied chain over TLS 1.2", &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, Certificates: []tls.Certificate{copied}}, "attention", true},
+		{"a client certificate asked for after TLS 1.3 proved the key", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAnyClientCert}, "verified", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newServer(t, func(_ int, conn net.Conn) error { _ = tls.Server(conn, tc.config).Handshake(); return nil })
+			r, err := probe(context.Background(), Target{"website.example.org", 443}, nil, func() bool { return true }, dependencies{
+				lookup: lookupOnly(t, "website.example.org", "10.0.0.5"), dial: srv.dial,
+				roots: func() (*x509.CertPool, error) { return roots, nil }, now: time.Now,
+			})
+			if err != nil || len(r.Presented) != 1 || r.State != tc.state {
+				t.Fatalf("the verdict: %+v %v", r, err)
+			}
+			stopped := false
+			for _, finding := range r.Findings {
+				if finding.Code == "handshake-incomplete" {
+					stopped = finding.Level == "attention" && r.TLS == ""
+				}
+			}
+			if stopped != tc.stopped || (!stopped && r.TLS != "TLS 1.3") {
+				t.Fatalf("the findings: %+v, TLS %q", r.Findings, r.TLS)
 			}
 		})
 	}

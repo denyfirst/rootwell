@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/pem"
 	"errors"
@@ -50,6 +51,9 @@ type gate struct {
 	alertLast    time.Time
 	watches      *watchstore.Store
 	alertSite    func(string) string
+	// notify tells a watched change through the alert channels: the alert
+	// service's Notify, which tests replace.
+	notify func(ctx context.Context, subject, text string) error
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS
@@ -86,6 +90,7 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, alertLink(linkHost(g.hosts, g.loopback)))
 	g.watches = watchstore.New(v)
 	g.alertSite = siteLink(linkHost(g.hosts, g.loopback))
+	g.notify = g.alerts.Notify
 	return g, nil
 }
 

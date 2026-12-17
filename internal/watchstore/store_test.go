@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,7 +73,7 @@ func TestASiteIsDueEverySixHours(t *testing.T) {
 	if due, _ := s.Due(now); len(due) != 2 {
 		t.Fatalf("new sites are due at once: %d", len(due))
 	}
-	if _, err := s.Record("a.example", Result{State: "verified", Leaf: "AA", LeafName: "a.example", NotAfter: "2027-01-01T00:00:00Z"}, now); err != nil {
+	if _, err := s.Record("a.example", Result{State: "verified", Leaf: "AA", NotAfter: "2027-01-01T00:00:00Z"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if due, _ := s.Due(now.Add(6*time.Hour - time.Minute)); len(due) != 1 || due[0].Target != "b.example" {
@@ -89,7 +90,7 @@ func TestEachChangeIsToldOnce(t *testing.T) {
 	if _, err := s.Add("shop.example"); err != nil {
 		t.Fatal(err)
 	}
-	good := Result{State: "verified", Leaf: "AA", LeafName: "shop.example", NotAfter: "2027-01-01T00:00:00Z"}
+	good := Result{State: "verified", Leaf: "AA", NotAfter: "2027-01-01T00:00:00Z"}
 	steps := []struct {
 		result  Result
 		newCert bool
@@ -97,7 +98,7 @@ func TestEachChangeIsToldOnce(t *testing.T) {
 		quiet   bool
 	}{
 		// The first check tells nothing, even a problem: the person just saw it.
-		{Result{State: "attention", Problem: "Expires soon", Leaf: "AA", LeafName: "shop.example", NotAfter: "2027-01-01T00:00:00Z"}, false, false, true},
+		{Result{State: "attention", Problem: "Expires soon", Leaf: "AA", NotAfter: "2027-01-01T00:00:00Z"}, false, false, true},
 		{good, false, false, true},
 		{good, false, false, true},
 		// Unreachable: told once, with the certificate last seen kept.
@@ -105,11 +106,11 @@ func TestEachChangeIsToldOnce(t *testing.T) {
 		{Result{State: "unreachable", Problem: "Nothing answers on port 443."}, false, false, true},
 		{good, false, false, true},
 		// Renewed and installed: told once.
-		{Result{State: "verified", Leaf: "BB", LeafName: "shop.example", NotAfter: "2027-06-01T00:00:00Z"}, true, false, false},
-		{Result{State: "verified", Leaf: "BB", LeafName: "shop.example", NotAfter: "2027-06-01T00:00:00Z"}, false, false, true},
+		{Result{State: "verified", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}, true, false, false},
+		{Result{State: "verified", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}, false, false, true},
 		// A broken chain on the same certificate: told once, then quiet.
-		{Result{State: "failed", Problem: "The chain is incomplete", Leaf: "BB", LeafName: "shop.example", NotAfter: "2027-06-01T00:00:00Z"}, false, true, false},
-		{Result{State: "failed", Problem: "The chain is incomplete", Leaf: "BB", LeafName: "shop.example", NotAfter: "2027-06-01T00:00:00Z"}, false, false, true},
+		{Result{State: "failed", Problem: "The chain is incomplete", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}, false, true, false},
+		{Result{State: "failed", Problem: "The chain is incomplete", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}, false, false, true},
 	}
 	for i, step := range steps {
 		now = now.Add(Every)
@@ -129,6 +130,10 @@ func TestEachChangeIsToldOnce(t *testing.T) {
 		if step.newCert && change.PreviousEnd != "2027-01-01T00:00:00Z" {
 			t.Fatalf("step %d: the previous end: %+v", i, change)
 		}
+		// A channel delivered it.
+		if err := s.Told("shop.example", change.Key); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sites, _ := s.List()
 	if sites[0].Leaf != "BB" || sites[0].State != "failed" || sites[0].Since == "" || sites[0].Problem != "The chain is incomplete" {
@@ -143,6 +148,99 @@ func TestEachChangeIsToldOnce(t *testing.T) {
 	}
 	if sites, _ := s.List(); len(sites) != 0 {
 		t.Fatal("a removed site came back")
+	}
+}
+
+// A change no channel delivered is said again at the next check, the same
+// way, until one does; then the site is quiet. Told marks only what the last
+// check found.
+func TestAChangeNotDeliveredIsToldAgain(t *testing.T) {
+	s, _ := newStore(t)
+	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	if _, err := s.Add("shop.example"); err != nil {
+		t.Fatal(err)
+	}
+	first := Result{State: "verified", Leaf: "AA", NotAfter: "2027-01-01T00:00:00Z"}
+	renewed := Result{State: "verified", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}
+	broken := Result{State: "failed", Problem: "The chain is incomplete.", Leaf: "BB", NotAfter: "2027-06-01T00:00:00Z"}
+	check := func(r Result) *Change {
+		t.Helper()
+		now = now.Add(Every)
+		change, err := s.Record("shop.example", r, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return change
+	}
+	if change := check(first); change != nil {
+		t.Fatalf("the first check told %+v", change)
+	}
+	for range 3 {
+		change := check(renewed)
+		if change == nil || !change.NewCertificate || change.NewProblem || change.PreviousEnd != "2027-01-01T00:00:00Z" || change.Site.NotAfter != "2027-06-01T00:00:00Z" {
+			t.Fatalf("a renewal not delivered: %+v", change)
+		}
+	}
+	// A key that is not what the last check found, or one for a site removed,
+	// marks nothing: the renewal is still said.
+	if err := s.Told("shop.example", "BB|failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Told("gone.example", "BB|verified"); err != nil {
+		t.Fatal(err)
+	}
+	change := check(renewed)
+	if change == nil || !change.NewCertificate {
+		t.Fatalf("a stale key marked the renewal told: %+v", change)
+	}
+	if err := s.Told("shop.example", change.Key); err != nil {
+		t.Fatal(err)
+	}
+	if change := check(renewed); change != nil {
+		t.Fatalf("a delivered renewal was told again: %+v", change)
+	}
+	for range 2 {
+		change = check(broken)
+		if change == nil || change.NewCertificate || !change.NewProblem || change.Site.Problem != "The chain is incomplete." {
+			t.Fatalf("a problem not delivered: %+v", change)
+		}
+	}
+	if err := s.Told("shop.example", change.Key); err != nil {
+		t.Fatal(err)
+	}
+	if change := check(broken); change != nil {
+		t.Fatalf("a delivered problem was told again: %+v", change)
+	}
+}
+
+// A record an older version wrote, with the name the site served, still opens;
+// the name is dropped and never written again.
+func TestAnOlderRecordWithTheServedNameStillOpens(t *testing.T) {
+	s, v := newStore(t)
+	old := `{"target":"shop.example","added_at":"2026-11-27T09:00:00Z","checked_at":"2026-11-27T15:00:00Z","state":"verified","leaf":"AA","leaf_name":"Sign in at https://evil.invalid","not_after":"2027-01-01T00:00:00Z","since":"2026-11-27T09:00:00Z","told":"AA|verified"}`
+	if err := v.Update(func(t *vault.Tx) error {
+		return t.Put(kind, v.Index(kind, "shop.example"), []byte(old))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := s.List()
+	if err != nil || len(sites) != 1 || sites[0].Leaf != "AA" || sites[0].Told != "AA|verified" {
+		t.Fatalf("an older record: %+v %v", sites, err)
+	}
+	if _, err := s.Record("shop.example", Result{State: "verified", Leaf: "AA", NotAfter: "2027-01-01T00:00:00Z"}, time.Date(2026, 11, 27, 21, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.View(func(t *vault.Tx) error {
+		plain, _, err := t.Get(kind, v.Index(kind, "shop.example"))
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(plain), "leaf_name") || strings.Contains(string(plain), "evil.invalid") {
+			return fmt.Errorf("the served name was written again: %s", plain)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
