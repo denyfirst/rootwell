@@ -22,6 +22,9 @@ export function checkContainerConfig(config) {
     requireBoundary(!service.environment || Object.keys(service.environment).length === 0, `${name}.environment`);
   }
   requireBoundary(server.network_mode === 'host', 'server.network_mode');
+  // On a stop, rootwelld rewrites its vault file without the pages routine
+  // writes freed; Docker waits this long before it kills (ADR 0103).
+  requireBoundary(server.stop_grace_period === '30s', 'server.stop_grace_period');
   requireBoundary(maintenance.network_mode === 'none', 'maintenance.network_mode');
   requireBoundary(sameTargets(server, ['/data', '/key']), 'server.volumes');
   // The server reads the instance key and never writes it.

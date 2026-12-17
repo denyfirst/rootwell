@@ -217,6 +217,9 @@ saves `rootwell-backup-<date and time>.db`. Rootwell keeps running.
   safe, apart from the code.
 - Make a new backup after changes you want to keep. Rootwell makes no
   automatic backups.
+- A backup keeps what the vault held when it was made: a key deleted in
+  Rootwell later is still in it. Rootwell's own file no longer holds the key
+  once the delete is done.
 
 The page hands out up to 64 MiB. For a larger vault, or without a browser,
 copy the vault file on the server with the service stopped; a copy made while

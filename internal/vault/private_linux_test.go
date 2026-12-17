@@ -103,3 +103,45 @@ func TestTheKeyFileIsPrivateAndNeverReplaced(t *testing.T) {
 		t.Fatal("a symlinked key file was accepted")
 	}
 }
+
+// A rewrite opens its copy, and so takes bbolt's lock, before the copy
+// replaces the vault: no other process opens the vault in between, and a
+// second rootwelld is still refused after it. The rewritten file keeps the
+// vault's mode.
+func TestLinuxARewriteKeepsTheVaultLockedAndPrivate(t *testing.T) {
+	key := testKey(t)
+	dir := privateDir(t)
+	s, err := Create(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	put(t, s, "certificate-key", "a", "a key deleted next")
+	before := fileInfo(t, dir)
+	if err := s.Update(func(tx *Tx) error { return tx.Delete("certificate-key", "a") }); err != nil {
+		t.Fatal(err)
+	}
+	after := fileInfo(t, dir)
+	if os.SameFile(before, after) {
+		t.Fatal("the delete did not rewrite the file, so this test sees nothing")
+	}
+	if after.Mode().Perm() != 0o600 {
+		t.Fatalf("the rewritten file's mode is %v", after.Mode())
+	}
+	if other, err := Open(dir, key); err == nil {
+		_ = other.Close()
+		t.Fatal("a second opener took the rewritten vault while it was open")
+	}
+	put(t, s, "certificate-key", "b", "written after the rewrite")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if got, _, err := get(r, "certificate-key", "b"); err != nil || got != "written after the rewrite" {
+		t.Fatalf("after a restart: %q %v", got, err)
+	}
+}

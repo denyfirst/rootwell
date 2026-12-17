@@ -230,6 +230,9 @@ func (s *Store) Due(now time.Time) ([]Site, error) {
 func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) {
 	var change *Change
 	err := s.v.Update(func(t *vault.Tx) error {
+		// A check's result is no secret: the result it replaces leaves the
+		// file at the next rewrite, not now (ADR 0103).
+		t.Routine()
 		site, err := s.read(t, s.v.Index(kind, target))
 		if errors.Is(err, ErrNotWatched) {
 			return nil
@@ -276,6 +279,7 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 // the change is left as it is.
 func (s *Store) Told(target, key string) error {
 	return s.v.Update(func(t *vault.Tx) error {
+		t.Routine()
 		site, err := s.read(t, s.v.Index(kind, target))
 		if errors.Is(err, ErrNotWatched) {
 			return nil

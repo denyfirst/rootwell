@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -37,10 +38,23 @@ var (
 	metaKey    = []byte("store")
 	kindName   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 	recordID   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	// The files a rewrite or a backup makes beside the vault while it works.
+	// One left by a process that was killed is removed at the next open.
+	leftover = regexp.MustCompile(`^rootwell\.db\.(compact|backup-[0-9a-f]{16})$`)
 )
+
+// rewriteName is the compacted copy a rewrite makes beside the vault.
+const rewriteName = dbName + ".compact"
 
 // Store is an open vault. Its methods are safe for concurrent use; bbolt
 // serialises writers and lets readers run beside them.
+//
+// bbolt never overwrites a page in place: a write puts the records it
+// changes on new pages and frees the old ones, which keep their bytes until
+// they are reused. So a record removed or replaced would stay in the file,
+// still sealed under the instance key, for anyone holding the key and a copy
+// of the file. The store rewrites the file with its live records only when a
+// write removed or replaced one, on every open, and on Close (ADR 0103).
 type Store struct {
 	mu       sync.RWMutex
 	closed   bool
@@ -50,6 +64,11 @@ type Store struct {
 	wrap     cipher.AEAD
 	indexKey []byte
 	codeKey  []byte
+	// left says a routine write freed pages since the last rewrite; owed
+	// says a rewrite that was due could not be made, so the next write
+	// tries again.
+	left atomic.Bool
+	owed atomic.Bool
 }
 
 type storeMeta struct {
@@ -114,29 +133,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	case !create && (statErr != nil || !before.Mode().IsRegular()):
 		return nil, ErrRefused
 	}
-	s.db, err = bolt.Open(dbName, 0o600, &bolt.Options{Timeout: time.Second, MaxSize: 512 << 20,
-		OpenFile: func(_ string, flags int, mode os.FileMode) (*os.File, error) {
-			// The root keeps the file inside the pinned directory; also refuse a
-			// symlink or an entry swapped since it was checked.
-			if create {
-				flags |= os.O_EXCL
-			} else {
-				flags &^= os.O_CREATE
-			}
-			f, err := root.OpenFile(dbName, flags, mode)
-			if err != nil {
-				return nil, err
-			}
-			now, nowErr := root.Lstat(dbName)
-			actual, actualErr := f.Stat()
-			if nowErr != nil || actualErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, actual) ||
-				(!create && !os.SameFile(before, actual)) {
-				_ = f.Close()
-				return nil, ErrRefused
-			}
-			return f, nil
-		}})
-	if err != nil {
+	if s.db, err = s.openFile(dbName, before, create); err != nil {
 		return nil, ErrRefused
 	}
 	if create {
@@ -170,19 +167,89 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 			return putMeta(b, storeMeta{Version: metaVersion, Instance: s.instance, Check: check, Generation: 1})
 		})
 	} else {
-		err = s.db.View(func(tx *bolt.Tx) error {
-			m, err := readMeta(tx)
-			if err != nil || !hmac.Equal(m.Check, check) {
-				return ErrRefused
-			}
-			return nil
-		})
+		err = s.verify(s.db)
 	}
 	if err != nil {
 		return nil, ErrRefused
 	}
+	if !create {
+		// bbolt holds the file's lock now, so no other process is working
+		// beside it: what a killed rewrite or backup left goes, and the file
+		// is rewritten in case the last process stopped before it could.
+		s.sweep()
+		s.mu.Lock()
+		if s.rewrite() != nil {
+			s.owed.Store(true)
+		}
+		closed := s.closed
+		s.mu.Unlock()
+		if closed {
+			// Only where the vault is closed to be rewritten: it did not open
+			// again, and the store has already let go of it.
+			ok = true
+			return nil, ErrRefused
+		}
+	}
 	ok = true
 	return s, nil
+}
+
+// openFile opens the bbolt file name in the vault's directory. The root keeps
+// it inside the pinned directory; a symlink, or an entry swapped since before
+// was read, is refused. bbolt takes the file's lock, so a second process
+// waits a second and is refused.
+func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB, error) {
+	return bolt.Open(name, 0o600, &bolt.Options{Timeout: time.Second, MaxSize: 512 << 20,
+		OpenFile: func(_ string, flags int, mode os.FileMode) (*os.File, error) {
+			if create {
+				flags |= os.O_EXCL
+			} else {
+				flags &^= os.O_CREATE
+			}
+			f, err := s.root.OpenFile(name, flags, mode)
+			if err != nil {
+				return nil, err
+			}
+			now, nowErr := s.root.Lstat(name)
+			actual, actualErr := f.Stat()
+			if nowErr != nil || actualErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, actual) ||
+				(!create && !os.SameFile(before, actual)) {
+				_ = f.Close()
+				return nil, ErrRefused
+			}
+			return f, nil
+		}})
+}
+
+// verify checks that db is this vault and opens with its key.
+func (s *Store) verify(db *bolt.DB) error {
+	check := s.check()
+	return db.View(func(tx *bolt.Tx) error {
+		m, err := readMeta(tx)
+		if err != nil || m.Instance != s.instance || !hmac.Equal(m.Check, check) {
+			return ErrRefused
+		}
+		return nil
+	})
+}
+
+// sweep removes what a rewrite or a backup left beside the vault when its
+// process was killed: each is a whole copy of the vault.
+func (s *Store) sweep() {
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if leftover.MatchString(entry.Name()) {
+			_ = s.root.Remove(entry.Name())
+		}
+	}
 }
 
 // deriveKeys makes each purpose's key from the instance key, salted by the
@@ -260,15 +327,24 @@ func strictDecode(data []byte, v any, limit int) error {
 	return nil
 }
 
-// Close closes the database; later calls refuse.
+// Close closes the database; later calls refuse. If a write since the last
+// rewrite freed pages, the file is rewritten first, so a copy of the closed
+// vault holds its live records only; Close reports a rewrite that failed,
+// and the vault is closed either way.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil
 	}
+	var err error
+	if s.left.Load() || s.owed.Load() {
+		err = s.rewrite()
+	}
 	s.closed = true
-	err := s.db.Close()
+	if closeErr := s.db.Close(); err == nil {
+		err = closeErr
+	}
 	if rootErr := s.root.Close(); err == nil {
 		err = rootErr
 	}
@@ -290,7 +366,18 @@ type Tx struct {
 	s        *Store
 	tx       *bolt.Tx
 	writable bool
+	// removed says the transaction deleted or replaced a record; routine
+	// says what it replaced may wait for a later rewrite.
+	removed bool
+	routine bool
 }
+
+// Routine marks a write whose replaced records hold nothing that must leave
+// the file at once, such as the result of a scheduled check: they are taken
+// out at the next rewrite instead, at the latest when the vault closes or
+// opens. Every other write that deletes or replaces a record has the file
+// rewritten before Update returns.
+func (t *Tx) Routine() { t.routine = true }
 
 // View runs fn in a read-only transaction.
 func (s *Store) View(fn func(*Tx) error) error {
@@ -304,23 +391,50 @@ func (s *Store) View(fn func(*Tx) error) error {
 
 // Update runs fn in one write transaction and counts one generation. Nothing
 // fn wrote is kept unless it returns nil.
+//
+// When fn deleted or replaced a record, and did not call Routine, the file
+// is rewritten with its live records only before Update returns, so what
+// was removed is gone from it. If the rewrite cannot be made, such as on a
+// full disk, the change stays made and the next write, Close or open tries
+// again.
 func (s *Store) Update(fn func(*Tx) error) error {
+	t, err := s.update(fn)
+	if err != nil {
+		return err
+	}
+	switch {
+	case t.removed && !t.routine, s.owed.Load():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.closed && s.rewrite() != nil {
+			s.owed.Store(true)
+		}
+	case t.removed:
+		s.left.Store(true)
+	}
+	return nil
+}
+
+func (s *Store) update(fn func(*Tx) error) (*Tx, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
-		return ErrRefused
+		return nil, ErrRefused
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	t := &Tx{s: s, writable: true}
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		m, err := readMeta(tx)
 		if err != nil {
 			return err
 		}
-		if err := fn(&Tx{s: s, tx: tx, writable: true}); err != nil {
+		*t = Tx{s: s, tx: tx, writable: true}
+		if err := fn(t); err != nil {
 			return err
 		}
 		m.Generation++
 		return putMeta(tx.Bucket(metaBucket), m)
 	})
+	return t, err
 }
 
 // Generation counts the write transactions the vault has committed.
@@ -349,6 +463,7 @@ func (t *Tx) Put(kind, id string, plaintext []byte) error {
 			return ErrRefused
 		}
 		revision = r.Revision + 1
+		t.removed = true
 	}
 	var dataKey [32]byte
 	if _, err := rand.Read(dataKey[:]); err != nil {
@@ -420,10 +535,14 @@ func (t *Tx) Delete(kind, id string) error {
 		return ErrRefused
 	}
 	b := t.tx.Bucket([]byte("records/" + kind))
-	if b == nil {
+	if b == nil || b.Get([]byte(id)) == nil {
 		return nil
 	}
-	return b.Delete([]byte(id))
+	if err := b.Delete([]byte(id)); err != nil {
+		return err
+	}
+	t.removed = true
+	return nil
 }
 
 // IDs lists a kind's record IDs in byte order.
@@ -475,10 +594,10 @@ func (s *Store) adoptSealedKeys(m storeMeta) error {
 // their digests. After it commits, the old key opens nothing in this file; a
 // copy made before still opens with the old key only (audit RW-04).
 //
-// Every record gets a new data key, not only a new wrapping. bbolt keeps the
-// pages it replaced until they are reused, so call Compact once the vault is
-// closed: until then, freed pages of the file still hold records under the
-// old key.
+// Every record gets a new data key, not only a new wrapping. The pages the
+// transaction freed held every record under the old key, so the file is
+// rewritten with its live records only right after; if that fails, Close
+// and the next open try again, and Compact reports it.
 func (s *Store) Rotate(newKey []byte) error {
 	if len(newKey) != KeySize {
 		return ErrRefused
@@ -549,6 +668,9 @@ func (s *Store) Rotate(newKey []byte) error {
 		return ErrRefused
 	}
 	s.wrap = next
+	if s.rewrite() != nil {
+		s.owed.Store(true)
+	}
 	return nil
 }
 
@@ -637,34 +759,99 @@ func (s *Store) compactInto(name string) error {
 	return nil
 }
 
+// rewrite replaces the vault file with a compacted copy of its live records,
+// so no page of it keeps a record that was removed or replaced. s.mu must be
+// held for writing. If the copy cannot be made, the vault stays as it was.
+//
+// On Linux the copy is opened, so it holds bbolt's lock, before it is renamed
+// over the vault: no other process can open the vault in between, and the
+// old file goes when its last handle closes. Elsewhere a file in use cannot
+// be renamed over, so the vault is closed first and opened again.
+func (s *Store) rewrite() error {
+	if err := s.compactInto(rewriteName); err != nil {
+		return err
+	}
+	if !renameOverOpen {
+		return s.reopenRewritten()
+	}
+	before, err := s.root.Lstat(rewriteName)
+	var next *bolt.DB
+	if err == nil {
+		next, err = s.openFile(rewriteName, before, false)
+	}
+	if err == nil {
+		if err = s.verify(next); err == nil {
+			err = s.root.Rename(rewriteName, dbName)
+		}
+		if err != nil {
+			_ = next.Close()
+		}
+	}
+	if err != nil {
+		_ = s.root.Remove(rewriteName)
+		return ErrRefused
+	}
+	_ = syncDirectory(s.root.Name())
+	_ = s.db.Close()
+	s.db = next
+	s.left.Store(false)
+	s.owed.Store(false)
+	return nil
+}
+
+// reopenRewritten puts the compacted copy in place where an open file cannot
+// be renamed over. If the vault does not open again, the store closes.
+func (s *Store) reopenRewritten() error {
+	closeErr := s.db.Close()
+	renameErr := s.root.Rename(rewriteName, dbName)
+	_ = s.root.Remove(rewriteName)
+	before, err := s.root.Lstat(dbName)
+	var db *bolt.DB
+	if err == nil {
+		db, err = s.openFile(dbName, before, false)
+	}
+	if err == nil {
+		if err = s.verify(db); err != nil {
+			_ = db.Close()
+		}
+	}
+	if err != nil {
+		s.closed = true
+		_ = s.root.Close()
+		return ErrRefused
+	}
+	s.db = db
+	if closeErr != nil || renameErr != nil {
+		return ErrRefused
+	}
+	s.left.Store(false)
+	s.owed.Store(false)
+	return nil
+}
+
 // compact rewrites the vault file with its live records only, and closes the
 // store: freed pages, such as those a rotation or a delete left, are gone.
 func (s *Store) compact() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return ErrRefused
 	}
-	const name = dbName + ".compact"
-	err := s.compactInto(name)
-	s.closed = true
-	closeErr := s.db.Close()
-	if err == nil && closeErr == nil {
-		if err = s.root.Rename(name, dbName); err == nil {
-			_ = syncDirectory(s.root.Name())
-		}
+	err := s.rewrite()
+	if err != nil {
+		s.owed.Store(true)
 	}
-	_ = s.root.Remove(name)
-	_ = s.root.Close()
-	if err != nil || closeErr != nil {
-		return ErrRefused
+	s.mu.Unlock()
+	if closeErr := s.Close(); err == nil {
+		err = closeErr
 	}
-	return nil
+	return err
 }
 
 // Compact rewrites the vault in dir with its live records only, with the
-// service stopped. After a rotation it takes away the pages that still held
-// records under the old key.
+// service stopped, and reports whether it could. Open already tries the same
+// rewrite; after a rotation, this is how the command learns that no page
+// holding a record under the old key is left.
 func Compact(dir string, key []byte) error {
 	s, err := Open(dir, key)
 	if err != nil {

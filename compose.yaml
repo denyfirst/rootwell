@@ -29,6 +29,10 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # On stop, rootwelld lets requests finish for five seconds, then rewrites
+    # its vault file without the pages routine writes freed (ADR 0103). Docker
+    # kills after this long; a killed rewrite leaves the vault as it was.
+    stop_grace_period: 30s
     restart: "no"
 
   maintenance:

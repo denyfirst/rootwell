@@ -9,7 +9,8 @@ const restricted = {
 };
 const valid = {
   services: {
-    rootwell: { ...restricted, network_mode: 'host', volumes: [{ target: '/data' }, { target: '/key', read_only: true }],
+    rootwell: { ...restricted, network_mode: 'host', stop_grace_period: '30s',
+      volumes: [{ target: '/data' }, { target: '/key', read_only: true }],
       logging: { driver: 'local', options: { 'max-size': '10m', 'max-file': '3' } } },
     maintenance: { ...restricted, network_mode: 'none',
       volumes: [{ target: '/data' }, { target: '/key' }, { target: '/backup', read_only: true }],
@@ -63,6 +64,13 @@ const keyless = structuredClone(valid);
 keyless.services.rootwell.volumes = [{ target: '/data' }];
 assert.throws(() => checkContainerConfig(keyless), /server\.volumes/);
 
+// A stop Docker kills after its default ten seconds may cut the vault's
+// rewrite short, so the grace the compose files give is kept (ADR 0103).
+for (const grace of [undefined, null, '10s', '0s', 30, '']) {
+  const hurried = structuredClone(valid);
+  hurried.services.rootwell.stop_grace_period = grace;
+  assert.throws(() => checkContainerConfig(hurried), /server\.stop_grace_period/, JSON.stringify(grace));
+}
 // Availability sabotage: omit the data volume so a restart loses the instance.
 const ephemeral = structuredClone(valid);
 ephemeral.services.rootwell.volumes = [];

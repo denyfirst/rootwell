@@ -920,7 +920,11 @@
   function askDelete() {
     if (!open) return;
     deleteTarget = open;
-    deleteText.textContent = nameOf(deleteTarget) + (deleteTarget.has_private_key ? " and its saved key leave" : " leaves") + " Rootwell. Servers that use it are not changed.";
+    // Rootwell's own file is rewritten without them at once; a backup made
+    // before is a copy Rootwell cannot reach (ADR 0103).
+    deleteText.textContent = nameOf(deleteTarget) + (deleteTarget.has_private_key
+      ? " and its saved key leave Rootwell. Servers that use it are not changed. Backups made before still hold the key."
+      : " leaves Rootwell. Servers that use it are not changed.");
     deleteDialog.hidden = false;
     deleteScrim.hidden = false;
     deleteGo.focus();
@@ -1057,7 +1061,7 @@
 
   function askCancel(q) {
     cancelTarget = q;
-    $("cancel-text").textContent = "The request for " + requestName(q) + " and its new key leave Rootwell. A certificate made from this request will then have no key.";
+    $("cancel-text").textContent = "The request for " + requestName(q) + " and its new key leave Rootwell. A certificate made from this request will then have no key. Backups made before still hold the key.";
     cancelDialog.hidden = false;
     cancelScrim.hidden = false;
     cancelGo.focus();

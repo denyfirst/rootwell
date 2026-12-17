@@ -26,7 +26,8 @@ time, the sign-in limits first, then the install lines and the release
 checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
 limits on certificate files, then on mail replies and the server's log, then
 the alerts about watched websites, then the alert channels and the mail
-server's authority, and all come before any release. Renewal
+server's authority, then what the vault file keeps after a removal, and all
+come before any release. Renewal
 through ACME and delivery to servers come after the first one.
 
 ## What exists
@@ -85,6 +86,10 @@ through ACME and delivery to servers come after the first one.
   vault. `rootwelld init` shows its recovery code once. The account's
   password only signs in; it unlocks no data.
 - A private key is opened only for a download; listing never opens one.
+- What the owner deletes or replaces, such as a key, a password or the mail
+  password, is gone from `rootwell.db` when the page says it is done: the
+  vault rewrites its file without it. Backups and copies made before keep
+  what they held (ADR 0103).
 - The list holds up to 500 certificates, with no limit on how often it
   changes.
 - What a user can do:
