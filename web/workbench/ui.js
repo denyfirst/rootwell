@@ -368,6 +368,7 @@
       case "input-too-large": return name + " is too large.";
       case "certificate-request": return name + " is a certificate request, not a certificate. Send it to your certificate provider.";
       case "damaged-certificate": return name + " holds a damaged certificate.";
+      case "key-too-large": return name + " holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads.";
       case "several-keys": return name + " holds more than one private key. Keep one key per file.";
       case "certificate-count-limit": return name + " holds more than 64 certificates.";
       case "p7b-unsupported": return name + " is a P7B file that holds more than certificates. Rootwell reads P7B files that hold certificates only.";

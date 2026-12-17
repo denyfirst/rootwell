@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
 	"github.com/denyfirst/rootwell/internal/certificatepair"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/pfxcreate"
@@ -555,7 +555,7 @@ After installing, reload the server and check the site with Website check.
 func intermediates(issuers [][]byte) [][]byte {
 	var out [][]byte
 	for _, der := range issuers {
-		c, err := x509.ParseCertificate(der)
+		c, err := certinspect.ParseDER(der)
 		if err != nil || (bytes.Equal(c.RawIssuer, c.RawSubject) && c.CheckSignatureFrom(c) == nil) {
 			continue
 		}

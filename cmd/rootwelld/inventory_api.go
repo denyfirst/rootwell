@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 )
@@ -571,7 +571,7 @@ type chainLink struct {
 // (ADR 0096).
 func certificateFacts(r publicinventory.Record) (ips []string, keyType string, chain []chainLink, authority bool) {
 	ips, chain = []string{}, []chainLink{}
-	c, err := x509.ParseCertificate(r.DER)
+	c, err := certinspect.ParseDER(r.DER)
 	if err != nil {
 		return ips, "", chain, false
 	}
@@ -581,7 +581,7 @@ func certificateFacts(r publicinventory.Record) (ips []string, keyType string, c
 	}
 	keyType = certstore.KeyType(c.PublicKey)
 	for _, der := range r.IssuerDER {
-		issuer, err := x509.ParseCertificate(der)
+		issuer, err := certinspect.ParseDER(der)
 		if err != nil {
 			break
 		}

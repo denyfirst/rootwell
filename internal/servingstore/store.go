@@ -19,6 +19,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/servecert"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
@@ -93,11 +94,11 @@ func open(r record) (Serving, error) {
 	if err != nil {
 		return Serving{}, ErrUnavailable
 	}
-	authority, err := x509.ParseCertificate(r.Authority)
+	authority, err := certinspect.ParseDER(r.Authority)
 	if err != nil || !authority.IsCA {
 		return Serving{}, ErrUnavailable
 	}
-	leaf, err := x509.ParseCertificate(r.Certificate)
+	leaf, err := certinspect.ParseDER(r.Certificate)
 	if err != nil || leaf.CheckSignatureFrom(authority) != nil {
 		return Serving{}, ErrUnavailable
 	}

@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/denyfirst/rootwell/internal/certinspect"
 )
 
 // ErrRefused hides why a name or certificate was refused.
@@ -138,7 +140,7 @@ func NewAuthority(names Names, now time.Time) (Authority, error) {
 	if err != nil {
 		return Authority{}, ErrRefused
 	}
-	certificate, err := x509.ParseCertificate(der)
+	certificate, err := certinspect.ParseDER(der)
 	if err != nil {
 		return Authority{}, ErrRefused
 	}
@@ -193,7 +195,7 @@ func (a Authority) Issue(names Names, now time.Time) (*x509.Certificate, *ecdsa.
 	if err != nil {
 		return nil, nil, ErrRefused
 	}
-	certificate, err := x509.ParseCertificate(der)
+	certificate, err := certinspect.ParseDER(der)
 	if err != nil {
 		return nil, nil, ErrRefused
 	}

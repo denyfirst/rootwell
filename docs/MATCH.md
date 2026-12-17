@@ -20,7 +20,8 @@ variables.
 - private key: unencrypted PKCS#8, PKCS#1 RSA, or SEC1 ECDSA in strict PEM or
   DER; maximum 64 KiB;
 - PKCS#8 algorithms: RSA, ECDSA, and Ed25519;
-- maximum private-key size: 16,384 bits.
+- maximum RSA key size, in the key and in the certificate: 8,192 bits
+  (ADR 0098).
 
 Extensions do not choose the parser. Extra blocks, trailing bytes or fields,
 PEM headers, malformed keys, unknown algorithms, and encrypted keys are rejected.

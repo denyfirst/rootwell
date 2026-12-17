@@ -28,7 +28,48 @@ var (
 	ErrInvalidCertificate = errors.New("certificate is invalid")
 	ErrTrailingData       = errors.New("certificate contains trailing data")
 	ErrResourceLimit      = errors.New("certificate metadata exceeds limit")
+	// ErrKeyTooLarge says the certificate's RSA key is larger than
+	// limits.MaxRSAKeyBits.
+	ErrKeyTooLarge = errors.New("certificate RSA key exceeds size limit")
 )
+
+// ParseDER reads one DER certificate. Rootwell's code reads every certificate
+// here, and nowhere else (an architecture test holds that), so none whose RSA
+// key is larger than limits.MaxRSAKeyBits reaches a signature check. A TLS
+// handshake reads a server's certificates itself, and Go's TLS refuses an RSA
+// key over the same 8,192 bits.
+func ParseDER(der []byte) (*x509.Certificate, error) {
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	if !keyFits(certificate.PublicKey) {
+		return nil, ErrKeyTooLarge
+	}
+	return certificate, nil
+}
+
+// ParseRequestDER reads one DER certificate request with the same key limit,
+// before its signature is checked.
+func ParseRequestDER(der []byte) (*x509.CertificateRequest, error) {
+	request, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		return nil, err
+	}
+	if !keyFits(request.PublicKey) {
+		return nil, ErrKeyTooLarge
+	}
+	return request, nil
+}
+
+// keyFits bounds the only public keys whose size a file chooses: RSA. The
+// curves are fixed, and no signature is checked with any other kind.
+func keyFits(key any) bool {
+	if k, ok := key.(*rsa.PublicKey); ok {
+		return k != nil && k.N != nil && k.N.BitLen() <= limits.MaxRSAKeyBits
+	}
+	return true
+}
 
 // Encoding identifies the container used by the parsed certificate.
 type Encoding string
@@ -109,7 +150,10 @@ func Parse(input []byte) (*x509.Certificate, Encoding, error) {
 		return nil, "", ErrTrailingData
 	}
 
-	certificate, err := x509.ParseCertificate(der)
+	certificate, err := ParseDER(der)
+	if errors.Is(err, ErrKeyTooLarge) {
+		return nil, "", ErrKeyTooLarge
+	}
 	if err != nil {
 		return nil, "", ErrInvalidCertificate
 	}

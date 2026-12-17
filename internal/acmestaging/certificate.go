@@ -67,7 +67,7 @@ func certificateOrder(parent context.Context, permit func() bool, deps dependenc
 		return bad()
 	}
 	accountPublic, err := x509.MarshalPKIXPublicKey(signer.Public())
-	request, parseErr := x509.ParseCertificateRequest(csr)
+	request, parseErr := certinspect.ParseRequestDER(csr)
 	if err != nil || parseErr != nil || bytes.Equal(accountPublic, request.RawSubjectPublicKeyInfo) {
 		return bad()
 	}

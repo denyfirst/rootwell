@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/alerts"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 )
 
 // testGap is the least time between two test messages; one runs at a time.
@@ -200,7 +201,7 @@ func (g *gate) alertCertificates() ([]alerts.Certificate, error) {
 			continue
 		}
 		name := ""
-		if c, err := x509.ParseCertificate(r.DER); err == nil {
+		if c, err := certinspect.ParseDER(r.DER); err == nil {
 			name = c.Subject.CommonName
 			if name == "" && len(c.DNSNames) > 0 {
 				name = c.DNSNames[0]

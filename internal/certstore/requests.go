@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
@@ -134,7 +135,7 @@ func parseRequest(csr []byte) (*x509.CertificateRequest, error) {
 	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, ErrUnavailable
 	}
-	parsed, err := x509.ParseCertificateRequest(block.Bytes)
+	parsed, err := certinspect.ParseRequestDER(block.Bytes)
 	if err != nil || parsed.CheckSignature() != nil {
 		return nil, ErrUnavailable
 	}
@@ -319,7 +320,7 @@ func (s *Store) DeleteRequest(expected uint64, publicFingerprint string) (uint64
 // a GOST or SM2 key, has no request here: Rootwell never made such a key, and
 // it is saved as it always was.
 func (s *Store) waitingFor(t *vault.Tx, der []byte) (requestRecord, string, bool, error) {
-	certificate, err := x509.ParseCertificate(der)
+	certificate, err := certinspect.ParseDER(der)
 	if err != nil {
 		return requestRecord{}, "", false, nil
 	}
@@ -341,7 +342,7 @@ func (s *Store) waitingFor(t *vault.Tx, der []byte) (requestRecord, string, bool
 // names lists what a certificate works for: its DNS names and IP addresses.
 // An authority, or a certificate that cannot be read, works for nothing here.
 func names(der []byte) []string {
-	c, err := x509.ParseCertificate(der)
+	c, err := certinspect.ParseDER(der)
 	if err != nil || c.IsCA {
 		return nil
 	}

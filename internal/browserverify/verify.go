@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certverify"
 	"github.com/denyfirst/rootwell/internal/limits"
 	"github.com/denyfirst/rootwell/internal/publicbundle"
@@ -112,7 +113,7 @@ func SimpleWithRootPin(sources [][]byte, trust []byte, hostname string, now time
 			if metadataBytes > limits.MaxMetadataTextBytes {
 				return failure("input-too-large")
 			}
-			certificate, err := x509.ParseCertificate(entry.DER)
+			certificate, err := certinspect.ParseDER(entry.DER)
 			if err != nil {
 				return failure("invalid-public-source")
 			}

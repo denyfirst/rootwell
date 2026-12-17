@@ -1,10 +1,10 @@
 package main
 
 import (
-	"crypto/x509"
 	"net/http"
 	"slices"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/csrworkbench"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
@@ -144,7 +144,7 @@ func (g *gate) requestParams(w http.ResponseWriter, input requestInput) (csrwork
 		inventoryError(w, certstore.ErrReplaced)
 		return csrworkbench.Params{}, false
 	}
-	c, err := x509.ParseCertificate(records[i].DER)
+	c, err := certinspect.ParseDER(records[i].DER)
 	if err != nil || c.IsCA || len(c.DNSNames)+len(c.IPAddresses) == 0 {
 		inventoryError(w, certstore.ErrCannotReplace)
 		return csrworkbench.Params{}, false

@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/limits"
 	"github.com/denyfirst/rootwell/internal/publicbundle"
 )
@@ -76,7 +77,7 @@ func Process(inputs [][]byte) string {
 			if metadataBytes > limits.MaxMetadataTextBytes {
 				return failure("invalid-public-collection")
 			}
-			certificate, parseError := x509.ParseCertificate(entry.DER)
+			certificate, parseError := certinspect.ParseDER(entry.DER)
 			if parseError != nil {
 				return failure("invalid-public-collection")
 			}

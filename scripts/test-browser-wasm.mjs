@@ -355,7 +355,7 @@ assert.equal(invalidBundleRequest.error, "invalid-browser-request");
   assert.equal(read(bytes("old_key")).result.key_old_style, true);
   assert.equal(read(bytes("locked_key")).result.key_locked, true);
   for (const [input, code] of [[new TextEncoder().encode("hello\n"), "unreadable"], [bytes("csr"), "certificate-request"],
-    [new Uint8Array(0), "empty-input"], ["not bytes", "unreadable"]]) {
+    [bytes("large_key"), "key-too-large"], [new Uint8Array(0), "empty-input"], ["not bytes", "unreadable"]]) {
     const answer = read(input);
     assert.equal(answer.ok, false);
     assert.equal(answer.error, code);

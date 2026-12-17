@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/denyfirst/rootwell/internal/acmeorder"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/csrworkbench"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 )
@@ -69,7 +70,7 @@ func Check(private, csr []byte, names []string) (csrworkbench.Summary, error) {
 	if err != nil || summary.InputFormat != "der" || !slices.Equal(summary.DNSNames, names) || len(summary.IPAddresses) != 0 {
 		return bad()
 	}
-	r, err := x509.ParseCertificateRequest(csr)
+	r, err := certinspect.ParseRequestDER(csr)
 	public, pubErr := x509.MarshalPKIXPublicKey(key.Public())
 	if err != nil || pubErr != nil || !bytes.Equal(public, r.RawSubjectPublicKeyInfo) || r.Subject.String() != "" || r.SignatureAlgorithm != x509.ECDSAWithSHA256 {
 		return bad()

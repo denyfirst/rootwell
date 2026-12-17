@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/publicbundle"
 )
 
@@ -37,7 +38,7 @@ func singlePublic(input []byte) (*x509.Certificate, string, error) {
 	if err != nil || len(entries) != 1 || len(entries[0].DER) > maxDERBytes {
 		return nil, "", errors.New("single public certificate required")
 	}
-	cert, err := x509.ParseCertificate(entries[0].DER)
+	cert, err := certinspect.ParseDER(entries[0].DER)
 	if err != nil {
 		return nil, "", errors.New("single public certificate required")
 	}

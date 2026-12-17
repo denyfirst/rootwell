@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 	"github.com/denyfirst/rootwell/internal/websitechain"
 	"github.com/denyfirst/rootwell/internal/websiteprobe"
@@ -189,7 +190,7 @@ func (g *gate) savedRoots() []*x509.Certificate {
 				continue
 			}
 			seen[string(der)] = true
-			c, err := x509.ParseCertificate(der)
+			c, err := certinspect.ParseDER(der)
 			if err == nil && websitechain.SavedRoot(c) {
 				roots = append(roots, c)
 			}

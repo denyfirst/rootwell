@@ -1,9 +1,10 @@
 package renewalpolicy
 
 import (
-	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
+
+	"github.com/denyfirst/rootwell/internal/certinspect"
 )
 
 // CertificateID is RFC 9773's public identifier, not issuer trust or ownership.
@@ -13,7 +14,7 @@ func CertificateID(der []byte) (string, error) {
 	if len(der) == 0 || len(der) > 64<<10 {
 		return "", ErrInvalid
 	}
-	cert, err := x509.ParseCertificate(der)
+	cert, err := certinspect.ParseDER(der)
 	if err != nil || cert.IsCA || len(cert.AuthorityKeyId) == 0 || len(cert.AuthorityKeyId) > 64 || cert.SerialNumber == nil || cert.SerialNumber.Sign() <= 0 || cert.SerialNumber.BitLen() > 160 {
 		return "", ErrInvalid
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 )
@@ -115,7 +116,7 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 	certs := make([]*x509.Certificate, len(records))
 	var candidates, matching []publicinventory.Record
 	for i, r := range records {
-		certs[i], err = x509.ParseCertificate(r.DER)
+		certs[i], err = certinspect.ParseDER(r.DER)
 		if err != nil {
 			return publicinventory.Record{}, nil, ErrInvalid
 		}
@@ -132,6 +133,7 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 	if len(candidates) == 0 {
 		candidates = records
 	}
+	signed := newSignatures(certs)
 	if selected == "" {
 		choices := candidates
 		if len(matching) != 0 {
@@ -152,7 +154,7 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 					refusal = ErrAuthorityKey
 					continue
 				}
-				_, err := assemble(records, certs, i)
+				_, err := assemble(records, signed, i)
 				if err == nil {
 					savable = append(savable, choice)
 				} else if !errors.Is(err, ErrSeparate) {
@@ -173,12 +175,38 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 	if len(key) != 0 && certs[index].IsCA {
 		return publicinventory.Record{}, nil, ErrAuthorityKey
 	}
-	r, err := assemble(records, certs, index)
+	r, err := assemble(records, signed, index)
 	if err != nil {
 		return publicinventory.Record{}, nil, err
 	}
 	ok = true
 	return r, canonical, nil
+}
+
+// signatures checks whether one certificate of a file signed another, each
+// pair once: offering every choice assembles the same pairs again, and a file
+// of MaxBundleCertificates costs at most that many squared checks, each
+// against a key of at most limits.MaxRSAKeyBits.
+type signatures struct {
+	certs   []*x509.Certificate
+	answers map[[2]int]bool
+	checks  int
+}
+
+func newSignatures(certs []*x509.Certificate) *signatures {
+	return &signatures{certs: certs, answers: map[[2]int]bool{}}
+}
+
+// by reports whether certs[child] carries a valid signature by certs[parent].
+func (s *signatures) by(child, parent int) bool {
+	pair := [2]int{child, parent}
+	if answer, done := s.answers[pair]; done {
+		return answer
+	}
+	s.checks++
+	answer := s.certs[child].CheckSignatureFrom(s.certs[parent]) == nil
+	s.answers[pair] = answer
+	return answer
 }
 
 // indexOf finds the last record with this fingerprint, or -1.
@@ -196,18 +224,19 @@ func indexOf(records []publicinventory.Record, fingerprint string) int {
 // collection by name and signature, then the whole collection, which may
 // hold besides only same-key, same-issuer certificates (renewals). Anything
 // else is refused.
-func assemble(records []publicinventory.Record, certs []*x509.Certificate, index int) (publicinventory.Record, error) {
+func assemble(records []publicinventory.Record, signed *signatures, index int) (publicinventory.Record, error) {
+	certs := signed.certs
 	r := records[index]
 	seen := map[int]bool{index: true}
 	current := index
 	for {
 		child := certs[current]
-		if bytes.Equal(child.RawIssuer, child.RawSubject) && child.CheckSignatureFrom(child) == nil {
+		if bytes.Equal(child.RawIssuer, child.RawSubject) && signed.by(current, current) {
 			break
 		}
 		parent := -1
 		for i, candidate := range certs {
-			if i == current || !bytes.Equal(child.RawIssuer, candidate.RawSubject) || child.CheckSignatureFrom(candidate) != nil {
+			if i == current || !bytes.Equal(child.RawIssuer, candidate.RawSubject) || !signed.by(current, i) {
 				continue
 			}
 			if parent != -1 {
@@ -235,7 +264,7 @@ func assemble(records []publicinventory.Record, certs []*x509.Certificate, index
 				}
 			}
 			for j, issuer := range certs {
-				if i != j && issuer.IsCA && bytes.Equal(cert.RawIssuer, issuer.RawSubject) && cert.CheckSignatureFrom(issuer) != nil {
+				if i != j && issuer.IsCA && bytes.Equal(cert.RawIssuer, issuer.RawSubject) && !signed.by(i, j) {
 					return publicinventory.Record{}, ErrInvalid
 				}
 			}

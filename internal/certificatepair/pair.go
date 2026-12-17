@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
+	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 )
@@ -28,7 +29,7 @@ func Prepare(certificate, keyInput, password []byte, owner, location string) (pu
 	if len(keyInput) == 0 {
 		return r, nil, nil
 	}
-	cert, err := x509.ParseCertificate(r.DER)
+	cert, err := certinspect.ParseDER(r.DER)
 	if err != nil || cert.IsCA {
 		return publicinventory.Record{}, nil, ErrInvalid
 	}

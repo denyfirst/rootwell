@@ -175,7 +175,7 @@ func TestMatchRejectsOversizedRSABeforePrivateArithmetic(t *testing.T) {
 		t.Fatal(err)
 	}
 	certificate := testCertificate(t, signer)
-	oversizedModulus := new(big.Int).Lsh(big.NewInt(1), limits.MaxPrivateKeyBits)
+	oversizedModulus := new(big.Int).Lsh(big.NewInt(1), limits.MaxRSAKeyBits)
 	pkcs1DER, err := asn1.Marshal(struct {
 		Version int
 		N       *big.Int

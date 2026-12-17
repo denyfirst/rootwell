@@ -45,6 +45,8 @@ func runInspect(path string, outputFormat inspectOutput, now time.Time, stdout, 
 			return writeDiagnostic(stderr, "certificate contains trailing data\n", ExitFailure)
 		case errors.Is(err, certinspect.ErrResourceLimit):
 			return writeDiagnostic(stderr, "certificate metadata exceeds limit\n", ExitFailure)
+		case errors.Is(err, certinspect.ErrKeyTooLarge):
+			return writeDiagnostic(stderr, "certificate RSA key exceeds 8192-bit limit\n", ExitFailure)
 		default:
 			return writeDiagnostic(stderr, "invalid x509 certificate\n", ExitFailure)
 		}
