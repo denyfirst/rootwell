@@ -535,7 +535,7 @@ assert.match($("sheet-facts").text(), /Private key Saved/);
 await go(api.records.find((r) => r.subject === "CN=old.test"));
 $("sheet-delete").listeners.click();
 assert.equal($("delete-dialog").hidden, false);
-assert.equal($("delete-text").textContent, "old.test and its saved key leave Rootwell. Servers that use it are not changed.");
+assert.equal($("delete-text").textContent, "old.test and its saved key leave Rootwell. Servers that use it are not changed. Backups made before still hold the key.");
 $("delete-cancel").listeners.click();
 assert.equal($("delete-dialog").hidden, true);
 // The dialog belongs to the certificate it named: another sheet closes it,
@@ -876,7 +876,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.match($("waiting-rows").text(), /^new\.test Requested .+ · ECDSA P-256 Download Cancel$/);
   $("waiting-rows").children[0].children[3].listeners.click();
   assert.equal($("cancel-dialog").hidden, false);
-  assert.equal($("cancel-text").textContent, "The request for new.test and its new key leave Rootwell. A certificate made from this request will then have no key.");
+  assert.equal($("cancel-text").textContent, "The request for new.test and its new key leave Rootwell. A certificate made from this request will then have no key. Backups made before still hold the key.");
   $("cancel-keep").listeners.click();
   assert.equal($("cancel-dialog").hidden, true);
   assert.equal(api.waiting.length, 1);

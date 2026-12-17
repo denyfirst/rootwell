@@ -141,6 +141,9 @@ saves `rootwell-backup-<date and time>.db`. The service keeps running.
   `ROOTWELL_BACKUP_DIR`, readable by the same UID.
 - Rootwell makes no automatic backups. Make a new one after changes you want
   to keep, and rehearse a restore from time to time.
+- A backup keeps what the vault held when it was made: a key deleted in
+  Rootwell later is still in it. Rootwell's own file no longer holds the key
+  once the delete is done.
 
 The page hands out up to 64 MiB. A larger vault is copied on the host with
 the service stopped:

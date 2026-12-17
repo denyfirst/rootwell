@@ -9,3 +9,7 @@ import "os"
 func privateDirectory(string, string) error { return ErrRefused }
 func openKeyFile(string) (*os.File, error)  { return nil, ErrRefused }
 func syncDirectory(string) error            { return ErrRefused }
+
+// A file in use cannot be renamed over on every platform, so a rewrite
+// closes the vault and opens it again.
+const renameOverOpen = false

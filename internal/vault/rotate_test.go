@@ -206,6 +206,10 @@ func TestNothingSealedBeforeARotationStaysInTheFileOrItsBackups(t *testing.T) {
 	if err := s.Rotate(newKey); err != nil {
 		t.Fatal(err)
 	}
+	// The vault is still open, and nothing sealed before is in its file.
+	if fileHolds(t, dir, before) {
+		t.Fatal("right after the rotation, the open vault's file holds a value sealed before it")
+	}
 	var copy bytes.Buffer
 	if _, err := s.Backup(&copy); err != nil {
 		t.Fatal(err)

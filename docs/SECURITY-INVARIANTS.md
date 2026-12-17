@@ -8,6 +8,45 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C122 — What is removed leaves the vault file at once, and a stop closes the vault (ADR 0103)
+
+After a write that deletes a record or replaces one, the vault rewrites
+`rootwell.db` with its live records only before the write returns: it
+compacts into `rootwell.db.compact`, opens that copy, so bbolt holds its
+lock, and renames it over the vault. A copy of the file taken once a deleted
+key, a replaced mail password or bot token, a changed password or phone, or
+a removed passkey is reported done holds none of them. Only the scheduled
+writes say they are routine: a watched site's check and its "told" mark, and
+the alerts' record of what was sent; what they replace stays until the next
+rewrite. Close rewrites when a routine write freed pages since the last
+rewrite. Every open rewrites too, after bbolt holds the lock, and removes the
+`rootwell.db.compact` and `rootwell.db.backup-<16 hex>` a killed rewrite or
+backup left beside the vault, and nothing else; a link of such a name goes,
+not what it points at. Key rotation rewrites right after its transaction. A
+rewrite that cannot be made leaves the change made and the vault as it was,
+and the next write, Close or open tries again. After a rewrite a second
+opener is still refused, the file is still `0600`, and reads and writes
+during one go on.
+
+`rootwelld serve` ends normally on SIGTERM and on an interrupt: it takes no
+new connection, lets requests under way finish for up to five seconds,
+returns, and closes the vault. Both compose files give a stop 30 seconds.
+
+A copy, backup or snapshot made before a removal keeps what it held. The
+certificate delete and request cancel dialogs say that backups made before
+still hold the key.
+
+Guarded by `TestWhatAWriteRemovesLeavesTheVaultFileAtOnce`,
+`TestARoutineWriteWaitsForCloseOrTheNextOpen`,
+`TestARewriteThatCouldNotBeMadeIsTriedAgain`,
+`TestWhatAKilledRewriteOrBackupLeftGoesAtTheNextOpen`,
+`TestReadersAndWritersGoOnWhileTheFileIsRewritten`,
+`TestLinuxARewriteKeepsTheVaultLockedAndPrivate`,
+`TestNothingSealedBeforeARotationStaysInTheFileOrItsBackups`,
+`TestLinuxWhatTheOwnerRemovesIsRewrittenAtOnceAndChecksWait`,
+`TestAStopSignalLetsRequestsFinishAndEndsServe`,
+`scripts/test-container-config.mjs` and `scripts/test-certificates.mjs`.
+
 ## C121 — What a mail server or a stranger sends is read and written in bounded amounts (ADR 0099)
 
 One sending of mail reads at most 256 KiB from the mail server, TLS included:
@@ -369,8 +408,10 @@ in one transaction, it seals every record again under a new data key wrapped
 by the new key, and seals the index and one-time-code keys in the meta record
 under it, so record IDs and the digests of setup and recovery codes stay as
 they were. bbolt keeps the pages it replaced until they are reused, and those
-held every record under the old key, so with the vault closed the command
-rewrites the file with its live records only. Last, it renames the new key
+held every record under the old key, so the vault rewrites the file with its
+live records only right after the transaction (C122), and the command, with
+the vault closed, rewrites it once more and says whether it could. Last, it
+renames the new key
 file over the old one. Afterwards the vault refuses the old key, a damaged
 sealed key too, and nothing left in the file opens with the old key; a vault
 never rotated opens as before. If the transaction reports an error, the new

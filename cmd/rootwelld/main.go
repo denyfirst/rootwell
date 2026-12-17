@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -281,12 +282,22 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	if err != nil {
 		return errors.New("the instance key file could not be read; it must be a private 0600 file of this user")
 	}
+	// docker stop and systemctl stop send SIGTERM, Ctrl+C sends an interrupt.
+	// Both end serve normally, so the vault closes and its file is rewritten
+	// without what routine writes freed (ADR 0103).
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	defer signal.Stop(stop)
 	v, err := vault.Open(dir, key)
 	clear(key)
 	if err != nil {
 		return errors.New("the vault did not open with this instance key, or another rootwelld holds it")
 	}
-	defer v.Close()
+	defer func() {
+		if v.Close() != nil {
+			fmt.Fprintln(os.Stderr, "the vault file could not be rewritten on the way out; Rootwell rewrites it when it starts again")
+		}
+	}()
 	serving, made, err := servingstore.Ensure(v, time.Now())
 	if err != nil {
 		return errors.New("the serving certificate could not be read or made")
@@ -361,13 +372,35 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 			time.Sleep(time.Hour)
 		}
 	}()
+	return serveUntil(server, listeners, stop, os.Stdout)
+}
+
+// stopGrace is how long requests under way may finish once a stop signal
+// comes. The vault is closed after, within the 30 seconds the compose files
+// give a stop before Docker kills.
+const stopGrace = 5 * time.Second
+
+// serveUntil serves on every listener until one fails or a stop signal
+// comes. On a signal it takes no new connection, lets requests under way
+// finish for up to stopGrace, and returns nil.
+func serveUntil(server *http.Server, listeners []net.Listener, stop <-chan os.Signal, messages io.Writer) error {
 	served := make(chan error, len(listeners))
 	for _, listener := range listeners {
 		go func() { served <- server.ServeTLS(listener, "", "") }()
 	}
-	err = <-served
-	_ = server.Close()
-	return err
+	select {
+	case err := <-served:
+		_ = server.Close()
+		return err
+	case <-stop:
+		fmt.Fprintln(messages, "Stopping Rootwell.")
+		ctx, cancel := context.WithTimeout(context.Background(), stopGrace)
+		defer cancel()
+		if server.Shutdown(ctx) != nil {
+			_ = server.Close()
+		}
+		return nil
+	}
 }
 
 // listenAddresses checks each --listen address: a LAN or VPN address that is

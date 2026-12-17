@@ -128,6 +128,12 @@ in or depart from the text below:
   no write is ever refused (RW-01). Nothing compares generations, so an older
   file swapped in, or an older backup restored, is not detected (RW-13).
 
+**Note, 17 December 2026.** The same freed pages held whatever any write
+removed or replaced, not only what a rotation did. Since
+[ADR 0103](0103-what-is-removed-leaves-the-vault-file.md), the vault
+rewrites its file after every such write, routine scheduled checks aside,
+and on every open and Close, and `rootwelld serve` closes it on SIGTERM.
+
 ## Context
 
 **Today's design** comes from three choices, each careful on its own:

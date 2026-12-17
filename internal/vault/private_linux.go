@@ -71,3 +71,7 @@ func syncDirectory(path string) error {
 	}
 	return nil
 }
+
+// Linux renames a file over one still open, so a rewrite keeps the vault
+// locked throughout.
+const renameOverOpen = true

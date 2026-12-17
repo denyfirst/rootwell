@@ -236,6 +236,9 @@ func (s *Store) Remove(channel string) error {
 // in the log, which keeps the latest maxLog.
 func (s *Store) record(sent Sent, entry *Entry) error {
 	return s.v.Update(func(t *vault.Tx) error {
+		// What was sent holds no secret: the state it replaces leaves the
+		// file at the next rewrite, not now (ADR 0103).
+		t.Routine()
 		var state State
 		if err := s.get(t, kindState, &state); err != nil {
 			return err
