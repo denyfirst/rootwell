@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -101,7 +102,9 @@ func terminal(f *os.File) bool {
 }
 
 // keyOutsideData refuses an instance key file inside the data directory: a
-// copy of the data must never carry the key that opens it.
+// copy of the data must never carry the key that opens it. It goes by the
+// paths as given, then by what is in the data directory, so a link, a hard
+// link or a container's bind mount cannot bring the key in unseen.
 func keyOutsideData(dir, keyFile string) error {
 	data, dataErr := filepath.Abs(dir)
 	key, keyErr := filepath.Abs(keyFile)
@@ -110,9 +113,55 @@ func keyOutsideData(dir, keyFile string) error {
 	}
 	rel, err := filepath.Rel(data, key)
 	if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-		return errors.New("keep the instance key file outside the data directory, so a copy of the data never carries its key")
+		return errKeyInData
 	}
-	return nil
+	return keyNotIn(data, key)
+}
+
+var (
+	errKeyInData   = errors.New("keep the instance key file outside the data directory, so a copy of the data never carries its key")
+	errDataCrowded = errors.New("the data directory holds more than Rootwell's own files: give Rootwell a directory of its own")
+)
+
+// maxDataEntries bounds the look through the data directory, which holds
+// Rootwell's own few files.
+const maxDataEntries = 1000
+
+// keyNotIn looks through the data directory, where it really is, for the key
+// file or its directory by what they are, not by name: the same file or
+// directory reached another way, or a link to either. What is not there yet
+// cannot be carried; what cannot be read is passed over.
+func keyNotIn(data, key string) error {
+	// #nosec G703 -- data and key are local operator CLI paths, never an HTTP input; they are only looked at, never written.
+	keyDir, err := os.Stat(filepath.Dir(key))
+	if err != nil {
+		return nil
+	}
+	// #nosec G703 -- data and key are local operator CLI paths, never an HTTP input; they are only looked at, never written.
+	keyFile, keyErr := os.Stat(key)
+	root, err := filepath.EvalSymlinks(data)
+	if err != nil {
+		return nil
+	}
+	seen := 0
+	// #nosec G703 -- data and key are local operator CLI paths, never an HTTP input; they are only looked at, never written.
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > maxDataEntries {
+			return errDataCrowded
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil
+		}
+		if os.SameFile(info, keyDir) || (keyErr == nil && os.SameFile(info, keyFile)) {
+			return errKeyInData
+		}
+		return nil
+	})
+	return err
 }
 
 // custody says whether this host can keep keys. Only Linux has the

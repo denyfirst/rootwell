@@ -158,7 +158,15 @@ Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
 image file only if it holds that digest), copies the vault before an upgrade,
-and refuses an older release on a vault a newer one has opened. It takes
+and refuses an older release on a vault a newer one has opened. A first
+install needs a terminal for its input and its output, so the recovery code
+and the setup link never land in a file; a key directory that is, holds or
+lies in the data or the backup directory, where its links lead, is refused
+(ADR 0104). A start counts only by lines written after it began; a vault
+copy that cannot be made changes nothing else and starts the old release
+again; after an upgrade only its own copy stays, as a plain file named for a
+release; run again with the release a server runs, it gives the setup link,
+on a terminal while no account is made. It takes
 only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
 a candidate before its release and `rc10` after `rc9`.
 
@@ -176,7 +184,8 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestAPushWithoutCredentialsIsRefused`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
-it runs, `scripts/test-install-versions.sh`, `scripts/test-release-tag.sh`
+it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
+`scripts/test-release-tag.sh`
 and `scripts/test-release-list.sh`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100)
@@ -827,7 +836,10 @@ The instance key is 32 random bytes in a `0600` file of the service user, in
 a private `0700` directory outside the data directory; `init`, `serve`,
 `setup-code`, `key-restore`, `serving-names`, `key-export`, `key-rotate` and
 `restore` refuse a key file inside it, so a copy of the data never carries
-its key. Another key cannot open the vault. `rootwelld
+its key: by the paths as given, and then by what the data directory holds,
+so the key file or its directory reached another way, by a link, a hard
+link or a container's bind mount, is refused too, as is a data directory of
+more than 1,000 entries (ADR 0104). Another key cannot open the vault. `rootwelld
 init` never replaces a key file or a vault. It shows the key's recovery code
 (`RW1-` and grouped base32 with a check) once, and makes the key file and the
 vault only after the person types `SAVED`; then it prints a setup code for the
@@ -866,7 +878,9 @@ Guarded by `TestRecordsRoundTripWithRevisionsAndGenerations`,
 `TestLinuxCertificatesLiveInTheVaultAndSurviveARestart`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
 `TestNonLinuxInitCreatesNothing`, `TestNonLinuxOfflineCeremonyFailsClosed`,
-and `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`.
+`TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
+`TestTheKeyStaysOutOfTheDataHoweverItIsReached` and
+`TestInitRefusesAKeyDirectoryThatLeadsIntoTheData`.
 
 ## C106 — PFX import cannot bypass public/key custody boundaries (ADR 0087)
 
