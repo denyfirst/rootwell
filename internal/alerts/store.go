@@ -170,12 +170,19 @@ func (s *Store) change(edit func(*Settings, *secrets) error) error {
 }
 
 // SetEmail keeps the mail settings. With keepPassword, the password kept
-// before stays; the page never has it to send back.
+// before stays; the page never has it to send back. It stays only for the
+// server and user it was given for: another host, port, security or user
+// name needs it typed again, so it never goes to a server it was not meant
+// for (ADR 0101).
 func (s *Store) SetEmail(e Email, keepPassword bool) error {
 	return s.change(func(settings *Settings, keep *secrets) error {
 		if keepPassword {
-			if settings.Email == nil || !settings.Email.HasPassword || e.Password != "" {
+			saved := settings.Email
+			if saved == nil || !saved.HasPassword || e.Password != "" {
 				return ErrEmailSettings
+			}
+			if saved.Host != e.Host || saved.Port != e.Port || saved.Security != e.Security || saved.Username != e.Username {
+				return ErrEmailPasswordAgain
 			}
 			e.Password = keep.EmailPassword
 		}

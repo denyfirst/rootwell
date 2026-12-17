@@ -45,10 +45,18 @@ type gate struct {
 	websiteCheck websiteCheck
 	websiteBusy  bool
 	websiteLast  time.Time
-	alertStore   *alerts.Store
-	alerts       *alerts.Service
-	alertBusy    bool
-	alertLast    time.Time
+	// websiteWaiting says a watched check waits for the slot; websitePerson
+	// says a person took the last turn. Together they make people and
+	// watched checks take turns (ADR 0101).
+	websiteWaiting bool
+	websitePerson  bool
+	alertStore     *alerts.Store
+	alerts         *alerts.Service
+	alertBusy      bool
+	alertLast      time.Time
+	// alertTestDay is the UTC day alertTests counts the test messages of.
+	alertTestDay string
+	alertTests   int
 	watches      *watchstore.Store
 	alertSite    func(string) string
 	// notify tells a watched change through the alert channels: the alert

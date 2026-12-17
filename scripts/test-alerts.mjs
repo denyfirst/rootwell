@@ -43,6 +43,11 @@ async function fetch(url, options) {
       api.telegram = { chat_id: body.chat_id };
       return new Response(null, { status: 204 });
     case "/api/alerts/email":
+      // As the daemon: a kept password stays only for its server and user.
+      if (body.keep_password && !(api.email && api.email.host === body.host && api.email.port === body.port &&
+        api.email.security === body.security && api.email.username === body.username)) {
+        return reply(400, { error: "The mail server or the user name changed, so enter the password again. A saved password only goes to the server it was saved for." });
+      }
       if (!body.keep_password) api.password = body.password;
       api.email = { host: body.host, port: body.port, security: body.security, username: body.username, from: body.from, to: body.to, has_password: !!api.password };
       return new Response(null, { status: 204 });
@@ -156,6 +161,36 @@ const saves = api.calls.filter((c) => c.url === "/api/alerts/email").length;
 await submit("email-form");
 assert.match($("email-status").text(), /up to 10 recipients/);
 assert.equal(api.calls.filter((c) => c.url === "/api/alerts/email").length, saves);
+
+// The saved password stays only with its server and user: each change asks
+// for it again before anything is sent, and the field says so.
+$("email-to").value = "night@example.test";
+for (const [field, value] of [["email-host", "mail.other.test"], ["email-port", "2465"], ["email-user", "someone-else"]]) {
+  const before = $(field).value;
+  $(field).value = value;
+  $(field).listeners.input();
+  assert.equal($("email-password").placeholder, "Enter it again for this server.");
+  await submit("email-form");
+  assert.match($("email-status").text(), /The mail server or the user name changed, so enter the password again\./);
+  assert.equal(api.calls.filter((c) => c.url === "/api/alerts/email").length, saves, field + " sent a kept password elsewhere");
+  $(field).value = before;
+  $(field).listeners.input();
+  assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
+}
+for (const radio of $("email-security").querySelectorAll("input")) radio.checked = radio.value === "starttls";
+$("email-security").querySelectorAll("input")[0].listeners.change();
+$("email-port").value = "465";
+$("email-port").listeners.input();
+assert.equal($("email-password").placeholder, "Enter it again for this server.");
+await submit("email-form");
+assert.equal(api.calls.filter((c) => c.url === "/api/alerts/email").length, saves, "another security sent a kept password");
+// Typed again, the new server is saved with it.
+$("email-password").value = "the other password";
+await submit("email-form");
+assert.deepEqual(last("/api/alerts/email").body, { host: "mail.example.test", port: 465, security: "starttls", username: "alerts", password: "the other password",
+  keep_password: false, from: "rootwell@example.test", to: ["night@example.test"] });
+assert.equal(api.password, "the other password");
+assert.equal($("email-password").placeholder, "Saved. Leave empty to keep it.");
 
 // Turning off forgets the secret, and needs the phone code too.
 api.fresh = false;

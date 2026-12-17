@@ -109,14 +109,12 @@ func (g *gate) websiteCheckEndpoint(w http.ResponseWriter, r *http.Request, s se
 		return
 	}
 	g.mu.Lock()
-	now := g.now()
-	if g.websiteBusy || (!g.websiteLast.IsZero() && now.Sub(g.websiteLast) < websiteGap) {
+	if !g.takeWebsiteTurn(true) {
 		g.mu.Unlock()
 		w.Header().Set("Retry-After", strconv.Itoa(int(websiteGap/time.Second)))
 		http.Error(w, "Another check is running or just finished. Try again in a few seconds.", http.StatusTooManyRequests)
 		return
 	}
-	g.websiteBusy, g.websiteLast = true, now
 	g.mu.Unlock()
 	defer func() { g.mu.Lock(); g.websiteBusy = false; g.mu.Unlock() }()
 	check := g.websiteCheck
@@ -210,21 +208,37 @@ func watchTarget(input string) (string, bool) {
 	return target.String(), true
 }
 
+// takeWebsiteTurn takes Website check's one slot when it is free and its
+// 5-second gap has passed. While a watched check waits, a person does not take
+// two turns in a row, so people and watched checks take turns and neither
+// can starve the other (ADR 0101). The caller holds g.mu.
+func (g *gate) takeWebsiteTurn(person bool) bool {
+	now := g.now()
+	if g.websiteBusy || (!g.websiteLast.IsZero() && now.Sub(g.websiteLast) < websiteGap) {
+		return false
+	}
+	if person && g.websiteWaiting && g.websitePerson {
+		return false
+	}
+	g.websiteBusy, g.websiteLast, g.websitePerson = true, now, person
+	return true
+}
+
 // websiteTurn waits for Website check's one slot and its 5-second gap, which
-// the watched checks share with people's checks.
+// the watched checks share with people's checks, taking turns with them.
 func (g *gate) websiteTurn(ctx context.Context) bool {
+	defer func() { g.mu.Lock(); g.websiteWaiting = false; g.mu.Unlock() }()
 	for {
 		g.mu.Lock()
-		now := g.now()
 		if g.closed {
 			g.mu.Unlock()
 			return false
 		}
-		if !g.websiteBusy && (g.websiteLast.IsZero() || now.Sub(g.websiteLast) >= websiteGap) {
-			g.websiteBusy, g.websiteLast = true, now
+		if g.takeWebsiteTurn(false) {
 			g.mu.Unlock()
 			return true
 		}
+		g.websiteWaiting = true
 		g.mu.Unlock()
 		select {
 		case <-ctx.Done():

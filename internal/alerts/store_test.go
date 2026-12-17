@@ -104,6 +104,55 @@ func TestTheSecretsAreKeptApartAndNeverShown(t *testing.T) {
 	}
 }
 
+// A kept password goes only to the server and user it was given for: a new
+// host, port, security or user name needs it typed again, and a refusal
+// changes nothing (ADR 0101).
+func TestAKeptPasswordStaysWithItsServer(t *testing.T) {
+	s, _ := newTestStore(t)
+	mail := settings("starttls", 587)
+	if err := s.SetEmail(mail, false); err != nil {
+		t.Fatal(err)
+	}
+	kept := mail
+	kept.Password = ""
+	for name, change := range map[string]func(*Email){
+		"host":     func(e *Email) { e.Host = "mail.evil.test" },
+		"port":     func(e *Email) { e.Port = 2525 },
+		"security": func(e *Email) { e.Security, e.Port = "tls", 587 },
+		"user":     func(e *Email) { e.Username = "someone-else" },
+	} {
+		moved := kept
+		moved.To = []string{"moved@rootwell.test"}
+		change(&moved)
+		if err := s.SetEmail(moved, true); !errors.Is(err, ErrEmailPasswordAgain) {
+			t.Fatalf("another %s kept the password: %v", name, err)
+		}
+		if !strings.Contains(Explain(ErrEmailPasswordAgain), "enter the password again") {
+			t.Fatal("the page does not say what to do")
+		}
+		email, _, err := s.channels()
+		if err != nil || email.Host != mail.Host || email.Port != mail.Port || email.Username != mail.Username || email.Password != mail.Password || email.To[0] != mail.To[0] {
+			t.Fatalf("a refused change after another %s changed the settings: %+v %v", name, email, err)
+		}
+		// Typed again, the same change is saved.
+		moved.Password = "the new server's password"
+		if err := s.SetEmail(moved, false); err != nil {
+			t.Fatalf("another %s with its password: %v", name, err)
+		}
+		if err := s.SetEmail(mail, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same server and user keep it, whatever else changes.
+	kept.From, kept.To = "night@rootwell.test", []string{"night@rootwell.test"}
+	if err := s.SetEmail(kept, true); err != nil {
+		t.Fatal(err)
+	}
+	if email, _, _ := s.channels(); email.Password != mail.Password || email.From != "night@rootwell.test" {
+		t.Fatalf("the password was not kept for the same server: %+v", email)
+	}
+}
+
 func TestAlertRecordsAreReadStrictly(t *testing.T) {
 	s, v := newTestStore(t)
 	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {

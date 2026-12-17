@@ -14,7 +14,12 @@ import (
 )
 
 // testGap is the least time between two test messages; one runs at a time.
-const testGap = 10 * time.Second
+// testsPerDay bounds them in a UTC day, so a session cannot flood the
+// recipients or the mail server (ADR 0101).
+const (
+	testGap     = 10 * time.Second
+	testsPerDay = 20
+)
 
 type alertsOutput struct {
 	Email    *alerts.EmailSettings    `json:"email"`
@@ -143,8 +148,8 @@ func (g *gate) alertsEndpoint(w http.ResponseWriter, r *http.Request, s session,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// alertTest sends one test message on one channel, one at a time and at
-// most one every ten seconds, and says how it went.
+// alertTest sends one test message on one channel, one at a time, at most
+// one every ten seconds and testsPerDay a day, and says how it went.
 func (g *gate) alertTest(w http.ResponseWriter, r *http.Request, s session) {
 	var input channelInput
 	if !readJSON(w, r, &input) {
@@ -162,7 +167,18 @@ func (g *gate) alertTest(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "A test was just sent. Try again in a few seconds.", http.StatusTooManyRequests)
 		return
 	}
+	if day := now.UTC().Format(time.DateOnly); g.alertTestDay != day {
+		g.alertTestDay, g.alertTests = day, 0
+	}
+	if g.alertTests >= testsPerDay {
+		g.mu.Unlock()
+		tomorrow := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		w.Header().Set("Retry-After", strconv.Itoa(int(tomorrow.Sub(now)/time.Second)+1))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Rootwell sends at most 20 test messages a day. Try again tomorrow."})
+		return
+	}
 	g.alertBusy, g.alertLast = true, now
+	g.alertTests++
 	g.mu.Unlock()
 	defer func() { g.mu.Lock(); g.alertBusy = false; g.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)

@@ -5,8 +5,10 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const alertToken = "123456789:AAH-synthetic_token_for_tests_only_000"
@@ -128,5 +130,33 @@ func TestLinuxATestNeedsAChannelAndWaitsBetweenTries(t *testing.T) {
 	e.clock.add(testGap)
 	if later := post(t, e, cookie, "/api/alerts/test", map[string]any{"channel": "telegram"}); later.code != http.StatusConflict {
 		t.Fatalf("a test ten seconds later: %d %s", later.code, later.body)
+	}
+}
+
+// Test messages are bounded a UTC day, as well as ten seconds apart, so a
+// session cannot flood the recipients or the mail server (ADR 0101).
+func TestLinuxTestMessagesAreBoundedADay(t *testing.T) {
+	_, cookie, e := readyGate(t)
+	for i := range testsPerDay {
+		if w := post(t, e, cookie, "/api/alerts/test", map[string]any{"channel": "email"}); w.code != http.StatusConflict {
+			t.Fatalf("test %d: %d %s", i+1, w.code, w.body)
+		}
+		e.clock.add(testGap)
+	}
+	w := post(t, e, cookie, "/api/alerts/test", map[string]any{"channel": "email"})
+	var answer map[string]string
+	if w.code != http.StatusTooManyRequests || json.Unmarshal(w.body, &answer) != nil || answer["error"] != "Rootwell sends at most 20 test messages a day. Try again tomorrow." {
+		t.Fatalf("test %d: %d %s", testsPerDay+1, w.code, w.body)
+	}
+	now := e.clock.now()
+	untilTomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	if after, err := strconv.Atoi(w.header.Get("Retry-After")); err != nil || time.Duration(after)*time.Second < untilTomorrow || time.Duration(after)*time.Second > untilTomorrow+2*time.Second {
+		t.Fatalf("Retry-After %q, %v to midnight", w.header.Get("Retry-After"), untilTomorrow)
+	}
+	e.clock.add(untilTomorrow)
+	// A session lasts hours, not a day: sign in again.
+	cookie = e.signIn(t)
+	if w := post(t, e, cookie, "/api/alerts/test", map[string]any{"channel": "email"}); w.code != http.StatusConflict {
+		t.Fatalf("the next day: %d %s", w.code, w.body)
 	}
 }

@@ -45,6 +45,9 @@ type Email struct {
 var (
 	// ErrEmailSettings says a setting is missing or malformed.
 	ErrEmailSettings = errors.New("the mail settings are not complete")
+	// ErrEmailPasswordAgain says a kept password was asked for another
+	// server or user than the one it was given for.
+	ErrEmailPasswordAgain = errors.New("the mail server or user changed, so the password must be entered again")
 	// ErrEmailAddress says the mail server's address may not be reached.
 	ErrEmailAddress = errors.New("the mail server is on an address Rootwell does not reach")
 	// ErrEmailUnreachable says nothing answered.
@@ -278,11 +281,26 @@ func converse(ctx context.Context, conn net.Conn, e Email, roots *x509.CertPool,
 	return nil
 }
 
+// maxSubject bounds a subject, in characters. With the encoding and folding
+// below, no line of the header is longer than RFC 5322's 998 octets.
+const maxSubject = 250
+
 // message builds a plain-text mail. Every header value is checked or
-// encoded, so nothing in a certificate's name can add a header.
+// encoded, so nothing in a certificate's name can add a header. An encoded
+// subject is folded between its encoded words, so each line stays short
+// (ADR 0101).
 func message(from string, to []string, subject, text string, now time.Time) ([]byte, error) {
 	if strings.ContainsAny(subject, "\r\n") || !utf8.ValidString(subject) || !utf8.ValidString(text) {
 		return nil, ErrEmailRefused
+	}
+	if runes := []rune(subject); len(runes) > maxSubject {
+		subject = string(runes[:maxSubject-1]) + "\u2026"
+	}
+	encoded := mime.QEncoding.Encode("utf-8", subject)
+	if encoded != subject {
+		// Encoded words are joined by single spaces; a fold is a space after
+		// a line break, and the words come back joined when read.
+		encoded = strings.ReplaceAll(encoded, " ", "\r\n ")
 	}
 	var id [12]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -292,7 +310,7 @@ func message(from string, to []string, subject, text string, now time.Time) ([]b
 	header := func(name, value string) { b.WriteString(name + ": " + value + "\r\n") }
 	header("From", from)
 	header("To", strings.Join(to, ", "))
-	header("Subject", mime.QEncoding.Encode("utf-8", subject))
+	header("Subject", encoded)
 	header("Date", now.UTC().Format(time.RFC1123Z))
 	header("Message-ID", "<"+hex.EncodeToString(id[:])+"@rootwell.invalid>")
 	header("MIME-Version", "1.0")

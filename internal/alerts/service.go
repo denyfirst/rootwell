@@ -198,22 +198,34 @@ func plain(text string) string {
 	return strings.TrimSpace(out)
 }
 
+// One message names at most maxListed certificates and maxPlaces places for
+// each, and counts the rest, so it stays a size every channel takes
+// (ADR 0101).
+const (
+	maxListed = 10
+	maxPlaces = 3
+)
+
 // compose writes one message for everything due, soonest first.
 func (s *Service) compose(due []Alert) (string, string) {
 	subject := "Rootwell: " + plain(due[0].Certificate.Name) + " " + what(due[0])
 	if len(due) > 1 {
 		subject = fmt.Sprintf("Rootwell: %d certificates need attention", len(due))
 	}
+	listed := due[:min(len(due), maxListed)]
 	var b strings.Builder
-	for i, a := range due {
+	for i, a := range listed {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		c := a.Certificate
 		c.Name, c.Owner = plain(c.Name), plain(c.Owner)
-		places := make([]string, len(c.Places))
-		for i := range c.Places {
-			places[i] = plain(c.Places[i])
+		places := make([]string, 0, maxPlaces)
+		for _, place := range c.Places[:min(len(c.Places), maxPlaces)] {
+			places = append(places, plain(place))
+		}
+		if more := len(c.Places) - maxPlaces; more > 0 {
+			places[maxPlaces-1] += fmt.Sprintf(" and %d more", more)
 		}
 		c.Places = places
 		if a.Step == 0 {
@@ -230,6 +242,9 @@ func (s *Service) compose(due []Alert) (string, string) {
 		if link := s.link(c.Fingerprint); link != "" {
 			b.WriteString(link + "\n")
 		}
+	}
+	if more := len(due) - len(listed); more > 0 {
+		fmt.Fprintf(&b, "\nAnd %d more. Certificates lists them all.\n", more)
 	}
 	b.WriteString("\nRootwell sends this 30, 14 and 7 days before a certificate ends, and on the day it ends.")
 	return subject, b.String()
