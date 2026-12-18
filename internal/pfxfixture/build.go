@@ -340,6 +340,13 @@ func (spec Spec) KeyBag(t testing.TB, key crypto.Signer, p Protection, attribute
 	if err != nil {
 		t.Fatal(err)
 	}
+	return spec.RawKeyBag(t, plain, p, attributes...)
+}
+
+// RawKeyBag holds PKCS#8 bytes as given, for key forms Go does not write,
+// shrouded with p under the spec's password.
+func (spec Spec) RawKeyBag(t testing.TB, plain []byte, p Protection, attributes ...Attribute) Bag {
+	t.Helper()
 	algorithm, ciphertext := spec.encrypt(t, p, plain)
 	value := Marshal(t, struct {
 		Algorithm pkix.AlgorithmIdentifier

@@ -1764,16 +1764,18 @@ labels) does the attribute-free decoder read the same authenticated contents,
 still refusing a second key. It never assumes the first certificate is the
 leaf, requires exactly one RSA or EC key and one matching non-CA
 certificate, rejects duplicate or ambiguous material, and returns only public
-metadata. Additional certificates remain untrusted and unordered. A wrong
-password is named as wrong and never confused with an unsupported format;
-tampering, malformed/trailing input, unsupported profile, excessive KDF cost,
-and non-TTY input produce no partial public result or secret echo. It never
-exports or persists a key, and does not prove hostname, trust, revocation, or
-a live deployment. Runtime memory erasure is best effort, not guaranteed. An
-unbounded KDF hidden in an encrypted safe is not detected before decode; the
-CLI deadline limits the operator-facing wait, but this decoder must not be
-reused in a long-lived process. With Windows attributes, a CRL, secret or
-nested bag inside an encrypted safe would be skipped, not stored.
+metadata. An ML-DSA key is refused as contents, in the seed-only form and in
+the form OpenSSL writes (ADR 0107). Additional certificates remain
+untrusted and unordered. A wrong password is named as wrong and never
+confused with an unsupported format; tampering, malformed/trailing input,
+unsupported profile, excessive KDF cost, and non-TTY input produce no partial
+public result or secret echo. It never exports or persists a key, and does
+not prove hostname, trust, revocation, or a live deployment. Runtime memory
+erasure is best effort, not guaranteed. An unbounded KDF hidden in an
+encrypted safe is not detected before decode; the CLI deadline limits the
+operator-facing wait, but this decoder must not be reused in a long-lived
+process. With Windows attributes, a CRL, secret or nested bag inside an
+encrypted safe would be skipped, not stored.
 
 Guarded by `TestInspectModernPFXPublicOnly`,
 `TestInspectRejectsWrongPasswordTamperAndUnsupported`,
@@ -1783,6 +1785,7 @@ Guarded by `TestInspectModernPFXPublicOnly`,
 `TestInspectOpensProducerProfiles`, `TestInspectOpensEmptyPasswordBothWays`,
 `TestInspectWindowsAttributesStillOpen`,
 `TestInspectRefusesUnknownBagInEncryptedSafe`,
+`TestInspectRefusesMLDSAKeyInEitherForm`,
 `TestPreflightRefusesUnsupportedLayoutsBeforePassword`,
 `TestOpenLendsOnlyTheMatchingKeyAndRefusesNoCallback`,
 `TestCodeNamesEachRefusal`, `TestBuilderAgreesWithPinnedDecoder`,

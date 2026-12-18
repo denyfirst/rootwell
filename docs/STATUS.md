@@ -31,8 +31,8 @@ how `install.sh` meets a terminal, links and partial failures, then SSH
 forwarding for one account, a restore that opens every record and the
 recovery guides, then a page engine with no key function, then start dates
 and PFX chains on the pages, then the recovery guide's lines for a release
-server and a weekly check of the latest release, and all come before any
-release. Renewal through ACME and delivery to servers come after
+server and a weekly check of the latest release, then every module at its
+latest version, and all come before any release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists

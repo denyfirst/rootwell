@@ -340,3 +340,8 @@ closes.
 - **Losing both** the instance key and its recovery copy loses every secret.
   Onboarding says so plainly.
 - **Development data** from earlier builds is not carried forward.
+
+## Later
+
+On 18 December 2026 `go.etcd.io/bbolt` moved to v1.5.1, after a review of
+what changed ([ADR 0107](0107-five-modules-move-to-their-latest-versions.md)).

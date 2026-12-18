@@ -76,3 +76,13 @@ Primary sources checked 2026-09-29:
 - [Upstream repository, maintenance, and BSD-3-Clause license](https://github.com/SSLMate/go-pkcs12)
 - [Upstream security advisory GHSA-mpwr-8vm7-h73f](https://github.com/SSLMate/go-pkcs12/security/advisories/GHSA-mpwr-8vm7-h73f)
 - [Go x/crypto PKCS#12 documentation](https://pkg.go.dev/golang.org/x/crypto/pkcs12)
+
+## Later
+
+- After the audit of 22 November 2026, go-pkcs12 moved to v0.7.4 and
+  `golang.org/x/crypto` to v0.59.0 (RW-23 in
+  [`AUDIT-2026-11-22.md`](../AUDIT-2026-11-22.md)).
+- On 18 December 2026 go-pkcs12 moved to v0.8.0 and `golang.org/x/crypto` to
+  v0.62.0 ([ADR 0107](0107-five-modules-move-to-their-latest-versions.md)).
+  v0.8.0 also reads ML-DSA keys in the form OpenSSL writes; Rootwell still
+  refuses ML-DSA keys.
