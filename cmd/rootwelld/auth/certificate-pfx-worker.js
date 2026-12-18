@@ -1,4 +1,6 @@
 "use strict";
+// The engine offers this worker only the PFX preparation.
+self.rootwellRole="certificate-pfx";
 importScripts("/wasm_exec.js");
 let initialized=false,ready=false,used=false;
 const refuse=()=>{self.postMessage({type:"failure"});self.close();};
@@ -10,6 +12,9 @@ self.rootwellWasmReady=()=>{
   ready=true;self.postMessage({type:"ready"});
 };
 self.onmessage=event=>{
+  // Dedicated-worker messages use a private MessagePort channel: empty
+  // origin and null source, not Window.postMessage or a shared-worker port.
+  if(!event||event.origin!==""||event.source!==null){refuse();return;}
   const request=event.data;
   if(!initialized){
     initialized=true;

@@ -619,34 +619,46 @@ func publicKeyDetails(key any) (int, string) {
 	return 0, ""
 }
 
+// wipe zeroes every word in x's array, then sets x to zero. SetInt64(0)
+// alone only shortens x: the words of the secret would stay in its array.
+func wipe(x *big.Int) {
+	if x == nil {
+		return
+	}
+	words := x.Bits()
+	clear(words[:cap(words)])
+	x.SetInt64(0)
+}
+
+// destroyPrivateKey clears what Go exposes of a parsed private key. It is
+// best effort: copies inside the standard library cannot be reached, which
+// is why the browser parses keys only in a one-shot worker (ADR 0106).
 func destroyPrivateKey(key any) {
 	switch value := key.(type) {
 	case *rsa.PrivateKey:
 		if value == nil {
 			return
 		}
-		if value.D != nil {
-			value.D.SetInt64(0)
-		}
+		wipe(value.D)
 		for _, prime := range value.Primes {
-			if prime != nil {
-				prime.SetInt64(0)
-			}
+			wipe(prime)
 		}
 		for _, item := range []*big.Int{value.Precomputed.Dp, value.Precomputed.Dq, value.Precomputed.Qinv} {
-			if item != nil {
-				item.SetInt64(0)
-			}
+			wipe(item)
 		}
 		//lint:ignore SA1019 Clearing legacy exported CRT fields is required for best-effort erasure.
 		for _, item := range value.Precomputed.CRTValues {
 			for _, component := range []*big.Int{item.Exp, item.Coeff, item.R} {
-				if component != nil {
-					component.SetInt64(0)
-				}
+				wipe(component)
 			}
 		}
 		value.Precomputed = rsa.PrecomputedValues{}
+	case *ecdsa.PrivateKey:
+		if value == nil {
+			return
+		}
+		//lint:ignore SA1019 Clearing the exported private scalar is required for best-effort erasure.
+		wipe(value.D)
 	case ed25519.PrivateKey:
 		clear(value)
 	}

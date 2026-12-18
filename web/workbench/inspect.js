@@ -23,6 +23,7 @@
   let generation = 0;
   let certificateBytes = null;
   let keyController = null;
+  let readController = null;
   // A key that came in the same file as the certificates.
   let fileKey = null;
 
@@ -40,6 +41,8 @@
     fileKey = null;
     keyController?.abort();
     keyController = null;
+    readController?.abort();
+    readController = null;
     keyStatus.replaceChildren();
     keyPassword.value = "";
   }
@@ -245,17 +248,24 @@
     let key = null;
     try {
       if (data.total > engine.maxBytes) return fail(messages["input-too-large"]);
+      // The files are read in a one-shot worker: a key in one is parsed
+      // there, never by this page's engine.
+      const controller = new AbortController();
+      readController = controller;
+      const reads = await globalThis.rootwellFileWorker.read(engine.module, data.parts, controller.signal);
+      for (const read of reads) for (const name of ["certificates", "key"]) if (read.result && read.result[name] instanceof Uint8Array) sources.push(read.result[name]);
+      if (ticket !== generation) return;
+      if (readController === controller) readController = null;
       const certificates = [];
       for (let i = 0; i < data.parts.length; i++) {
-        const read = engine.readFile(data.parts[i]);
-        const parts = read && read.ok === true && read.result;
+        const read = reads[i];
+        const parts = read.ok === true && read.result;
         if (!parts) {
-          const code = read && read.error;
+          const code = read.error;
           if (code === "certificate-request" && data.parts.length === 1) return showRequest(ticket, files[0].name, data.parts[0], engine);
           return fail(code === "certificate-request" ? "Open a certificate request on its own." :
             messages[code] || ui.fileProblem(files[i].name, code));
         }
-        for (const name of ["certificates", "key"]) if (parts[name] instanceof Uint8Array) sources.push(parts[name]);
         if (parts.kind === "pfx") return fail("This is a PFX file. Open it in Convert to see what is inside.");
         if (parts.kind === "key") return fail("This is a private key, not a certificate. Use Check a private key after opening its certificate.");
         if (parts.key) {
@@ -305,7 +315,7 @@
         else void checkKey();
       }
     } catch {
-      fail("The files could not be read. Choose them again.");
+      if (ticket === generation) fail("The files could not be read. Choose them again.");
     } finally {
       data.parts.forEach((p) => p.fill(0));
       sources.forEach((p) => p.fill(0));

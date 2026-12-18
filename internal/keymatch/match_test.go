@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -458,6 +459,12 @@ func TestDestroyPrivateKeyClearsSupportedValues(t *testing.T) {
 	qinv := rsaKey.Precomputed.Qinv
 	primes := append([]*big.Int(nil), rsaKey.Primes...)
 	privateExponent := rsaKey.D
+	// The words each value holds now: clearing must zero them, not only
+	// shorten the value.
+	var words [][]big.Word
+	for _, value := range append([]*big.Int{privateExponent, dp, dq, qinv}, primes...) {
+		words = append(words, value.Bits())
+	}
 	destroyPrivateKey(rsaKey)
 	if privateExponent.Sign() != 0 || rsaKey.Precomputed.Dp != nil {
 		t.Fatal("RSA private exponent or precomputed values were retained")
@@ -466,6 +473,23 @@ func TestDestroyPrivateKeyClearsSupportedValues(t *testing.T) {
 		if value != nil && value.Sign() != 0 {
 			t.Fatal("RSA private component was not cleared")
 		}
+	}
+	for _, held := range words {
+		if len(held) == 0 || slices.ContainsFunc(held, func(word big.Word) bool { return word != 0 }) {
+			t.Fatal("an RSA private value left its words in memory")
+		}
+	}
+
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	//lint:ignore SA1019 The test reads the scalar the clearing must reach.
+	scalar := ecdsaKey.D
+	scalarWords := scalar.Bits()
+	destroyPrivateKey(ecdsaKey)
+	if scalar.Sign() != 0 || len(scalarWords) == 0 || slices.ContainsFunc(scalarWords, func(word big.Word) bool { return word != 0 }) {
+		t.Fatal("the ECDSA private scalar was not cleared")
 	}
 
 	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)

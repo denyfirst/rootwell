@@ -84,6 +84,7 @@ async function exerciseWorker(operation) {
   workerGlobal.Go = class {
     constructor() { this.importObject = {}; }
     run() {
+      assert.equal(workerGlobal.rootwellRole, "private-key", "the worker names its role before its engine starts");
       workerGlobal.rootwellPrivateInspect = (input, password) => {
         observedInput = input;
         observedPassword = password;

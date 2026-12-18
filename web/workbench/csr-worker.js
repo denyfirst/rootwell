@@ -1,9 +1,11 @@
 "use strict";
+// The engine offers this worker only the request and key-match functions.
+self.rootwellRole = "csr";
 importScripts("wasm_exec.js");
 let initialized = false, ready = false, used = false;
 function refuse() { self.postMessage({ type: "failure" }); self.close(); }
 self.rootwellWasmReady = function () {
-  if (typeof self.rootwellCSROperate !== "function") { refuse(); return; }
+  if (typeof self.rootwellCSROperate !== "function" || typeof self.rootwellCertificateKeyMatch !== "function") { refuse(); return; }
   ready = true;
   self.postMessage({ type: "ready" });
 };

@@ -42,7 +42,7 @@ for (const invalid of [message({ type: "ready" }, "https://untrusted.invalid"), 
 await assert.rejects(run(new Module(), "inspect", source, empty, empty, "", { aborted: false }));
 await assert.rejects(run(new Module(), "inspect", new Uint8Array(65537), empty, empty, "", new AbortController().signal));
 
-async function workerCase(malformed = false) {
+async function workerCase(malformed = false, matcher = true) {
   const posted = []; let input, password, output, csr;
   const scope = { Uint8Array, ArrayBuffer, WebAssembly: { Module, instantiate: async () => ({}) },
     importScripts(path) { assert.equal(path, "wasm_exec.js"); }, postMessage(message, transfer = []) { posted.push(structuredClone(message, { transfer })); }, close() { this.closed = true; } };
@@ -50,6 +50,8 @@ async function workerCase(malformed = false) {
   scope.Go = class {
     constructor() { this.importObject = {}; }
     run() {
+      assert.equal(scope.rootwellRole, "csr", "the worker names its role before its engine starts");
+      if (matcher) scope.rootwellCertificateKeyMatch = () => "{}";
       scope.rootwellCSROperate = (_operation, bytes, _certificate, secret) => {
         input = bytes; password = secret; output = Uint8Array.of(0x50, 0x4b); csr = Uint8Array.of(45, 45);
         return { schema_version: "rootwell.browser.csr.v1", ok: true, error: null, result: { bytes: output, csr: malformed ? "unsafe" : csr } };
@@ -59,6 +61,8 @@ async function workerCase(malformed = false) {
   };
   const workerContext = vm.createContext(scope); vm.runInContext(fs.readFileSync("web/workbench/csr-worker.js", "utf8"), workerContext);
   scope.onmessage(message({ type: "init", module: new Module() })); await new Promise(resolve => setImmediate(resolve));
+  // An engine without both of the worker's functions is not used.
+  if (!matcher) { assert.equal(posted[0].type, "failure"); assert.equal(scope.closed, true); return; }
   assert.equal(posted[0].type, "ready");
   scope.onmessage(message({ type: "operate", operation: "key", input: source.slice().buffer, certificate: empty.slice().buffer, password: secret.slice().buffer, option: "{}" }));
   assert.equal(scope.closed, true); assert.equal(input[0], 0); assert.equal(password[0], 0);
@@ -66,7 +70,7 @@ async function workerCase(malformed = false) {
   else { assert.equal(posted[1].type, "result"); assert.deepEqual([...posted[1].answer.result.bytes], [0x50, 0x4b]); assert.deepEqual([...posted[1].answer.result.csr], [45, 45]); }
   scope.onmessage(message({ type: "operate" })); assert.equal(posted.at(-1).type, "failure", "worker was reusable");
 }
-await workerCase(); await workerCase(true);
+await workerCase(); await workerCase(true); await workerCase(false, false);
 for (const invalid of [message({ type: "init", module: new Module() }, "https://untrusted.invalid"), message({ type: "init", module: new Module() }, "", {}), { data: { type: "init", module: new Module() } }]) {
   const posted = []; let instantiated = false;
   const scope = { importScripts() {}, postMessage(value) { posted.push(value); }, close() { this.closed = true; }, Go: class { constructor() { this.importObject = {}; } }, WebAssembly: { Module, instantiate() { instantiated = true; return Promise.resolve({}); } } };

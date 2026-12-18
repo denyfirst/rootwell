@@ -17,23 +17,52 @@ const runtimeSource = fs.readFileSync(runtimePath, "utf8");
 vm.runInThisContext(runtimeSource, { filename: runtimePath });
 assert.equal(typeof globalThis.Go, "function", "Go browser runtime did not initialize");
 
-let resolveReady;
-const ready = new Promise(function (resolve) {
-  resolveReady = resolve;
-});
-globalThis.rootwellWasmReady = resolveReady;
+const compiled = await WebAssembly.compile(fs.readFileSync(wasmPath));
+const offered = () => Object.keys(globalThis).filter((name) => /^rootwell[A-Z]/.test(name) && name !== "rootwellWasmReady" && name !== "rootwellRole").sort();
+// start runs one copy of the engine, naming role the way a worker does, in a
+// window when one is named, and returns the functions that copy offered.
+async function start(role, window) {
+  for (const name of offered()) delete globalThis[name];
+  if (role === undefined) delete globalThis.rootwellRole;
+  else globalThis.rootwellRole = role;
+  if (window) globalThis[window] = {};
+  const ready = new Promise((resolve) => { globalThis.rootwellWasmReady = resolve; });
+  const go = new globalThis.Go();
+  void go.run(await WebAssembly.instantiate(compiled, go.importObject));
+  await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("Rootwell browser engine readiness timed out")), 5000).unref())]);
+  delete globalThis.rootwellRole;
+  if (window) delete globalThis[window];
+  return Object.fromEntries(offered().map((name) => [name, globalThis[name]]));
+}
 
-const go = new globalThis.Go();
-const wasm = fs.readFileSync(wasmPath);
-const module = await WebAssembly.instantiate(wasm, go.importObject);
-const execution = go.run(module.instance);
-
-await Promise.race([
-  ready,
-  new Promise(function (_, reject) {
-    setTimeout(function () { reject(new Error("Rootwell browser engine readiness timed out")); }, 5000);
-  })
-]);
+// A page's copy offers only the public functions: nothing in a page parses a
+// private key, a PFX or a request (audit RW-20, ADR 0106). Each worker's copy
+// offers only its own. A window is always a page, whatever role it names, and
+// a role the engine does not know is a page too.
+const publicFunctions = ["rootwellAnalyze", "rootwellCompare", "rootwellExplore", "rootwellExport", "rootwellExportBundle",
+  "rootwellExportVerifiedExplicit", "rootwellExportVerifiedSimple", "rootwellInspect", "rootwellInspectMaxBytes",
+  "rootwellVerifyExplicit", "rootwellVerifySimple"];
+const roles = {
+  file: ["rootwellReadFile", "rootwellUnlockKey"],
+  "private-key": ["rootwellPrivateExport", "rootwellPrivateInspect"],
+  pfx: ["rootwellPFXInspect", "rootwellPFXOutput"],
+  "certificate-pfx": ["rootwellPFXImport"],
+  csr: ["rootwellCSROperate", "rootwellCertificateKeyMatch"],
+};
+const page = await start(undefined);
+assert.deepEqual(Object.keys(page), publicFunctions, "a page's engine offers only the public functions");
+const engines = { page };
+for (const [role, names] of Object.entries(roles)) {
+  engines[role] = await start(role);
+  assert.deepEqual(Object.keys(engines[role]), names, role + " worker's engine offers only its own functions");
+}
+for (const window of ["window", "document"]) {
+  assert.deepEqual(Object.keys(await start("file", window)), publicFunctions, "a " + window + " that names the file role is still a page");
+}
+assert.deepEqual(Object.keys(await start("anything-else")), publicFunctions, "an unknown role is a page");
+// The rest of this test calls each function on its own role's copy.
+for (const name of offered()) delete globalThis[name];
+for (const offeredFunctions of Object.values(engines)) Object.assign(globalThis, offeredFunctions);
 
 assert.equal(typeof globalThis.rootwellInspect, "function");
 assert.equal(typeof globalThis.rootwellExplore, "function");
@@ -377,5 +406,4 @@ assert.equal(invalidBundleRequest.error, "invalid-browser-request");
 }
 
 console.log("Rootwell browser WebAssembly integration passed.");
-void execution;
 process.exit(0);

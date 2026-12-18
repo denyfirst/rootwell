@@ -108,7 +108,7 @@ const reviewedSourceIncludes = new Set([
   ...['certificates.html', 'certificates.js', 'inspect.html', 'inspect.js', 'convert.html', 'convert.js',
     'request.html', 'request.js', 'request-keep.js', 'alerts.html', 'alerts.js', 'ui.js', 'rootwell.css', 'theme.js', 'session.js', 'fresh.js', 'favicon.svg',
     'wasm-loader.js', 'private-worker-client.js', 'private-key-worker.js', 'pfx-worker-client.js', 'pfx-worker.js',
-    'csr-worker-client.js', 'csr-worker.js'].map((name) => `!web/workbench/${name}`),
+    'csr-worker-client.js', 'csr-worker.js', 'file-worker-client.js', 'file-worker.js'].map((name) => `!web/workbench/${name}`),
 ]);
 for (const rule of dockerIgnore.filter((line) => line.startsWith('!'))) {
   assert.ok(reviewedSourceIncludes.has(rule) || expectedPublicPEM.has(rule),

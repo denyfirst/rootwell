@@ -838,8 +838,11 @@
   const keyFilePassword = $("key-password");
   const keyFilePasswordField = $("key-password-field");
   const keySave = $("key-save");
+  let keyController = null;
 
   function resetKeyPanel() {
+    keyController?.abort();
+    keyController = null;
     keyFile.value = "";
     keyFilePassword.value = "";
     keyFilePasswordField.hidden = true;
@@ -852,6 +855,9 @@
     if (!file.size || file.size > 64 * 1024) return say(sheetStatus, "bad", "This is not a key file Rootwell can read.");
     const target = open;
     let key = null, password = null, parts = null;
+    // Closing the sheet stops the key's reading and opening.
+    keyController?.abort();
+    const controller = keyController = new AbortController();
     keySave.disabled = true;
     say(sheetStatus, "busy", "Checking the key…");
     try {
@@ -862,15 +868,17 @@
       // server in the strict form it reads. Anything else goes as chosen,
       // and the server refuses it in its own words.
       const engine = await globalThis.rootwellWorkbenchReady;
-      const answer = engine.readFile(key);
-      parts = answer && answer.ok === true && answer.result;
+      // The key file is read, and an old-style key opened, in a one-shot
+      // worker, never by this page's engine.
+      const [answer] = await globalThis.rootwellFileWorker.read(engine.module, [key], controller.signal);
+      parts = answer.ok === true && answer.result;
       if (parts && parts.key instanceof Uint8Array) {
         if (parts.key_old_style === true) {
           if (!password.length) {
             keyFilePasswordField.hidden = false;
             throw new Plain("This key is locked. Enter its password.");
           }
-          const opened = engine.unlockKey(parts.key, password);
+          const opened = await globalThis.rootwellFileWorker.unlock(engine.module, parts.key, password, controller.signal).catch(() => null);
           if (!opened || opened.ok !== true || !(opened.result.key instanceof Uint8Array)) {
             keyFilePasswordField.hidden = false;
             throw new Plain(opened && opened.error === "wrong-password" ? wrongKeyPassword : "Rootwell could not open this key.");
@@ -1116,6 +1124,9 @@
   const addReplaceText = $("add-replace-text");
   let add = null;
   let addTicket = 0;
+  // Stops the reading, opening or preparing of what was chosen, when the
+  // dialog closes or the person chooses again.
+  let addController = new AbortController();
 
   function wipeAdd() {
     if (add) for (const bytes of [add.certificate, add.key, add.pfx, add.keySecret]) if (bytes instanceof Uint8Array) bytes.fill(0);
@@ -1124,6 +1135,8 @@
 
   function resetAdd() {
     addTicket++;
+    addController.abort();
+    addController = new AbortController();
     wipeAdd();
     addZone.hidden = false;
     addChip.hidden = true;
@@ -1182,13 +1195,17 @@
       const engine = await globalThis.rootwellWorkbenchReady;
       for (const file of files) loaded.push({ name: file.name, bytes: await readFile(file, 1 << 20) });
       if (ticket !== addTicket) throw new Error("stale");
+      // The files are read in a one-shot worker: a key in one is parsed
+      // there, never by this page's engine.
+      const reads = await globalThis.rootwellFileWorker.read(engine.module, loaded.map((part) => part.bytes), addController.signal);
+      for (const answer of reads) for (const name of ["certificates", "key"]) if (answer.result && answer.result[name] instanceof Uint8Array) found.push(answer.result[name]);
+      if (ticket !== addTicket) throw new Error("stale");
       const certParts = [];
       let key = null, pfx = null;
-      for (const part of loaded) {
-        const answer = engine.readFile(part.bytes);
-        const parts = answer && answer.ok === true && answer.result;
-        if (!parts) throw new Plain(ui.fileProblem(part.name, answer && answer.error));
-        for (const name of ["certificates", "key"]) if (parts[name] instanceof Uint8Array) found.push(parts[name]);
+      for (const [index, part] of loaded.entries()) {
+        const answer = reads[index];
+        const parts = answer.ok === true && answer.result;
+        if (!parts) throw new Plain(ui.fileProblem(part.name, answer.error));
         if (parts.kind === "pfx") {
           if (pfx) throw new Plain("Choose one PFX at a time.");
           pfx = part;
@@ -1260,7 +1277,7 @@
       say(addStatus, "busy", "Opening the PFX. This takes a few seconds…");
       let prepared = null;
       try {
-        prepared = await globalThis.rootwellCertificatePFX.run(add.engine.module, add.pfx, password, new AbortController().signal);
+        prepared = await globalThis.rootwellCertificatePFX.run(add.engine.module, add.pfx, password, addController.signal);
         if (ticket !== addTicket) return;
         add.certificate = prepared.certificate.slice();
         add.key = prepared.private_key.slice();
@@ -1277,14 +1294,20 @@
       return;
     }
     if (add.keyOldStyle) {
-      // An old-style locked key is opened here; the server takes it opened.
+      // An old-style locked key is opened in a one-shot worker; the server
+      // takes it opened.
+      const ticket = addTicket;
       const password = encoder.encode(addPassword.value);
       addPassword.value = "";
       let answer = null;
       try {
-        answer = add.engine.unlockKey(add.key, password);
+        answer = await globalThis.rootwellFileWorker.unlock(add.engine.module, add.key, password, addController.signal).catch(() => null);
       } finally {
         password.fill(0);
+      }
+      if (ticket !== addTicket) {
+        if (answer && answer.ok === true) answer.result.key.fill(0);
+        return;
       }
       if (!answer || answer.ok !== true || !(answer.result.key instanceof Uint8Array)) {
         return say(addStatus, "bad", answer && answer.error === "wrong-password" ? wrongKeyPassword :

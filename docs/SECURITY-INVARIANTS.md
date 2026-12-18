@@ -907,7 +907,9 @@ dedicated one-shot browser worker; the server accepts only the existing
 certificate/encrypted-key contract. A PFX without a password opens with an
 empty one. A refusal the engine names (wrong password, unsupported
 protection, no integrity check) leaves the worker as a short code only, so
-the page never blames the password for a format it does not read.
+the page never blames the password for a format it does not read. The worker
+refuses a message with an origin or a source before its engine starts, and
+closing the Add dialog stops it (ADR 0106).
 Raw PFX byte copies, passwords, plaintext keys and private metadata never enter
 pending preview or public output; file references/digests bind the source.
 All related certificates are retained, included roots
@@ -1155,10 +1157,16 @@ The WebAssembly loader fetches only the engine and has no DOM or selected-file
 access. The scripts that read chosen files (Inspect, Convert, Request and the
 shared `ui.js`) have no network, storage, worker, dynamic-code or HTML-writing
 capability. Certificates talks only to its own API and writes no HTML or
-browser storage. The private-key, PFX and CSR/key-match worker paths are
-bounded, cancellable and clear their bytes.
+browser storage. The private-key, PFX, CSR/key-match and file worker paths
+are bounded, cancellable and clear their bytes. The page's copy of the engine
+offers only the public functions, and the loader does not start a page whose
+engine offers a worker's function. Chosen files are read, and old-style locked
+keys opened, only in the one-shot file worker. Each worker names its role
+before its engine starts and gets only that role's functions (ADR 0106).
 
-Guarded by `TestPagesAreSelfContained`,
+Guarded by `TestPagesHoldNoKeyFunctionAndEachWorkerNamesItsRole`,
+`scripts/test-browser-wasm.mjs`, `scripts/test-workbench-file-worker.mjs`,
+`TestPagesAreSelfContained`,
 `TestEveryPageIsServedUnderTheStrictContentSecurityPolicy`,
 `TestPagesSeparateFileAndNetworkCapabilities`,
 `TestInspectFileHintMatchesItsLimit`, and `TestPageElementReferencesResolve`.
@@ -1195,7 +1203,10 @@ or SEC1 private key. Private-key files are bounded to 64 KiB, large RSA work is
 capped, encrypted/unsupported/malformed/mixed/trailing objects and extra DER
 fields fail closed, and input paths or bytes never appear in output. Only
 canonical public-key
-material is compared; result models contain no private values. A mismatch is
+material is compared; result models contain no private values. Clearing a
+parsed key zeroes every word of its exported values, the ECDSA scalar
+included; it is best effort, so the browser parses keys only in one-shot
+workers (ADR 0106). A mismatch is
 an explicit `false` verdict with exit code 1, not a parser error or success.
 The command states that trust and algorithm policy were not evaluated and that
 the network is disabled.

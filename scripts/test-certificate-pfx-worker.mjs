@@ -46,23 +46,32 @@ for(const odd of ['pfx-<b>bold</b>','wrong-password','pfx-'+'a'.repeat(40),7]){
 async function boot(makeAnswer=result){
  const posted=[];let receivedInput,receivedPassword;
  const worker={WebAssembly:{Module,instantiate:async()=>({})},Uint8Array,ArrayBuffer,importScripts(path){assert.equal(path,'/wasm_exec.js');},postMessage(message,transfer=[]){posted.push(structuredClone(message,{transfer}));},close(){this.closed=true;}};
- worker.self=worker;worker.Go=class{constructor(){this.importObject={};}run(){worker.rootwellPFXImport=(input,password)=>{receivedInput=input;receivedPassword=password;return makeAnswer();};worker.rootwellWasmReady();return new Promise(()=>{});}};
- vm.runInNewContext(workerSource,worker);worker.onmessage({data:{type:'init',module:new Module()}});await new Promise(resolve=>setImmediate(resolve));
+ worker.self=worker;worker.Go=class{constructor(){this.importObject={};}run(){assert.equal(worker.rootwellRole,'certificate-pfx','the worker names its role before its engine starts');worker.rootwellPFXImport=(input,password)=>{receivedInput=input;receivedPassword=password;return makeAnswer();};worker.rootwellWasmReady();return new Promise(()=>{});}};
+ vm.runInNewContext(workerSource,worker);worker.onmessage({origin:'',source:null,data:{type:'init',module:new Module()}});await new Promise(resolve=>setImmediate(resolve));
  return {worker,posted,inputs(){return [receivedInput,receivedPassword];}};
 }
 {
- const f=await boot();assert.equal(f.posted[0].type,'ready');const input=Uint8Array.of(8,9),secret=Uint8Array.of(7);f.worker.onmessage({data:{type:'prepare',input:input.buffer,password:secret.buffer}});
+ const f=await boot();assert.equal(f.posted[0].type,'ready');const input=Uint8Array.of(8,9),secret=Uint8Array.of(7);f.worker.onmessage({origin:'',source:null,data:{type:'prepare',input:input.buffer,password:secret.buffer}});
  assert.equal(f.posted[1].type,'prepared');assert.equal(f.worker.closed,true);for(const b of f.inputs())assert.ok(b.every(v=>v===0));assert.deepEqual([...f.posted[1].answer.result.private_key],[2]);
- f.worker.onmessage({data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});assert.equal(f.posted.at(-1).type,'failure','worker reused for a second operation');
+ f.worker.onmessage({origin:'',source:null,data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});assert.equal(f.posted.at(-1).type,'failure','worker reused for a second operation');
 }
 {
- const answer=result();answer.result.fingerprint='bad';const f=await boot(()=>answer);f.worker.onmessage({data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});assert.equal(f.posted.at(-1).type,'failure');for(const key of ['certificate','private_key','key_password'])assert.ok(answer.result[key].every(b=>b===0));
+ const answer=result();answer.result.fingerprint='bad';const f=await boot(()=>answer);f.worker.onmessage({origin:'',source:null,data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});assert.equal(f.posted.at(-1).type,'failure');for(const key of ['certificate','private_key','key_password'])assert.ok(answer.result[key].every(b=>b===0));
 }
 {
  const refused=()=>({schema_version:'rootwell.browser.pfx-import.v1',ok:false,result:null,error:'pfx-unsupported'});
- const f=await boot(refused);f.worker.onmessage({data:{type:'prepare',input:Uint8Array.of(1).buffer,password:new ArrayBuffer(0)}});
+ const f=await boot(refused);f.worker.onmessage({origin:'',source:null,data:{type:'prepare',input:Uint8Array.of(1).buffer,password:new ArrayBuffer(0)}});
  assert.deepEqual(f.posted.at(-1),{type:'refused',error:'pfx-unsupported'});assert.equal(f.worker.closed,true);
- const g=await boot(()=>({...refused(),error:'not a short code'}));g.worker.onmessage({data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});
+ const g=await boot(()=>({...refused(),error:'not a short code'}));g.worker.onmessage({origin:'',source:null,data:{type:'prepare',input:Uint8Array.of(1).buffer,password:Uint8Array.of(2).buffer}});
  assert.equal(g.posted.at(-1).type,'failure');
+}
+// Only the page that started the worker can speak to it: a message with an
+// origin or a source is refused before the engine starts.
+for(const invalid of [{origin:'https://untrusted.invalid',source:null},{origin:'',source:{}},{}]){
+ const posted=[];let instantiated=false;
+ const worker={WebAssembly:{Module,instantiate:async()=>{instantiated=true;return {};}},Uint8Array,ArrayBuffer,importScripts(){},postMessage(message){posted.push(message);},close(){this.closed=true;}};
+ worker.self=worker;worker.Go=class{constructor(){this.importObject={};}run(){return new Promise(()=>{});}};
+ vm.runInNewContext(workerSource,worker);worker.onmessage({...invalid,data:{type:'init',module:new Module()}});
+ assert.equal(instantiated,false,'a foreign message started the engine');assert.equal(worker.closed,true);assert.equal(posted[0].type,'failure');
 }
 console.log('PFX library worker: ready-only transfer, bounded one-shot output, named refusals, timeout/abort, no network/storage and owned-buffer clearing passed.');
