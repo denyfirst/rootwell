@@ -232,6 +232,8 @@ finish() {
   fingerprint=$(since_start | grep -A1 'fingerprint is' | tail -n 1 | tr -d ' \r')
   address=$(reached)
   [ -n "${address}" ] || address=$(hostname)
+  account=$(person)
+  login=${account:+${account}@}${address}
   newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
   cat <<END
 
@@ -239,14 +241,7 @@ Rootwell ${version} runs, on port 4180 of this server's loopback only.
 Its settings are in ${etc}, and its commands run there:
   cd ${etc} && sudo docker compose ...
 END
-  if command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | grep -qix 'allowtcpforwarding no'; then
-    cat <<END
-
-This server's SSH refuses forwarding. To allow this one address only:
-  printf 'AllowTcpForwarding local\nPermitOpen 127.0.0.1:4180\n' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell.conf
-  sudo sshd -t && sudo systemctl reload ssh
-END
-  fi
+  forwarding
   cat <<END
 
 To start, on your own computer:
@@ -254,7 +249,7 @@ To start, on your own computer:
 1. Open a terminal and connect with this line. Keep that window open while
    you use Rootwell:
 
-     ssh -L 4180:127.0.0.1:4180 ${SUDO_USER:-you}@${address}
+     ssh -L 4180:127.0.0.1:4180 ${login}
 
 2. Browsers warn about Rootwell's pages until they trust its own
    certificate authority. Download https://localhost:4180/rootwell-ca.pem,
@@ -282,14 +277,86 @@ END
   start >/dev/null 2>&1
   started || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
 }
-# The address the person's SSH session reached this server at: sudo drops
-# SSH_CONNECTION, but sudo's own environment, this script's parent, keeps it.
-# Then the address of the default route, then the name.
-reached() {
+# The SSH connection this script runs in, as client, its port, server, its
+# port: sudo drops SSH_CONNECTION, but sudo's own environment, this script's
+# parent, keeps it. Addresses and ports only; nothing when there is none.
+connection() {
   # shellcheck disable=SC2046,SC2086 # client, its port, server, its port: split on purpose
-  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' <"/proc/${PPID}/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p')
+  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' 2>/dev/null <"/proc/${PPID}/environ" | sed -n 's/^SSH_CONNECTION=//p')
+  [ $# -ge 4 ] || return 0
+  case "$1 $2 $3 $4" in *[!0-9A-Fa-f.:\ ]*) return 0 ;; esac
+  printf '%s %s %s %s\n' "$1" "$2" "$3" "$4"
+}
+# The address the person's SSH session reached this server at, then the
+# address of the default route, then the name.
+reached() {
+  # shellcheck disable=SC2046 # four fields, split on purpose
+  set -- $(connection)
   if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
   ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+}
+# The account the person signs in to this server with: the one sudo was run
+# from, else the terminal's login, else this one. A name goes into the lines
+# to paste only if it is a plain account name.
+person() {
+  name=${SUDO_USER:-}
+  [ -n "${name}" ] || name=$(logname 2>/dev/null) || name=''
+  [ -n "${name}" ] || name=$(id -un)
+  case "${name}" in ''|-*|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  printf '%s\n' "${name}"
+}
+# Whether this server's SSH lets the person's account forward to Rootwell's
+# port, asked of sshd itself, with its Match blocks applied as for this
+# connection. If not, the lines that allow that one account that one address
+# (ADR 0105): what it may forward to already stays, and nothing else opens,
+# for it or for any other account.
+forwarding() {
+  command -v sshd >/dev/null 2>&1 || return 0
+  if [ -z "${account}" ]; then
+    if sshd -T 2>/dev/null | grep -Eqix 'allowtcpforwarding (no|remote)|disableforwarding yes'; then
+      printf '\nThis server'"'"'s SSH refuses forwarding: docs/install.md shows how to allow your account Rootwell'"'"'s port only.\n'
+    fi
+    return 0
+  fi
+  # shellcheck disable=SC2046 # four fields, split on purpose
+  set -- $(connection)
+  spec="user=${account},host=${1:-127.0.0.1},addr=${1:-127.0.0.1}"
+  [ $# -lt 4 ] || spec="${spec},laddr=$3,lport=$4"
+  config=$(sshd -T -C "${spec}" 2>/dev/null) || return 0
+  tcp=$(printf '%s\n' "${config}" | sed -n 's/^allowtcpforwarding //p')
+  open=$(printf '%s\n' "${config}" | sed -n 's/^permitopen //p')
+  off=$(printf '%s\n' "${config}" | sed -n 's/^disableforwarding //p')
+  case "${tcp}" in yes|all|local|remote|no) ;; *) return 0 ;; esac
+  if [ "${off}" != yes ] && [ "${tcp}" != no ] && [ "${tcp}" != remote ]; then
+    case " ${open} " in
+      *' any '*|*' 127.0.0.1:4180 '*|*' 127.0.0.1:* '*|*' *:4180 '*|*' *:* '*) return 0 ;;
+    esac
+  fi
+  # Nothing could be forwarded before: now this address only. Only remote
+  # forwarding before: that stays, and this address joins it. Local
+  # forwarding to other addresses before: they stay, and this one joins them.
+  if [ "${off}" = yes ] || [ "${tcp}" = no ]; then
+    tcp=local open=''
+  elif [ "${tcp}" = remote ]; then
+    tcp=yes open=''
+  fi
+  case " ${open} " in *' none '*) open='' ;; esac
+  case "${open}" in *[!]A-Za-z0-9.:*[\ _-]*)
+    printf '\nThis server'"'"'s SSH does not let %s forward to Rootwell'"'"'s port: docs/install.md shows how to allow it.\n' "${account}"
+    return 0 ;;
+  esac
+  lines="Match User ${account}\n\tAllowTcpForwarding ${tcp}\n\tPermitOpen ${open:+${open} }127.0.0.1:4180\n"
+  if [ "${off}" = yes ]; then
+    lines="${lines}\tDisableForwarding no\n\tAllowAgentForwarding no\n\tAllowStreamLocalForwarding no\n\tX11Forwarding no\n"
+  fi
+  cat <<END
+
+This server's SSH does not let ${account} forward to Rootwell's port. These
+lines allow that account this one address and nothing more; every other
+account stays as it is:
+  printf '${lines}' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-${account}.conf
+  sudo sshd -t && sudo systemctl reload ssh
+END
 }
 
 # The release this server runs, started again: with what .env and an

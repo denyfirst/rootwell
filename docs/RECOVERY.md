@@ -214,7 +214,11 @@ saves `rootwell-backup-<date and time>.db`. Rootwell keeps running.
   account, its passkeys and Rootwell's certificate authority, all sealed.
 - It holds no instance key: it opens only with the key Rootwell had when the
   backup was made, or that key's recovery code. Store backups somewhere
-  safe, apart from the code.
+  safe, off this server, and apart from the code.
+- Without the key, a backup still shows its shape: how many records of each
+  kind it holds, which certificates have a saved key, and roughly how large
+  each record is. It never shows their content. Keep it as private as the
+  vault.
 - Make a new backup after changes you want to keep. Rootwell makes no
   automatic backups.
 - A backup keeps what the vault held when it was made: a key deleted in
@@ -246,8 +250,9 @@ rootwelld serve /private/rootwell-data-restored /private/rootwell-key/instance.k
 
 - It makes the directory, `0700`, if it is missing, and refuses one that is
   not empty. Keep the old directory until the restored Rootwell works.
-- It keeps the backup only if it opens with the key; otherwise it leaves
-  nothing in the directory. A backup opens only with the key the vault had
+- It keeps the backup only if it opens with the key and every record in it
+  opens too; otherwise it leaves nothing in the directory. A damaged or
+  changed backup is refused whole: restore another one. A backup opens only with the key the vault had
   when it was made: after a [key rotation](#move-to-a-new-instance-key), an
   older backup needs the old key, or its old recovery code.
 - **If the key file is lost too,** name a key file that does not exist yet,
@@ -259,6 +264,9 @@ rootwelld serve /private/rootwell-data-restored /private/rootwell-key/instance.k
   with the password and phone of that time. If those are lost, make a setup
   code with the account's name. Its passkeys come back as they were too: on
   the Account page, remove again any you removed since the backup.
+- **Recovery codes used since the backup work again, and so does the phone
+  of that time.** `restore` says so. On the Account page, **Make new
+  codes**, and **Move to a new phone** if you changed phones since.
 - The certificate authority and its names come back as they were too. If the
   names changed after the backup was made, trust that older authority again,
   or run `serving-names` to make a new one.
@@ -285,13 +293,39 @@ rootwelld key-rotate /private/rootwell-data /private/rootwell-key/instance.key
   passkeys, certificates, and the recovery and setup codes not yet used.
 - **Backups made before keep opening with the old key and its old recovery
   code only.** Keep the old code as long as you keep those backups, and make
-  a new backup after rotating. A rotation cannot reach a copy already taken:
-  whoever holds one with the old code can still open it.
+  a new backup after rotating. Remove the copies you no longer need, such as
+  a copy of the vault file made on the server before an upgrade. A rotation
+  cannot reach a copy already taken: whoever holds one with the old code can
+  still open it.
 - If it is interrupted, it leaves `instance.key.new` beside the key file, and
   the next `key-rotate` refuses and says what to do. If `serve` does not
   start with `instance.key`, the vault moved already: rename
   `instance.key.new` to `instance.key`. Otherwise remove `instance.key.new`
   and rotate again.
+
+## If a copy may have been taken
+
+Rotation protects what is written after it. A copy of the vault, a backup
+or a copy of the data directory, opens with the key it was made under. If
+such a copy may be in other hands with that key file or its recovery code,
+treat everything in it as known. The order below keeps Rootwell running
+with new secrets:
+
+1. [Move to a new instance key](#move-to-a-new-instance-key).
+2. Make a new certificate authority: run `serving-names` with the names
+   Rootwell answers on now, or with none for this host only
+   ([above](#reach-rootwell-from-another-machine)). Every run makes a new
+   one. Trust it on every computer and remove the old one.
+3. For each certificate whose key Rootwell kept, make a new key and
+   certificate, put them on the servers that use them, and have the old
+   certificate revoked by whoever issued it.
+4. Change the mail password and the Telegram bot token where they were
+   made, then save the new ones on the **Alerts** page.
+5. On the **Account** page, **Change password**, **Move to a new phone** and
+   **Make new codes**. A passkey keeps no secret in the vault.
+
+The copy also holds what was deleted after it was made: keys deleted since
+are in it, and need the same care.
 
 ## Show the recovery code again
 

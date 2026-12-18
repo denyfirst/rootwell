@@ -562,6 +562,32 @@ func (t *Tx) IDs(kind string) ([]string, error) {
 	return ids, err
 }
 
+// Check opens every record, so a file damaged or changed without the key
+// shows at once, not when a page first reads the record. Rootwell's file
+// holds its meta record and sealed records of named kinds only; anything
+// else in it is refused too. Check changes nothing.
+func (s *Store) Check() error {
+	return s.View(func(t *Tx) error {
+		return t.tx.ForEach(func(name []byte, b *bolt.Bucket) error {
+			if bytes.Equal(name, metaBucket) {
+				return nil
+			}
+			kind, ok := strings.CutPrefix(string(name), "records/")
+			if !ok || !kindName.MatchString(kind) {
+				return ErrRefused
+			}
+			return b.ForEach(func(id, value []byte) error {
+				if value == nil {
+					return ErrRefused
+				}
+				plaintext, _, err := t.Get(kind, string(id))
+				clear(plaintext)
+				return err
+			})
+		})
+	})
+}
+
 func (s *Store) metaAAD(name string) []byte {
 	return []byte("rootwell/vault/v1/" + s.instance + "/meta/" + name)
 }

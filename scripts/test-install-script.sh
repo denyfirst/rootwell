@@ -35,7 +35,7 @@ fi
 full_disk=''
 [ "${2:-}" != --full-disk ] || full_disk=yes
 command -v script >/dev/null 2>&1 || { echo "this container has no script command" >&2; exit 1; }
-for name in docker systemctl; do
+for name in docker systemctl sshd; do
   if command -v "${name}" >/dev/null 2>&1; then
     echo "this container has ${name} already; the stand-in would replace it" >&2
     exit 1
@@ -121,6 +121,10 @@ EOF
 chmod 0755 /usr/bin/docker
 printf '#!/bin/sh\nexit 0\n' >/usr/bin/systemctl
 chmod 0755 /usr/bin/systemctl
+# The stand-in sshd says what /stub/sshd-says holds, as sshd -T would, and
+# fails without it; OpenSSH itself is checked by scripts/test-ssh-rule.sh.
+printf '#!/bin/sh\necho "$*" >>/stub/sshd\ntest -f /stub/sshd-says || exit 1\ncat /stub/sshd-says\n' >/usr/sbin/sshd
+chmod 0755 /usr/sbin/sshd
 # install.sh waits a second between looks at the log; here nothing is late.
 mv /usr/bin/sleep /usr/bin/sleep.real
 printf '#!/bin/sh\nexit 0\n' >/usr/bin/sleep
@@ -278,6 +282,46 @@ if plain v1.0.0; then ok 'run again without a terminal, it completes'; else wron
 check 'without a terminal it gives no link' lacks /tmp/out 'setup#code='
 check 'but the line that makes one' holds /tmp/out 'The setup link is shown on a terminal only'
 check 'and makes none' lacks "${S}/calls" setup-code
+
+# --- The person's account and the SSH lines -------------------------------------
+# sudo says whose account runs install.sh, and its parent the SSH connection.
+installed v1.0.0 "${digest1}" none
+SUDO_USER=alice SSH_CONNECTION='192.0.2.7 50000 192.0.2.10 22'
+export SUDO_USER SSH_CONNECTION
+if on_terminal v1.0.0 ''; then ok 'run by alice over SSH, it completes'; else wrong 'run by alice over SSH, it failed'; cat /tmp/out; fi
+check 'step 1 names her account and the address she reached' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 alice@192.0.2.10'
+check 'it asked sshd what her connection may do' holds "${S}/sshd" '-T -C user=alice,host=192.0.2.7,addr=192.0.2.7,laddr=192.0.2.10,lport=22'
+check 'with no answer from sshd, it gives no SSH lines' lacks /tmp/out sshd_config.d
+
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding yes\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+on_terminal v1.0.0 '' || true
+check 'with forwarding allowed, it gives no SSH lines' lacks /tmp/out sshd_config.d
+
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+on_terminal v1.0.0 '' || true
+check 'with forwarding refused, it gives her lines' holds /tmp/out 'printf '"'"'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf'
+check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
+check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+SUDO_USER='al ice'
+on_terminal v1.0.0 '' || true
+check 'an account name that is not plain goes into no line' lacks /tmp/out 'al ice'
+check 'step 1 then names the address only' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 192.0.2.10'
+check 'and it says where the SSH lines are' holds /tmp/out 'docs/install.md shows how to allow your account'
+
+# A connection that is not four addresses and ports is not believed: it
+# never reaches what sshd is asked, nor the line to paste.
+installed v1.0.0 "${digest1}" none
+SUDO_USER=alice SSH_CONNECTION='192.0.2.7,user=root 50000 192.0.2.10 22'
+on_terminal v1.0.0 '' || true
+check 'a connection with more in it is not passed to sshd' lacks "${S}/sshd" 'user=root'
+check 'sshd is asked as for this host instead' holds "${S}/sshd" '-T -C user=alice,host=127.0.0.1,addr=127.0.0.1'
+check 'and step 1 does not name that address' lacks /tmp/out '@192.0.2.10'
+unset SUDO_USER SSH_CONNECTION
 
 # --- An upgrade keeps only its own copy ------------------------------------------
 installed v1.0.0 "${digest1}"

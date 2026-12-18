@@ -196,6 +196,13 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 		_ = root.Remove("rootwell.db")
 		return errors.New("that backup does not open with this key; nothing was kept. A backup opens with the key the vault had when it was made")
 	}
+	// Every record must open, not only the vault: a damaged or changed
+	// record would otherwise show only when a page first reads it.
+	if err := v.Check(); err != nil {
+		_ = v.Close()
+		_ = root.Remove("rootwell.db")
+		return errors.New("that backup opens with this key, but not every record in it does: it is damaged or was changed. Nothing was kept; restore another backup")
+	}
 	if err := v.Close(); err != nil {
 		return errors.New("the restored vault could not be closed cleanly")
 	}
@@ -204,7 +211,8 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 			return errors.New("the backup is restored, but the key file could not be written: run rootwelld key-restore")
 		}
 	}
-	_, err = io.WriteString(out, "Backup restored into "+dir+". Start rootwelld with it: accounts, passkeys and certificates are as they were when the backup was made.\n")
+	_, err = io.WriteString(out, "Backup restored into "+dir+". Start rootwelld with it: accounts, passkeys and certificates are as they were when the backup was made.\n"+
+		"Recovery codes used since then, and the phone of that time, work again: on the Account page, make new codes, and move to your phone if it changed.\n")
 	return err
 }
 

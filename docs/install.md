@@ -124,12 +124,16 @@ that window open while you use Rootwell.
   cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell
   ```
 
-A server whose SSH refuses forwarding (`AllowTcpForwarding no`) answers
-`administratively prohibited`; `install.sh` says so. Allow this one address
-and nothing else:
+A server whose SSH refuses forwarding answers `administratively prohibited`.
+`install.sh` asks the server's SSH what your account may forward, with its
+`Match` blocks, as for the connection you run it in. If Rootwell's port is
+not among it, `install.sh` prints lines that allow your account that one
+address and nothing more; every other account stays as it is (ADR 0105). On a
+server that refuses with `AllowTcpForwarding no`, they are these two. Run
+from another account, they allow that account the same:
 
 ```sh
-printf 'AllowTcpForwarding local\nPermitOpen 127.0.0.1:4180\n' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell.conf
+printf 'Match User %s\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n' "$(id -un)" | sudo tee "/etc/ssh/sshd_config.d/00-0-rootwell-$(id -un).conf"
 sudo sshd -t && sudo systemctl reload ssh
 ```
 
@@ -161,6 +165,10 @@ names, then goes on as above.
 | Instance key | `/etc/rootwell/key` |
 | Vault | `/srv/rootwell/data` |
 | Backups to restore from | `/srv/rootwell/backup` |
+
+The backup directory is on the same disk as the vault: it guards against a
+bad change, such as an upgrade, not against losing the disk. Keep backups
+you rely on off this server too.
 
 The key is kept apart from the vault so that a copy of the data never
 carries it. A backup of the whole server, or `etckeeper`'s history of

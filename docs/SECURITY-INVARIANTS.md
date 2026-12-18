@@ -166,7 +166,11 @@ lies in the data or the backup directory, where its links lead, is refused
 copy that cannot be made changes nothing else and starts the old release
 again; after an upgrade only its own copy stays, as a plain file named for a
 release; run again with the release a server runs, it gives the setup link,
-on a terminal while no account is made. It takes
+on a terminal while no account is made. When the server's SSH, asked with
+its `Match` blocks as for the person's connection, would not let their
+account forward to Rootwell's port, it prints lines for that one account
+and address: they keep what the account may forward already, open nothing
+else, and change nothing for any other account (ADR 0105). It takes
 only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
 a candidate before its release and `rc10` after `rc9`.
 
@@ -185,6 +189,7 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
 it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
+`scripts/test-ssh-rule.sh`,
 `scripts/test-release-tag.sh`
 and `scripts/test-release-list.sh`.
 
@@ -397,16 +402,25 @@ session that asked, still signed in. It is sent as
 holds it, all sealed (C107): certificates, keys, accounts,
 passkeys and Rootwell's certificate authority. It holds no instance key and
 no plaintext, so it opens only with the key the vault had when it was made.
-A vault larger than 64 MiB gets 507 and is copied on the server with the
-service stopped. `GET /api/installation` gives a signed-in page the covered
+Without the key a backup still shows how many records of each kind it
+holds, which certificates have a saved key, and roughly how large each
+record is; never their content. A vault larger than 64 MiB gets 507 and is
+copied on the server with the service stopped. That copy, like the one
+`install.sh` makes before an upgrade, is the file itself: once the service
+has closed the vault it holds the live records only (C122), and like a
+backup it keeps what is deleted after it. `GET /api/installation` gives a signed-in page the covered
 names, the authority's fingerprint, when the server certificate ends and how
 many certificates are saved, and changes nothing.
 
 `rootwelld restore <backup-file> <data-dir> <key-file>` writes only into an
 empty data directory, made `0700` if it is missing, so it never replaces an
 installation. It copies the backup to a temporary file there, syncs it, and
-renames it into place; it keeps the vault only if it opens with the key, and
-otherwise removes it, so a refused restore leaves nothing. Without a key
+renames it into place; it keeps the vault only if it opens with the key and
+every record in it opens too, and refuses anything Rootwell never writes: a
+bucket or kind it does not name, an ID it does not make (ADR 0105).
+Otherwise it removes it, so a refused restore leaves nothing. It says that
+recovery codes used since the backup, and the phone of that time, work
+again. Without a key
 file, it reads the instance key's recovery code at the terminal, and writes
 the key file from it only after the restored vault opens with it.
 
@@ -434,7 +448,9 @@ a key file inside the data directory and need an interactive terminal (C44,
 C107).
 
 Rotation cannot reach copies made before it: such a backup still opens with
-the old key and its old recovery code only. The index and code keys are kept
+the old key and its old recovery code only. Nor can it take back what a
+copy already in other hands holds with its key: the authority's key, the
+saved keys and the alert secrets. `docs/RECOVERY.md` lists what to replace. The index and code keys are kept
 rather than made again, so the old key still derives them, and with the
 current file it can tell whether a certificate it already knows is kept
 there; it opens no record.
@@ -456,6 +472,8 @@ Guarded by `TestRotationMovesEverySecretToTheNewKey`,
 `TestLinuxKeyExportPrintsTheCodeOfTheKeyThatOpensTheVault`,
 `TestLinuxKeyRotationNeedsSAVEDAndLeavesOnlyTheNewKey`,
 `TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens`,
+`TestLinuxRestoreChecksEveryRecordAndSaysWhatComesBack`,
+`TestCheckOpensEveryRecordAndRefusesWhatRootwellNeverWrites`,
 `TestOfflineCommandClassificationAndNoSecretArgv`,
 `TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork` and
 `scripts/test-rootwelld-auth.mjs`.
