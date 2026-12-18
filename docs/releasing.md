@@ -179,6 +179,16 @@ release nobody else can see. To rebuild after a failure:
 gh workflow run build-release.yml -f tag=v0.1.0
 ```
 
+If the build stopped because a pull request was open against main, read
+which one it names:
+
+- **One this release needs:** merge it, then cut the next number. The tag
+  holds none of it, and it cannot be moved.
+- **One it does not need,** such as a pull request someone opened from a
+  fork after you checked: the tag is on the source you meant. Close the
+  pull request if it is not wanted, and run the build by hand as above. A
+  build started by hand skips only that check.
+
 Check that both gate steps ran:
 
 ```powershell

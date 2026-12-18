@@ -127,9 +127,11 @@ jobs:
       # request waits on main is built by nobody. Tags cannot be moved or
       # deleted here, so the cure is the next number.
       #
-      # Only for a pushed tag. A dispatched rebuild is of a tag that already
-      # passed this, and a pull request opened since is not a reason to leave
-      # it unbuilt.
+      # Only for a pushed tag. A dispatched build is the maintainer's own
+      # decision after reading which pull request stopped the push: anyone on
+      # GitHub can open one against main from a fork, and one that has
+      # nothing to do with the release is no reason to leave it unbuilt
+      # (review of 16 December 2026; docs/releasing.md says what to do).
       - name: Refuse to build while a pull request waits on main
         if: github.event_name == 'push'
         env:
@@ -252,9 +254,14 @@ jobs:
           #
           # Pinned to the version CI uses. Two pins that drift apart mean a
           # release gate and a merge gate that disagree about what is known.
+          #
+          # The pages' engine is built for WebAssembly and reads every file a
+          # person drops on a page, so it is read for that target too, as CI
+          # and the weekly watch read it (review of 16 December 2026).
           toolchain="$(go env GOVERSION)"
           GOTOOLCHAIN="${toolchain:?the toolchain go.mod names could not be fetched}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           "$(go env GOPATH)/bin/govulncheck" ./...
+          GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/govulncheck" ./cmd/rootwell-browser
 
       - name: Publish the image by digest, and read it back as a stranger would
         env:

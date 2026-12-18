@@ -1,7 +1,10 @@
 # Rootwell upgrades, rollback and release preparation
 
-**Status:** development. Nothing has been released. An independent audit comes
-before the first release (`ENGINEERING.md`).
+**Status:** development. Nothing has been released. The independent review a
+release needs ran on 16 December 2026, and its findings are fixed or recorded
+([`STATUS.md`](STATUS.md)). An AI review is not a guarantee: a specialist's
+review still comes before Rootwell holds keys that matter
+([`ENGINEERING.md`](ENGINEERING.md)).
 
 The install and backup commands are in
 [`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Releases are made as
@@ -29,6 +32,29 @@ The install and backup commands are in
 
 None of this is a cross-version upgrade on a real host, a live CA or
 Cloudflare test, or an independent audit.
+
+## Dry runs and tests on a real host
+
+[`STATUS.md`](STATUS.md) records each one. In short:
+
+- **Six dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
+  `v0.1.0-rc6`, which are not releases. Each time the workflow built the
+  files and pushed the image, which read back anonymously from `ghcr.io` by
+  its digest; the maintainer's rebuild on Windows made the same files, and
+  only then was `SHA256SUMS` signed. The draft was deleted; the tag stays.
+  The last one, `v0.1.0-rc6`, ran under the release checks the review of
+  16 December added.
+- **Install, upgrade, going back and removal**, on a new Ubuntu machine on
+  30 November 2026, from release builds signed with a throwaway key: the
+  upgrade kept everything, going back restored the copy it made, Rootwell
+  came back after a reboot, and removal left the machine clean. On the same
+  machine, the install lines with the real release key then started
+  `v0.1.0-rc1`, then `v0.1.0-rc2`, from the dry runs' signed files.
+- **The owner's own tests**, from zero on a clean machine, on `v0.1.0-rc2`
+  to `v0.1.0-rc5`, using the pages as a new user would.
+
+None of these is a backup restored after a real failure, or an upgrade
+between two releases years apart.
 
 ## Before an upgrade
 
