@@ -214,8 +214,10 @@ sudo docker compose up -d rootwell
 
 Backups, restore, a lost phone or password, a lost key file and a new
 instance key are in [`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Run its
-commands with `sudo`, in `/etc/rootwell`: the `.env` file there already sets
-what that page exports.
+commands with `sudo`, in `/etc/rootwell`. Docker Compose reads the
+directories from the `.env` file there, but the shell does not: where a step
+needs them in the shell, or moves Rootwell to another directory, that page
+shows the server's lines too.
 
 Make a backup from the **Installation** page and keep it off this server,
 apart from the recovery code.

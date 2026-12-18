@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-17 December 2026. Rootwell is in development and has not been released: use
+18 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -29,8 +29,10 @@ the alerts about watched websites, then the alert channels and the mail
 server's authority, then what the vault file keeps after a removal, then
 how `install.sh` meets a terminal, links and partial failures, then SSH
 forwarding for one account, a restore that opens every record and the
-recovery guides, then a page engine with no key function, and all come before
-any release. Renewal through ACME and delivery to servers come after
+recovery guides, then a page engine with no key function, then start dates
+and PFX chains on the pages, then the recovery guide's lines for a release
+server and a weekly check of the latest release, and all come before any
+release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists
@@ -414,6 +416,15 @@ the first one.
   - one build command, and a release script that parses;
   - a container volume drill: seed, reopen, serve over HTTPS, refusals and
     restart; the release image's roots and compose boundary.
+- Every week, govulncheck reads main and, once there is one, the latest
+  published release, for Linux and for the pages' WebAssembly engine. A
+  release build reads the tagged source for both too.
+- The recovery guide's lines for a release server, as written, ran on a
+  throwaway installation shaped as `install.sh` makes one, with the
+  `v0.1.0-rc6` image, on 18 December 2026: a copy made on the host, a
+  restore into a new directory, a restore refused with `.env` unchanged,
+  and a lost key directory and key file rebuilt; 18 of 18 checks passed.
+  The lines the guide gave before failed there.
 
 ## What does not exist yet
 

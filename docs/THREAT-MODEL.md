@@ -306,7 +306,13 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
 
 ## Supply-chain boundary
 
-- The shipped module starts with no runtime dependencies.
+- The shipped module started with no runtime dependencies (ADR 0001). It
+  now uses six modules, each adopted by a decision record: `golang.org/x/term`
+  and `golang.org/x/sys` (ADR 0019), `software.sslmate.com/src/go-pkcs12`
+  and `golang.org/x/crypto` (ADR 0030), `github.com/youmark/pkcs8`
+  (ADR 0033) and `go.etcd.io/bbolt` (ADR 0088). `go.mod` and `go.sum` pin
+  them, CI verifies their checksums, and govulncheck reads them on every
+  change, every week and before every release build.
 - Adding a dependency requires a committed decision record covering ownership,
   maintenance, vulnerability history, transitive code, license, parser limits,
   and the security benefit over the standard library.

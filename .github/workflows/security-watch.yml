@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "A release tag to read instead of the latest release"
+        required: false
 
 permissions: {}
 
@@ -34,6 +38,60 @@ jobs:
           # An analyser must be built by at least the Go version it reads.
           GOTOOLCHAIN="$(awk '$1 == "go" {print "go" $2}' go.mod)"
           export GOTOOLCHAIN
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+          GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/govulncheck" ./cmd/rootwell-browser
+
+  # A release keeps the modules and the Go it was built with. Main moving on
+  # fixes nothing on a server that runs it, so the latest published release
+  # is read again every week too (review of 16 December 2026). A dispatch
+  # can name an older one that servers still run.
+  release:
+    name: Known vulnerabilities in the latest release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ASKED: ${{ inputs.tag }}
+    steps:
+      - name: Check out the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ASKED}" ]; then
+            tag="${ASKED}"
+          else
+            tag="$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases \
+              --limit 1 --json tagName --jq '.[0].tagName // ""')"
+            if [ -z "${tag}" ]; then
+              echo "No release is published yet: there is nothing to read."
+              exit 0
+            fi
+          fi
+          # A release's name, before it goes into a refspec.
+          if ! printf '%s' "${tag}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
+            echo "::error::'${tag}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "+refs/tags/${tag}:refs/tags/${tag}"
+          git checkout -q --detach "refs/tags/${tag}"
+          echo "reading ${tag} at commit $(git rev-parse HEAD)"
+          echo "TAG=${tag}" >> "$GITHUB_ENV"
+          # The release's own toolchain, the one its files were built with.
+          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_ENV"
+
+      - name: Verify its module checksums
+        if: env.TAG != ''
+        run: go mod verify
+
+      - name: Run govulncheck on it
+        if: env.TAG != ''
+        run: |
+          set -eu
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           "$(go env GOPATH)/bin/govulncheck" ./...
           GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/govulncheck" ./cmd/rootwell-browser

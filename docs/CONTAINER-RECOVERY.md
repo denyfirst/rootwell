@@ -6,9 +6,13 @@
 - A release starts the same container from its own `docker-compose.yml`,
   which names the image by digest (ADR 0094, [`verify.md`](verify.md)).
   Installing it is in [`install.md`](install.md). On such a server, run the
-  commands below with `sudo`, in `/etc/rootwell`, without the `export`
-  lines: its `.env` file sets them. `docker compose build` is not needed
-  there; the image comes from the release.
+  commands below with `sudo`, in `/etc/rootwell`. `docker compose build`
+  is not needed there; the image comes from the release.
+- On such a server, Docker Compose reads the three directories from
+  `/etc/rootwell/.env`, but the shell does not, and `sudo` does not pass an
+  `export` on to Docker. So where a step below uses `$ROOTWELL_…` in the
+  shell, or moves Rootwell to another directory, it shows the server's lines
+  too: they read `.env`, and change it only once the step has worked.
 
 The daemon answers over HTTPS on port 4180 of the host's loopback addresses,
 `127.0.0.1` and `[::1]`, and on a LAN address only when you add one
@@ -159,6 +163,14 @@ cp -a "$ROOTWELL_DATA_DIR/rootwell.db" "$ROOTWELL_BACKUP_DIR/rootwell-backup-202
 docker compose up -d rootwell
 ```
 
+On a server set up by `install.sh`:
+
+```sh
+cd /etc/rootwell
+DATA=$(sed -n 's/^ROOTWELL_DATA_DIR=//p' .env) BACKUP=$(sed -n 's/^ROOTWELL_BACKUP_DIR=//p' .env)
+sudo docker compose stop rootwell && sudo cp -a "$DATA/rootwell.db" "$BACKUP/rootwell-backup-$(date -u +%Y%m%dT%H%M%SZ).db"; sudo docker compose up -d rootwell
+```
+
 **Never copy `ROOTWELL_KEY_DIR` to the backup location.** The recovery code
 is the key's backup.
 
@@ -178,6 +190,22 @@ docker compose run --rm maintenance restore /backup/rootwell-backup-20261124T120
 docker compose up -d rootwell
 ```
 
+On a server set up by `install.sh`, put the backup in your home directory,
+set `NAME` to its file name, and run these lines. They copy it into the
+backup directory, restore it into a new data directory under
+`/srv/rootwell`, and only then name that directory in `.env`:
+
+```sh
+cd /etc/rootwell
+NAME=rootwell-backup-20261124T120000Z.db NEW=/srv/rootwell/data-$(date -u +%Y%m%dT%H%M%SZ)
+sudo install -m 0600 -o 65532 -g 65532 "$HOME/$NAME" "$(sed -n 's/^ROOTWELL_BACKUP_DIR=//p' .env)/$NAME"
+sudo docker compose stop rootwell && sudo install -d -m 0700 -o 65532 -g 65532 "$NEW" && sudo env ROOTWELL_DATA_DIR="$NEW" docker compose run --rm maintenance restore "/backup/$NAME" /data /key/instance.key && sudo sed -i "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=$NEW|" .env && sudo docker compose up -d rootwell
+```
+
+If `restore` refuses, `.env` still names the old directory:
+`sudo docker compose up -d rootwell` starts Rootwell on it again. The old
+data directory stays either way; remove it once the restored Rootwell works.
+
 - The maintenance container sees `/backup` read-only: `restore` only reads
   the backup, and nothing run there can change or remove one.
 - `restore` keeps the backup only if it opens with `/key/instance.key` and
@@ -185,7 +213,8 @@ docker compose up -d rootwell
   vault had when it was made: after a key rotation, an older backup needs the
   old key, or its old recovery code.
 - **If the key file is lost too,** point `ROOTWELL_KEY_DIR` at an empty `0700`
-  directory owned by the same UID first. `restore` then asks for the instance
+  directory owned by the same UID first; on a server, as in
+  [Lost key file](#lost-key-file). `restore` then asks for the instance
   key's recovery code, and writes the key file from it once the backup opens
   with it.
 - A copy made on the host restores the same way.
@@ -203,7 +232,16 @@ and **Move to a new phone** if you changed phones since.
 
 If the key file is lost but the data directory is not, point
 `ROOTWELL_KEY_DIR` at an empty `0700` directory owned by the same UID, and
-rebuild the key file from the recovery code before starting the service:
+rebuild the key file from the recovery code before starting the service. On a
+server set up by `install.sh`, that is the key directory `.env` names,
+`/etc/rootwell/key` unless you chose another; if it is gone too, make it again
+in `/etc/rootwell` first:
+
+```sh
+sudo install -d -m 0700 -o 65532 -g 65532 "$(sed -n 's/^ROOTWELL_KEY_DIR=//p' .env)"
+```
+
+Then:
 
 ```sh
 docker compose stop rootwell
