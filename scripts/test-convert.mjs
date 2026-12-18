@@ -509,4 +509,62 @@ assert.equal($("convert-choices").children.length, 0);
   assert.deepEqual([...html.matchAll(/<div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">[^]*?<\/svg><\/span><div><strong>([^<]+)<\/strong><small>[^<]+<\/small><\/div><\/div>/g)].map((m) => m[1]), ["PFX for Windows and IIS","PEM files for nginx and Apache","DER for Java and older systems","A key with a new password"]);
 }
 
+// A PFX whose first other certificate copies the issuer's name with another
+// key: the chain follows the signatures, so the real issuer is next, and the
+// copy is only one more certificate, in no file.
+{
+  again();
+  await drop(file("decoy.pfx", "pfx_decoy"));
+  await unlock(fixture.pfx_password);
+  assert.equal($("convert-chip-info").textContent, "decoy.pfx · Certificate, 1 intermediate, the root, 1 more certificate and the private key");
+  pick("pem-files");
+  const files = unzip((await save()).bytes);
+  const issuer = certificates(bytesOf("issuer"))[0].sha256;
+  assert.deepEqual(certificates(files["fullchain.pem"]).map((c) => c.subject), ["CN=shop.test", "CN=Synthetic Convert Issuing CA"]);
+  assert.deepEqual(certificates(files["chain.pem"]).map((c) => c.sha256), [issuer], "the chain holds the issuer that signed, not the copy of its name");
+  assert.deepEqual(certificates(files["fullchain.pem"]).map((c) => c.sha256).slice(1), [issuer]);
+  // Links that point nowhere, at the leaf itself, or are not numbers make no
+  // chain, and the page still works.
+  const run = win.rootwellPFXWorker.run;
+  win.rootwellPFXWorker.run = async (...args) => {
+    const reply = await run(...args);
+    if (args[1] !== "inspect") return reply;
+    const answer = JSON.parse(reply);
+    answer.result.certificates[0].parents = [9, -1, "2", 0.5, null, 0];
+    answer.result.certificates[0].self_signed = false;
+    return JSON.stringify(answer);
+  };
+  try {
+    again();
+    await drop(file("decoy.pfx", "pfx_decoy"));
+    await unlock(fixture.pfx_password);
+    assert.equal($("convert-unlock-error").textContent, "", "links that point nowhere stopped the page");
+    assert.equal($("convert-chip-info").textContent, "decoy.pfx · Certificate, 3 more certificates and the private key");
+    pick("pem-files");
+    assert.deepEqual(Object.keys(unzip((await save()).bytes)), ["fullchain.pem", "cert.pem", "privkey.pem"]);
+  } finally {
+    win.rootwellPFXWorker.run = run;
+  }
+  // A root that another certificate signed too still ends the chain.
+  win.rootwellPFXWorker.run = async (...args) => {
+    const reply = await run(...args);
+    if (args[1] !== "inspect") return reply;
+    const answer = JSON.parse(reply);
+    const [, copy, , top] = answer.result.certificates;
+    top.parents = [1];
+    copy.self_signed = false;
+    return JSON.stringify(answer);
+  };
+  try {
+    again();
+    await drop(file("decoy.pfx", "pfx_decoy"));
+    await unlock(fixture.pfx_password);
+    assert.equal($("convert-chip-info").textContent, "decoy.pfx · Certificate, 1 intermediate, the root, 1 more certificate and the private key", "the chain went past its root");
+    pick("pem-files");
+    assert.deepEqual(certificates(unzip((await save()).bytes)["chain.pem"]).map((c) => c.sha256), [issuer]);
+  } finally {
+    win.rootwellPFXWorker.run = run;
+  }
+}
+
 console.log("Convert opens PFX files, certificates and keys, and makes every format with the real engine.");

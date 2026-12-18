@@ -127,6 +127,21 @@ func main() {
 	check(err)
 	pbmac1PFX, err := pkcs12.Modern2026.Encode(leafKey, leaf, []*x509.Certificate{issuer}, pfxPassword)
 	check(err)
+	// A certificate authority with the issuer's name and another key comes
+	// first among the PFX's other certificates: only the signatures tell it
+	// from the issuer, and a chain ordered by names would take it.
+	decoyKey := newKey()
+	decoyTemplate := &x509.Certificate{SerialNumber: big.NewInt(5), Subject: pkix.Name{CommonName: "Synthetic Convert Issuing CA"},
+		NotBefore: start, NotAfter: start.AddDate(5, 0, 0), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	_, decoy := issue(decoyTemplate, decoyTemplate, &decoyKey.PublicKey, decoyKey)
+	decoyPFX, err := pkcs12.Modern2023.Encode(leafKey, leaf, []*x509.Certificate{decoy, issuer, root}, pfxPassword)
+	check(err)
+	// A certificate that starts in three and a half days.
+	futureDER, _ := issue(&x509.Certificate{SerialNumber: big.NewInt(6), Subject: pkix.Name{CommonName: "next.shop.test"},
+		DNSNames: []string{"next.shop.test"}, NotBefore: time.Now().Add(84 * time.Hour), NotAfter: time.Now().AddDate(0, 0, 90),
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, issuer, &leafKey.PublicKey, issuerKey)
 	sec1, err := x509.MarshalECPrivateKey(leafKey)
 	check(err)
 	curve, err := asn1.Marshal(asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7})
@@ -159,6 +174,8 @@ func main() {
 		"csr":             b64(encode("CERTIFICATE REQUEST", csr)),
 		"large_key":       b64(encode("CERTIFICATE", largeKeyDER)),
 		"pfx":             b64(pfx),
+		"pfx_decoy":       b64(decoyPFX),
+		"future":          b64(encode("CERTIFICATE", futureDER)),
 		"pfx_password":    pfxPassword,
 		"key_password":    keyPassword,
 	}))

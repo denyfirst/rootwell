@@ -9,9 +9,11 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +329,74 @@ func TestCreateOlderWindowsProfileReadsBack(t *testing.T) {
 	}
 	if summary, err := Inspect(output, []byte(syntheticPassword)); err != nil || len(summary.Certificates) != 1 {
 		t.Fatalf("the older Windows PFX does not read back: %v", err)
+	}
+}
+
+// A PFX can hold a certificate authority that copies the issuer's name with
+// another key. Who signed whom comes from the signatures, so the page never
+// puts the copy in a chain; each certificate says which ones in the same PFX
+// signed it, and whether it signed itself.
+func TestInspectLinksIssuersBySignatureNotName(t *testing.T) {
+	now := time.Now().Add(-time.Hour)
+	authority := func(serial int64, name string, parent *x509.Certificate, parentKey crypto.Signer) (*x509.Certificate, crypto.Signer) {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: name}, NotBefore: now, NotAfter: now.Add(48 * time.Hour),
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		signer := parentKey
+		if parent == nil {
+			parent, signer = template, key
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed, key
+	}
+	root, rootKey := authority(60, "Synthetic Link Root", nil, nil)
+	issuer, issuerKey := authority(61, "Synthetic Link Issuing CA", root, rootKey)
+	copied, _ := authority(62, "Synthetic Link Issuing CA", nil, nil)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(63), Subject: pkix.Name{CommonName: "link.synthetic.test"},
+		DNSNames: []string{"link.synthetic.test"}, NotBefore: now, NotAfter: now.Add(24 * time.Hour), BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature}, issuer, key.Public(), issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The copy comes first, where a chain ordered by names would take it.
+	input, err := pkcs12.Modern2023.Encode(key, leaf, []*x509.Certificate{copied, issuer, root}, syntheticPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := Inspect(input, []byte(syntheticPassword))
+	if err != nil || len(summary.Certificates) != 4 {
+		t.Fatalf("inspect: %v %+v", err, summary)
+	}
+	type link struct {
+		parents []int
+		self    bool
+	}
+	want := []link{{[]int{2}, false}, {[]int{}, true}, {[]int{3}, false}, {[]int{}, true}}
+	for index, c := range summary.Certificates {
+		if !slices.Equal(c.Parents, want[index].parents) || c.SelfSigned != want[index].self || c.Parents == nil {
+			t.Fatalf("certificate %d (%s): parents %v self-signed %v", index, c.Subject, c.Parents, c.SelfSigned)
+		}
+	}
+	encoded, err := json.Marshal(summary)
+	if err != nil || !bytes.Contains(encoded, []byte(`"parents":[],"self_signed":true`)) || !bytes.Contains(encoded, []byte(`"parents":[2],"self_signed":false`)) {
+		t.Fatalf("the page reads: %s", encoded)
 	}
 }

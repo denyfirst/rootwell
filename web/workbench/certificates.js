@@ -84,9 +84,11 @@
 
   const nameOf = (record) => ui.unicodeName(ui.commonName(record.subject) || (record.dns_names && record.dns_names[0]) || (record.ip_addresses && record.ip_addresses[0]) || "Certificate");
   const hashOf = (record) => record.fingerprint.replace(/:/g, "").toLowerCase();
+  // A certificate that is not valid yet is neither good nor ending: it waits.
   function kindOf(record, now) {
-    const end = Date.parse(record.not_after);
-    if (!Number.isFinite(end) || end <= now) return "bad";
+    const start = Date.parse(record.not_before), end = Date.parse(record.not_after);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= now) return "bad";
+    if (now < start) return "early";
     return end - now <= soonDays * day ? "soon" : "good";
   }
 
@@ -162,7 +164,7 @@
     const places = record.locations && record.locations.length ? record.locations : [];
     link.appendChild(ui.el("span", places.length ? "row-cell" : "row-cell row-empty", places.length ? places.join(", ") : "—"));
     const pill = ui.el("span");
-    pill.appendChild(record.replaced_by ? ui.el("span", "pill pill-plain", "Replaced") : ui.pill(record.not_after, now));
+    pill.appendChild(record.replaced_by ? ui.el("span", "pill pill-plain", "Replaced") : ui.pill(record.not_before, record.not_after, now));
     link.appendChild(pill);
     const key = ui.el("span");
     if (record.has_private_key && record.key_status === "matched") {
@@ -223,9 +225,9 @@
     // A replaced certificate is kept, but it no longer counts.
     const current = records.filter((r) => !r.replaced_by);
     const replaced = records.length - current.length;
-    if (filter === "replaced" && !replaced) filter = "all";
-    const counts = { all: current.length, good: 0, soon: 0, bad: 0 };
+    const counts = { all: current.length, good: 0, soon: 0, bad: 0, early: 0 };
     for (const record of current) counts[kindOf(record, now)]++;
+    if ((filter === "replaced" && !replaced) || (filter === "early" && !counts.early)) filter = "all";
     const any = records.length > 0;
     empty.hidden = any;
     stats.hidden = !any;
@@ -237,6 +239,7 @@
       statTile("good", "Good", counts.good, "ok"),
       statTile("soon", "Expiring soon", counts.soon, "alert"),
       statTile("bad", "Expired", counts.bad, "bad"),
+      ...(counts.early ? [statTile("early", "Not valid yet", counts.early, "alert")] : []),
       ...(replaced ? [statTile("replaced", "Replaced", replaced, "renew")] : []),
     );
     const query = searchRow.hidden ? "" : search.value.trim().toLowerCase();
@@ -325,11 +328,16 @@
   function certificateItems(found, kind, now) {
     if (!found.length) return [];
     const first = found[0];
-    const when = ui.lifetime(first.not_after, now).text;
+    const when = ui.lifetime(first.not_before, first.not_after, now).text;
     if (found.length > 1) {
       return [{ kind, icon: kind === "bad" ? "bad" : "alert",
-        title: found.length + (kind === "bad" ? " certificates have ended" : " certificates end within 30 days"),
+        title: found.length + (kind === "bad" ? " certificates have ended" : kind === "early" ? " certificates are not valid yet" : " certificates end within 30 days"),
         detail: "The first: " + nameOf(first) + ", " + when.toLowerCase() + ".", action: ["Show them", () => showOnly(kind)] }];
+    }
+    // Browsers refuse it until it starts; there is nothing to renew.
+    if (kind === "early") {
+      return [{ kind, icon: "alert", title: nameOf(first) + " is not valid yet",
+        detail: when + ". Browsers refuse it until then.", action: ["Open", () => showSheet(first)] }];
     }
     const renewing = waiting.some((q) => q.renews === first.fingerprint);
     const named = (first.dns_names || []).length || (first.ip_addresses || []).length;
@@ -402,17 +410,19 @@
       return;
     }
     const byEnd = (a, b) => Date.parse(a.not_after) - Date.parse(b.not_after);
+    const byStart = (a, b) => Date.parse(a.not_before) - Date.parse(b.not_before);
     const items = [
       ...certificateItems(current.filter((r) => kindOf(r, now) === "bad").sort(byEnd), "bad", now),
       ...certificateItems(current.filter((r) => kindOf(r, now) === "soon").sort(byEnd), "soon", now),
+      ...certificateItems(current.filter((r) => kindOf(r, now) === "early").sort(byStart), "early", now),
       ...(side.sites ? siteItems(side.sites) : []),
       ...(side.alerts ? alertItems(side.alerts) : []),
     ];
-    const order = { bad: 0, soon: 1, info: 2 };
+    const order = { bad: 0, soon: 1, early: 1, info: 2 };
     items.sort((a, b) => order[a.kind] - order[b.kind]);
     // "Nothing needs you" is said only when both other answers came back.
     const next = items.length || !side.alerts || !side.sites ? null : current.filter((r) => kindOf(r, now) === "good").sort(byEnd)[0];
-    const key = JSON.stringify([items.map((i) => [i.kind, i.title, i.detail, i.action[0]]), next && [next.fingerprint, ui.lifetime(next.not_after, now).text]]);
+    const key = JSON.stringify([items.map((i) => [i.kind, i.title, i.detail, i.action[0]]), next && [next.fingerprint, ui.lifetime(next.not_before, next.not_after, now).text]]);
     if (key === shownAttention) return;
     shownAttention = key;
     attention.hidden = !items.length;
@@ -430,7 +440,7 @@
     mark.appendChild(ui.icon("ok"));
     const words = ui.el("div");
     words.appendChild(ui.el("strong", "", "Nothing needs you now"));
-    words.appendChild(ui.el("small", "", "Next to end: " + nameOf(next) + ", " + ui.lifetime(next.not_after, now).text.toLowerCase() + "."));
+    words.appendChild(ui.el("small", "", "Next to end: " + nameOf(next) + ", " + ui.lifetime(next.not_before, next.not_after, now).text.toLowerCase() + "."));
     const look = ui.el("button", "btn btn-ghost btn-sm", "Open");
     look.type = "button";
     look.addEventListener("click", () => showSheet(next));
@@ -497,9 +507,9 @@
   // Who vouches for the certificate, nearest first, from the issuers saved
   // with it. A chain that stops before a root says so.
   function drawChain(record, now) {
-    const links = [{ subject: record.subject, not_after: record.not_after, root: false, own: true }, ...(record.chain || [])];
+    const links = [{ subject: record.subject, not_before: record.not_before, not_after: record.not_after, root: false, own: true }, ...(record.chain || [])];
     const nodes = links.map((link) => {
-      const node = ui.el("div", "link " + (Date.parse(link.not_after) > now ? "ok" : "broken"));
+      const node = ui.el("div", "link " + (ui.current(link.not_before, link.not_after, now) ? "ok" : "broken"));
       const mark = ui.el("span", "link-mark");
       mark.appendChild(ui.icon(link.root ? "root" : "certificate"));
       node.appendChild(mark);
@@ -507,7 +517,7 @@
       words.appendChild(ui.el("strong", "", ui.unicodeName(ui.commonName(link.subject)) || "Certificate"));
       words.appendChild(ui.el("small", "", link.own ? "This certificate" : link.root ? "Root" : "Intermediate"));
       node.appendChild(words);
-      node.appendChild(ui.pill(link.not_after, now));
+      node.appendChild(ui.pill(link.not_before, link.not_after, now));
       return node;
     });
     const last = links[links.length - 1];
@@ -531,7 +541,7 @@
     if (!same && deleteTarget) closeDelete();
     open = record;
     const now = Date.now();
-    sheetPill.replaceChildren(record.replaced_by ? ui.el("span", "pill pill-plain", "Replaced") : ui.pill(record.not_after, now));
+    sheetPill.replaceChildren(record.replaced_by ? ui.el("span", "pill pill-plain", "Replaced") : ui.pill(record.not_before, record.not_after, now));
     drawNote(record);
     const hero = ui.el("div", "cert-hero");
     const mark = ui.el("span", "cert-mark");
@@ -646,7 +656,13 @@
   }
 
   function fromHash() {
-    const wanted = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+    let wanted = "";
+    // A link that is not well formed names no certificate.
+    try {
+      wanted = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+    } catch {
+      wanted = "";
+    }
     if (!wanted) return closeSheet();
     const record = records.find((r) => hashOf(r) === wanted);
     if (record) showSheet(record);
@@ -1399,7 +1415,7 @@
     card.appendChild(words);
     card.appendChild(record.key_status === "matched" ? ui.el("span", "pill pill-good", "Key matches") :
       record.key_status === "mismatch" ? ui.el("span", "pill pill-bad", "Key does not match") :
-      record.finishes_request ? ui.el("span", "pill pill-good", "Key from your request") : ui.pill(record.not_after));
+      record.finishes_request ? ui.el("span", "pill pill-good", "Key from your request") : ui.pill(record.not_before, record.not_after));
     addPreview.replaceChildren(card);
   }
 

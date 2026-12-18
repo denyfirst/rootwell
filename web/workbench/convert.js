@@ -150,21 +150,23 @@
     return { parts: bytes, where, name: ui.commonName(leaf.subject), leaf: leaf.sha256, intermediates, root, extra: list.length - 1 - intermediates.length - root };
   }
 
-  // The PFX's own list, ordered leaf first by issuer name. The engine checks
-  // every signature again when a new PFX is made.
+  // The PFX's own list, leaf first, then each certificate whose key signed
+  // the one before, up to a root, which signed itself: the engine checked
+  // the signatures, since a name alone can be copied. The engine checks them
+  // again when a new PFX is made.
   function pfxChain(list) {
-    const leaf = list.find((c) => c.matching_key);
+    const leaf = list.findIndex((c) => c.matching_key);
     const order = [leaf];
     let at = leaf;
-    while (at.subject !== at.issuer) {
-      const next = list.find((c) => !order.includes(c) && c.subject === at.issuer);
-      if (!next) break;
+    while (!list[at].self_signed) {
+      const next = (list[at].parents || []).find((i) => Number.isInteger(i) && i >= 0 && i < list.length && !order.includes(i));
+      if (next === undefined) break;
       order.push(next);
       at = next;
     }
-    const intermediates = order.slice(1).filter((c) => c.subject !== c.issuer).map((c) => c.fingerprint);
-    const root = order.length > 1 && at.subject === at.issuer ? 1 : 0;
-    return { name: ui.commonName(leaf.subject), leaf: leaf.fingerprint, intermediates, root, extra: list.length - 1 - intermediates.length - root };
+    const intermediates = order.slice(1).filter((i) => !list[i].self_signed).map((i) => list[i].fingerprint);
+    const root = order.length > 1 && list[at].self_signed ? 1 : 0;
+    return { name: ui.commonName(list[leaf].subject), leaf: list[leaf].fingerprint, intermediates, root, extra: list.length - 1 - intermediates.length - root };
   }
 
   async function keyMatches(signal) {

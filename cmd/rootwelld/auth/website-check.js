@@ -52,20 +52,24 @@
   }
 
   // Whole days, counted up: a certificate with 73.9 days to go has 74 left,
-  // and one that ended an hour ago expired today.
-  function lifetimePill(notAfter, now) {
-    const end = Date.parse(notAfter);
-    if (!Number.isFinite(end)) return null;
+  // and one that ended an hour ago expired today. One that has not begun
+  // says when it starts: browsers refuse it until then.
+  function lifetimePill(notBefore, notAfter, now) {
+    const start = Date.parse(notBefore), end = Date.parse(notAfter);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
     const day = 86400000;
     if (end <= now) {
       const ago = Math.floor((now - end) / day);
       return el("span", "pill pill-bad", ago === 0 ? "Expired today" : ago === 1 ? "Expired yesterday" : `Expired ${ago} days ago`);
     }
-    const left = Math.ceil((end - now) / day);
     // The words every page uses: days while they matter, then months and years.
-    const text = left === 1 ? "1 day left" : left <= 120 ? `${left} days left` :
-      left < 730 ? `${Math.floor(left / 30.44)} months left` : `${Math.floor(left / 365.25)} years left`;
-    return el("span", left <= 30 ? "pill pill-soon" : "pill pill-good", text);
+    const span = (days) => days <= 120 ? `${days} days` : days < 730 ? `${Math.floor(days / 30.44)} months` : `${Math.floor(days / 365.25)} years`;
+    if (now < start) {
+      const until = Math.floor((start - now) / day);
+      return el("span", "pill pill-early", until === 0 ? "Starts today" : until === 1 ? "Starts tomorrow" : `Starts in ${span(until)}`);
+    }
+    const left = Math.ceil((end - now) / day);
+    return el("span", left <= 30 ? "pill pill-soon" : "pill pill-good", left === 1 ? "1 day left" : `${span(left)} left`);
   }
 
   // What a person typed, as the server expects it: a name or address, an
@@ -119,7 +123,7 @@
     words.appendChild(el("strong", "", certificate.subject || certificate.fingerprint));
     words.appendChild(el("small", "", facts.join(" · ")));
     link.appendChild(words);
-    const pill = certificate.not_after ? lifetimePill(certificate.not_after, now) : null;
+    const pill = lifetimePill(certificate.not_before, certificate.not_after, now);
     if (pill) link.appendChild(pill);
     return link;
   }
@@ -478,8 +482,14 @@
 
   form.addEventListener("submit", check);
   void Promise.all([loadWatched(), loadKept()]).then(([, records]) => drawPicks(records));
-  // Certificates links here as /website-check#name.
-  const named = decodeURIComponent(location.hash.slice(1));
+  // Certificates links here as /website-check#name. A link that is not well
+  // formed names nothing.
+  let named = "";
+  try {
+    named = decodeURIComponent(location.hash.slice(1));
+  } catch {
+    named = "";
+  }
   if (target(named)) input.value = named;
   document.addEventListener("visibilitychange", () => { if (document.hidden) active?.abort(); });
 })();

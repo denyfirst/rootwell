@@ -14,6 +14,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/denyfirst/rootwell/internal/browserchain"
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/keymatch"
@@ -33,6 +34,11 @@ type Certificate struct {
 	Fingerprint string `json:"fingerprint"`
 	IsCA        bool   `json:"is_ca"`
 	MatchingKey bool   `json:"matching_key"`
+	// Parents are the positions of the certificates in the same PFX whose
+	// keys signed this one, and SelfSigned says it signed itself. Pages order
+	// a chain by these, never by names alone.
+	Parents    []int `json:"parents"`
+	SelfSigned bool  `json:"self_signed"`
 }
 
 // RevealKey reauthenticates the exact selected matching certificate and
@@ -93,7 +99,8 @@ type Summary struct {
 }
 
 // Inspect opens a PFX with its password, which is empty for a PFX saved
-// without one, and returns public certificate metadata only.
+// without one, and returns public certificate metadata only: with, for each
+// certificate, the ones in the PFX whose signatures it carries.
 func Inspect(input, password []byte) (Summary, error) {
 	if len(input) == 0 || len(input) > 1<<20 || len(password) > 128 {
 		return Summary{}, ErrInvalid
@@ -107,7 +114,41 @@ func Inspect(input, password []byte) (Summary, error) {
 	for _, additional := range result.Additional {
 		certs = append(certs, summarize(additional, false))
 	}
+	if !link(result, certs) {
+		return Summary{}, ErrInvalid
+	}
 	return Summary{Certificates: certs}, nil
+}
+
+// link fills in who signed whom, by the certificates' own signatures.
+func link(result pfxinspect.Result, certs []Certificate) bool {
+	parsed := make([]*x509.Certificate, 0, len(certs))
+	copies := make([][]byte, 0, len(certs))
+	defer func() {
+		for _, der := range copies {
+			clear(der)
+		}
+	}()
+	for _, c := range certs {
+		der, ok := result.CertificateDER(c.Fingerprint)
+		if !ok {
+			return false
+		}
+		copies = append(copies, der)
+		certificate, err := certinspect.ParseDER(der)
+		if err != nil {
+			return false
+		}
+		parsed = append(parsed, certificate)
+	}
+	links, ok := browserchain.Links(parsed)
+	if !ok {
+		return false
+	}
+	for index := range certs {
+		certs[index].Parents, certs[index].SelfSigned = links[index].Parents, links[index].SelfSigned
+	}
+	return true
 }
 
 func summarize(result certinspect.Result, matching bool) Certificate {

@@ -93,7 +93,7 @@
     words.appendChild(ui.el("p", "", "Issued by " + ui.commonName(detail.issuer)));
     hero.appendChild(words);
     top.appendChild(hero);
-    top.appendChild(ui.pill(detail.validity.not_after));
+    top.appendChild(ui.pill(detail.validity.not_before, detail.validity.not_after));
     body.appendChild(top);
     body.appendChild(ui.lifetimeBar(detail.validity.not_before, detail.validity.not_after));
     const facts = ui.el("div", "facts gap-top");
@@ -187,8 +187,7 @@
     const now = Date.now();
     for (const index of order) {
       const certificate = certificates[index];
-      const expired = Date.parse(certificate.not_after) <= now;
-      const link = ui.el("div", "link " + (expired ? "broken" : "ok"));
+      const link = ui.el("div", "link " + (ui.current(certificate.not_before, certificate.not_after, now) ? "ok" : "broken"));
       const mark = ui.el("span", "link-mark");
       const label = role(certificate, index, analysis, certificates);
       mark.appendChild(ui.icon(label === "Root" ? "root" : "certificate"));
@@ -197,7 +196,7 @@
       words.appendChild(ui.el("strong", "", ui.commonName(certificate.subject)));
       words.appendChild(ui.el("small", "", label));
       link.appendChild(words);
-      link.appendChild(ui.pill(certificate.not_after, now));
+      link.appendChild(ui.pill(certificate.not_before, certificate.not_after, now));
       chain.appendChild(link);
     }
     body.appendChild(chain);
