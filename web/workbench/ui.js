@@ -56,25 +56,39 @@
 
   const day = 86400000;
 
+  // A number of days as a person reads it: days while they matter, then
+  // months and years for a long time.
+  function span(days) {
+    return days <= 120 ? days + " days" : days < 730 ? Math.floor(days / 30.44) + " months" : Math.floor(days / 365.25) + " years";
+  }
+
   // Whole days, counted up: 73.9 days to go is 74 left; ended an hour ago is
-  // "Expired today".
-  function lifetime(notAfter, now) {
-    const end = Date.parse(notAfter);
-    if (!Number.isFinite(end)) return { kind: "plain", text: "Unknown end date" };
+  // "Expired today". One that has not begun says when it starts: browsers
+  // refuse it until then, so it is not good yet, however long it lasts.
+  function lifetime(notBefore, notAfter, now) {
+    const start = Date.parse(notBefore), end = Date.parse(notAfter);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return { kind: "plain", text: "Unknown dates" };
     if (end <= now) {
       const ago = Math.floor((now - end) / day);
       return { kind: "bad", text: ago === 0 ? "Expired today" : ago === 1 ? "Expired yesterday" : "Expired " + ago + " days ago" };
     }
+    if (now < start) {
+      const until = Math.floor((start - now) / day);
+      return { kind: "early", text: until === 0 ? "Starts today" : until === 1 ? "Starts tomorrow" : "Starts in " + span(until) };
+    }
     const left = Math.ceil((end - now) / day);
-    // Days while they matter; months and years for a long life.
-    const text = left === 1 ? "1 day left" : left <= 120 ? left + " days left" :
-      left < 730 ? Math.floor(left / 30.44) + " months left" : Math.floor(left / 365.25) + " years left";
-    return { kind: left <= 30 ? "soon" : "good", text };
+    return { kind: left <= 30 ? "soon" : "good", text: left === 1 ? "1 day left" : span(left) + " left" };
   }
 
-  function pill(notAfter, now) {
-    const state = lifetime(notAfter, now === undefined ? Date.now() : now);
+  function pill(notBefore, notAfter, now) {
+    const state = lifetime(notBefore, notAfter, now === undefined ? Date.now() : now);
     return el("span", "pill pill-" + state.kind, state.text);
+  }
+
+  // Whether a certificate works at this moment: begun and not yet ended.
+  function current(notBefore, notAfter, now) {
+    const kind = lifetime(notBefore, notAfter, now).kind;
+    return kind === "good" || kind === "soon";
   }
 
   // The lifetime bar: start, end, and where today falls.
@@ -85,7 +99,7 @@
     const at = now === undefined ? Date.now() : now;
     const share = Math.max(0, Math.min(1, (at - start) / (end - start)));
     const bar = el("div", "lifetime-bar");
-    const fill = el("div", "lifetime-fill " + lifetime(notAfter, at).kind);
+    const fill = el("div", "lifetime-fill " + lifetime(notBefore, notAfter, at).kind);
     fill.style.width = (share * 100).toFixed(1) + "%";
     const today = el("div", "lifetime-today");
     today.style.left = "calc(" + (share * 100).toFixed(1) + "% - 1px)";
@@ -105,17 +119,44 @@
     return when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   }
 
-  // The common name of a distinguished name as Go prints it ("CN=a,O=b"),
-  // or the whole name when there is none.
+  // The attributes of a distinguished name as Go prints it ("CN=a,O=b\,c"),
+  // in order. A comma, plus or equals sign after a backslash belongs to the
+  // value, so no value can pass part of itself off as another attribute.
+  function attributes(dn) {
+    const text = String(dn || "");
+    const found = [];
+    let part = "", type = null;
+    const finish = () => {
+      if (type !== null) found.push([type, part]);
+      type = null;
+      part = "";
+    };
+    for (let at = 0; at < text.length; at++) {
+      const c = text[at];
+      if (c === "\\" && at + 1 < text.length) part += text[++at];
+      else if (c === "=" && type === null) { type = part; part = ""; }
+      else if (c === "," || c === "+") finish();
+      else part += c;
+    }
+    finish();
+    return found;
+  }
+
+  // The first value of one attribute that is not empty, or "".
+  function attribute(dn, type) {
+    const hit = attributes(dn).find(([name, value]) => name === type && value);
+    return hit ? hit[1] : "";
+  }
+
+  // The common name of a distinguished name, or the whole name when there
+  // is none.
   function commonName(dn) {
-    const match = /(?:^|,)CN=((?:\\.|[^,\\])+)/.exec(String(dn || ""));
-    return match ? match[1].replace(/\\(.)/g, "$1") : String(dn || "");
+    return attribute(dn, "CN") || String(dn || "");
   }
 
   // The organization of a distinguished name ("O=Let's Encrypt"), or "".
   function organization(dn) {
-    const match = /(?:^|,)O=((?:\\.|[^,\\])+)/.exec(String(dn || ""));
-    return match ? match[1].replace(/\\(.)/g, "$1") : "";
+    return attribute(dn, "O");
   }
 
   // Who issued a certificate, as a person knows them: the organization, else
@@ -392,7 +433,7 @@
   }
 
   Object.defineProperty(globalThis, "rootwellUI", {
-    value: Object.freeze({ icon, el, lifetime, pill, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
+    value: Object.freeze({ icon, el, lifetime, pill, current, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
       chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem }),
     writable: false, configurable: false, enumerable: false,
   });

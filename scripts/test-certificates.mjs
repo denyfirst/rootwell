@@ -297,6 +297,11 @@ assert.deepEqual(rows().map(rowText), ["old.test Synthetic CA 3"]);
 assert.equal($("stats").children[3].attributes["aria-pressed"], "true");
 $("stats").children[3].listeners.click();
 assert.equal(rows().length, 4);
+// A link that is not well formed names no certificate, and breaks nothing.
+location_.hash = "#%E0%A4%A";
+win.listeners.hashchange();
+assert.equal($("sheet").hidden, true);
+location_.hash = "";
 
 // One certificate: names, key, places, owner and the website link.
 const shop = api.records[0];
@@ -944,8 +949,8 @@ assert.equal($("download-key-password").value, "", "the key file password is for
 // Names as people know them: the issuer's organization, a name in its own
 // letters, an address; search finds each of them, and the sheet draws the chain.
 {
-  const leChain = [{ subject: "CN=YE2,O=Let's Encrypt,C=US", issuer: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", not_after: iso(Date.now() + 500 * day), root: false },
-    { subject: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", issuer: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", not_after: iso(Date.now() + 3000 * day), root: true }];
+  const leChain = [{ subject: "CN=YE2,O=Let's Encrypt,C=US", issuer: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", not_before: iso(Date.now() - 400 * day), not_after: iso(Date.now() + 500 * day), root: false },
+    { subject: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", issuer: "CN=ISRG Root X2,O=Internet Security Research Group,C=US", not_before: iso(Date.now() - 2000 * day), not_after: iso(Date.now() + 3000 * day), root: true }];
   api.records = [record(10, "xn--bak-lua.lab.az", 60, { issuer: "CN=YE2,O=Let's Encrypt,C=US", chain: leChain }),
     record(11, "nas", 90, { dns_names: [], ip_addresses: ["10.0.0.5", "fd00::5"], key_type: "RSA 2048" }),
     ...[12, 13, 14, 15, 16, 17].map((n) => record(n, "host" + n + ".test", 100 + n))];
@@ -964,7 +969,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   await go(api.records[0]);
   assert.match($("sheet-hero").text(), /^bak\u0131\.lab\.az Issued by Let's Encrypt \u00b7 YE2/);
   assert.equal($("sheet-names").text(), "bak\u0131.lab.az (xn--bak-lua.lab.az)");
-  assert.match($("sheet-chain").text(), /^bak\u0131\.lab\.az This certificate .* YE2 Intermediate .* ISRG Root X2 Root /);
+  assert.match($("sheet-chain").text(), /^bak\u0131\.lab\.az This certificate 60 days left YE2 Intermediate 16 months left ISRG Root X2 Root 8 years left/);
   assert.equal($("sheet-chain").children.filter((n) => /gap/.test(n.className)).length, 0, "a chain that reaches its root has no gap");
   await go(api.records[1]);
   assert.equal($("sheet-names").text(), "10.0.0.5 fd00::5");
@@ -1104,6 +1109,47 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   await fresh();
   assert.equal($("attention").hidden, true);
   assert.equal($("all-clear").text(), "Nothing needs you now Next to end: api.test, 9 months left. Open");
+
+  // A certificate that is not valid yet waits: neither good nor ending, it
+  // has its own count, and the card says when it starts. An intermediate
+  // that has not started breaks the chain until it does.
+  const early = record(39, "next.test", 90, { not_before: iso(Date.now() + 3.5 * day),
+    chain: [{ subject: "CN=Next CA", issuer: "CN=Next Root", not_before: iso(Date.now() + 1.5 * day), not_after: iso(Date.now() + 900 * day), root: false }] });
+  api.records = [later, fine, early];
+  await fresh();
+  assert.deepEqual($("stats").children.map((s) => s.text()), ["3 All", "2 Good", "0 Expiring soon", "0 Expired", "1 Not valid yet"]);
+  assert.equal($("stats").children[4].children[0].className, "stat-mark early");
+  const earlyRow = rows().find((r) => rowText(r).startsWith("next.test"));
+  assert.match(earlyRow.text(), /Starts in 3 days/);
+  assert.doesNotMatch(earlyRow.text(), /days left|months left/);
+  assert.equal(earlyRow.all().find((n) => /^pill pill-/.test(n.className)).className, "pill pill-early");
+  assert.deepEqual(strip(), [["early", "next.test is not valid yet Starts in 3 days. Browsers refuse it until then.", "Open", "button"]]);
+  assert.equal($("all-clear").hidden, true);
+  press("next.test is not valid yet");
+  assert.equal($("sheet").hidden, false);
+  assert.equal($("sheet-pill").text(), "Starts in 3 days");
+  assert.equal($("sheet-hero").all().find((n) => /lifetime-fill/.test(n.className)).className, "lifetime-fill early");
+  assert.equal($("sheet-chain").text(), "next.test This certificate Starts in 3 days Next CA Intermediate Starts tomorrow Next Root Not saved with this certificate");
+  assert.deepEqual($("sheet-chain").children.map((n) => n.className), ["link broken", "link broken", "link gap"]);
+  $("sheet-close").listeners.click();
+  $("stats").children[4].listeners.click();
+  assert.deepEqual(rows().map(rowText), ["next.test Synthetic CA 39"]);
+  // Several: counted, the first to start named, the list shows them.
+  api.records = [later, early, record(40, "soon.test", 60, { not_before: iso(Date.now() + 1.5 * day) })];
+  await fresh();
+  assert.deepEqual(strip(), [["early", "2 certificates are not valid yet The first: soon.test, starts tomorrow.", "Show them", "button"]]);
+  press("2 certificates are not valid yet");
+  assert.deepEqual(rows().map(rowText).sort(), ["next.test Synthetic CA 39", "soon.test Synthetic CA 40"]);
+  assert.equal($("stats").children[4].attributes["aria-pressed"], "true");
+  // Once none waits, the list shows them all again.
+  api.records = [later, fine];
+  await fresh();
+  assert.equal($("stats").children.length, 4);
+  assert.equal(rows().length, 2);
+  const styles = read("rootwell.css");
+  assert.match(styles, /\n\.pill-soon, \.pill-early \{ color: var\(--weak\); background: var\(--weak-wash\); \}/);
+  assert.match(styles, /\n\.stat-mark\.soon, \.stat-mark\.early \{ color: var\(--weak\); background: var\(--weak-wash\); \}/);
+  assert.match(styles, /\n\.lifetime-fill\.soon, \.lifetime-fill\.early \{ background: var\(--weak\); \}/);
 
   // Watched websites with a problem, or something to look at.
   api.records = [later, fine];

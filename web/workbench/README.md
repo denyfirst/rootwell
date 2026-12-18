@@ -58,8 +58,10 @@ The hidden Renewals page and its older stylesheet were removed on
   and the dialogs stay outside every moving box. With reduced motion asked
   for, nothing moves.
 - `ui.js` — helpers every page uses: elements built with `textContent`,
-  icons, status pills, the lifetime bar, the chain order, drop zones, a ZIP
-  writer and a password maker.
+  icons, status pills that know when a certificate starts as well as when it
+  ends, the lifetime bar, names read from a distinguished name with its
+  escapes kept (an escaped comma never starts another attribute), the chain
+  order, drop zones, a ZIP writer and a password maker.
 - `theme.js` — the colour scheme switch; it remembers only that choice.
 - `session.js` — Sign out; it talks only to `/api/session`.
 - `fresh.js` — the dialog that asks for a code from the phone when Rootwell

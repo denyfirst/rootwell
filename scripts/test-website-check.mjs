@@ -54,13 +54,13 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
   ids["site-form"].requestSubmit = () => ids["site-form"].listeners.submit({ preventDefault() {} });
-  return { ids, requests, watch, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
+  return { ids, requests, watch, docListeners, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
 }
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const days = (n) => new Date(Date.now() + n * 86400000).toISOString();
-const leaf = { fingerprint: "AA", subject: "shop.example.com", issuer: "R11", role: "leaf", sent: true, in_date: true, use: "path", not_after: days(74) };
-const inter = { fingerprint: "BB", subject: "R11", issuer: "ISRG Root X1", role: "intermediate", sent: true, in_date: true, use: "path", not_after: days(500) };
-const root = { fingerprint: "CC", subject: "ISRG Root X1", role: "trust-anchor", sent: false, in_date: true, use: "path", not_after: days(3000) };
+const leaf = { fingerprint: "AA", subject: "shop.example.com", issuer: "R11", role: "leaf", sent: true, in_date: true, use: "path", not_before: days(-16), not_after: days(74) };
+const inter = { fingerprint: "BB", subject: "R11", issuer: "ISRG Root X1", role: "intermediate", sent: true, in_date: true, use: "path", not_before: days(-400), not_after: days(500) };
+const root = { fingerprint: "CC", subject: "ISRG Root X1", role: "trust-anchor", sent: false, in_date: true, use: "path", not_before: days(-3000), not_after: days(3000) };
 const healthy = { hostname: "shop.example.com", port: 443, state: "verified", trusted: true, trust_source: "public", path: [leaf, inter, root], presented: [leaf, inter], findings: [], observed_at: new Date().toISOString(), tls_version: "TLS 1.3", address: "203.0.113.5" };
 const note = (code, title, certificates = []) => ({ code, level: "note", title, detail: title + " detail.", action: "", certificates });
 
@@ -91,8 +91,8 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
 // What emanat.az sends: the chain, an older chain for old devices and a root.
 // All green, both explained once, nothing to fix.
 {
-  const cross = { fingerprint: "DD", subject: "Root R46", role: "intermediate", sent: true, in_date: true, use: "older-path", not_after: days(4000) };
-  const oldest = { fingerprint: "EE", subject: "AAA Certificate Services", role: "intermediate", sent: true, in_date: true, use: "root", not_after: days(760) };
+  const cross = { fingerprint: "DD", subject: "Root R46", role: "intermediate", sent: true, in_date: true, use: "older-path", not_before: days(-900), not_after: days(4000) };
+  const oldest = { fingerprint: "EE", subject: "AAA Certificate Services", role: "intermediate", sent: true, in_date: true, use: "root", not_before: days(-7000), not_after: days(760) };
   const report = { ...healthy, presented: [leaf, inter, cross, oldest], findings: [note("older-chain", "The server also sends a chain for older devices", ["DD"]), note("sent-root", "The server sends a root certificate", ["EE"])] };
   const f = fixture({ reply: () => answer(200, report) });
   await f.submit("emanat.az");
@@ -109,7 +109,7 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
 
 // A certificate that belongs to no chain is amber, named and listed to fix.
 {
-  const stray = { fingerprint: "FF", subject: "Old Issuer", role: "intermediate", sent: true, in_date: true, use: "unrelated", not_after: days(300) };
+  const stray = { fingerprint: "FF", subject: "Old Issuer", role: "intermediate", sent: true, in_date: true, use: "unrelated", not_before: days(-60), not_after: days(300) };
   const report = { ...healthy, state: "attention", presented: [leaf, inter, stray],
     findings: [{ code: "unrelated", level: "attention", title: "The server sends a certificate that does not belong here", detail: "\u201cOld Issuer\u201d is not part of any chain.", action: "Remove \u201cOld Issuer\u201d.", certificates: ["FF"] }] };
   const f = fixture({ reply: () => answer(200, report) });
@@ -138,7 +138,7 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
 
 // What the server sends past a missing issuer is kept, not called extra.
 {
-  const upper = { fingerprint: "EE", subject: "Upper Issuer", role: "intermediate", sent: true, position: 2, in_date: true, use: "unplaced", not_after: days(300) };
+  const upper = { fingerprint: "EE", subject: "Upper Issuer", role: "intermediate", sent: true, position: 2, in_date: true, use: "unplaced", not_before: days(-60), not_after: days(300) };
   const report = { ...healthy, state: "failed", trusted: false, trust_source: "", path: [leaf], presented: [leaf, upper],
     findings: [
       { code: "missing-issuer", level: "failed", title: "\u201cR11\u201d is missing from the chain", detail: "The server does not send \u201cR11\u201d.", action: "Add \u201cR11\u201d after the website certificate.", certificates: [] },
@@ -233,6 +233,27 @@ for (const bad of ["", "   ", "shop example.com"]) {
 {
   const f = fixture({ reply: () => answer(200, healthy), hash: "#mail.example.com" });
   assert.equal(f.ids.site.value, "mail.example.com");
+}
+
+// A link that is not well formed names nothing, and stops nothing after it.
+{
+  const f = fixture({ reply: () => answer(200, healthy), hash: "#%E0%A4%A" });
+  assert.equal(f.ids.site.value, "");
+  assert.equal(typeof f.docListeners.visibilitychange, "function");
+}
+
+// A certificate that has not started says when it starts, in amber: browsers
+// refuse it until then, however long it lasts.
+{
+  for (const [start, words] of [[0.4, "Starts today"], [1.5, "Starts tomorrow"], [3.5, "Starts in 3 days"]]) {
+    const next = { ...leaf, in_date: false, not_before: days(start), not_after: days(90) };
+    const f = fixture({ reply: () => answer(200, { ...healthy, path: [next, inter, root], presented: [next, inter] }) });
+    await f.submit("shop.example.com");
+    const pill = f.ids["site-result"].all((n) => n.textContent === words)[0];
+    assert.ok(pill, words);
+    assert.equal(pill.className, "pill pill-early");
+    assert.doesNotMatch(f.ids["site-result"].text(), /(89|90) days left/);
+  }
 }
 
 // Watching: a checked site can be watched, is then named Watched with a link

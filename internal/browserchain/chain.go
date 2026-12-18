@@ -86,33 +86,55 @@ func Process(inputs [][]byte) string {
 		}
 	}
 	result := Result{Verification: "not-performed", TrustAnchor: "not-selected"}
-	signatureChecks := 0
-	for childIndex, child := range parsed {
-		item := Certificate{SHA256: fingerprints[childIndex], Parents: []int{}}
-		for parentIndex, parent := range parsed {
-			if !parent.BasicConstraintsValid || !parent.IsCA || !bytes.Equal(child.RawIssuer, parent.RawSubject) {
-				continue
-			}
-			signatureChecks++
-			if signatureChecks > maxSignatureChecks {
-				return failure("invalid-public-collection")
-			}
-			if err := child.CheckSignatureFrom(parent); err != nil {
-				continue
-			}
-			if childIndex == parentIndex {
-				item.SelfSigned = true
-			} else {
-				item.Parents = append(item.Parents, parentIndex)
-			}
-		}
-		result.Certificates = append(result.Certificates, item)
+	links, ok := Links(parsed)
+	if !ok {
+		return failure("invalid-public-collection")
+	}
+	for index, link := range links {
+		result.Certificates = append(result.Certificates, Certificate{SHA256: fingerprints[index], Parents: link.Parents, SelfSigned: link.SelfSigned})
 	}
 	encoded, err := json.Marshal(Response{SchemaVersion: SchemaVersion, OK: true, Result: &result})
 	if err != nil || len(encoded) > maxResponseBytes {
 		return failure("internal-failure")
 	}
 	return string(encoded)
+}
+
+// Link is one certificate's issuers within a collection: the positions of
+// the certificates whose keys signed it, and whether it signed itself.
+type Link struct {
+	Parents    []int
+	SelfSigned bool
+}
+
+// Links finds every signed issuer relationship among certificates. A name
+// that matches is not enough: the issuer must be a certificate authority
+// whose key verifies the signature. It checks at most 256 signatures, and
+// refuses a collection that needs more.
+func Links(certificates []*x509.Certificate) ([]Link, bool) {
+	links := make([]Link, len(certificates))
+	signatureChecks := 0
+	for childIndex, child := range certificates {
+		links[childIndex].Parents = []int{}
+		for parentIndex, parent := range certificates {
+			if !parent.BasicConstraintsValid || !parent.IsCA || !bytes.Equal(child.RawIssuer, parent.RawSubject) {
+				continue
+			}
+			signatureChecks++
+			if signatureChecks > maxSignatureChecks {
+				return nil, false
+			}
+			if err := child.CheckSignatureFrom(parent); err != nil {
+				continue
+			}
+			if childIndex == parentIndex {
+				links[childIndex].SelfSigned = true
+			} else {
+				links[childIndex].Parents = append(links[childIndex].Parents, parentIndex)
+			}
+		}
+	}
+	return links, true
 }
 
 // FailureResponse covers rejected bridge arguments without reflecting input.

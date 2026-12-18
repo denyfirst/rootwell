@@ -1370,8 +1370,8 @@ Guarded by `TestWorkbenchHasNoNetworkOrProcessImports`,
 ## C28 — Local expiry overview cannot become a trust or renewal verdict
 
 Retired on 22 November 2026 with the page rebuild: the Explore expiry overview
-is gone. Inspect shows days left for each certificate from the engine's UTC
-validity dates (`TestProcessPublicCertificateAndBundle`,
+is gone. Inspect shows days left, or when a certificate starts, for each
+certificate from the engine's UTC validity dates (`TestProcessPublicCertificateAndBundle`,
 `scripts/test-inspect.mjs`); that is not a trust, renewal or deployment verdict.
 
 ## C29 — Guided handoff cannot choose trust or conceal changed sources
@@ -1653,14 +1653,19 @@ Guarded by `TestRenameAndRemoveLocationPreserveCertificateAndUnknownState`,
 ## C52 — Expiry triage is a local view, not a trust verdict
 
 The Certificates page counts saved certificates as good, expiring soon (30
-days or less) or expired against the browser clock, sorts them by end date,
-and filters or searches them in the page only. Counts cover every record even
-when a filter is pressed. Filters and search terms are not sent or stored and
+days or less), expired, or not valid yet against the browser clock, sorts them
+by end date, and filters or searches them in the page only. A certificate that
+has not started is never good, however long it lasts: browsers refuse it until
+then. It says when it starts, has its own count while one waits, and Needs
+your attention names it; an issuer that has not started breaks the chain on
+its sheet. Inspect and Website check word it the same way. Counts cover every
+record even when a filter is pressed. Filters and search terms are not sent or stored and
 change nothing saved. Server-clock expiry stays with the API (ADR 0041, C64).
 The counts are not a deployment, trust or renewal verdict; an incorrect browser
 clock remains a residual risk, and nothing is sent as a reminder.
 
-Guarded by `scripts/test-certificates.mjs`.
+Guarded by `scripts/test-certificates.mjs`, `scripts/test-inspect.mjs`,
+`scripts/test-website-check.mjs` and `TestTheListShowsIPNamesKeyTypeAndIssuers`.
 
 ## C53 — Inventory UI does not export sensitive metadata
 
@@ -1878,7 +1883,11 @@ password, which may be empty for a PFX saved without one. A refusal says
 whether the password was wrong or the protection is not one Rootwell reads.
 Inspection returns
 public certificate metadata only; additional certificates are included, not
-trusted. Every output reauthenticates the held PFX bytes with its password in
+trusted. Each certificate says which others in the same PFX signed it, found
+by its signature and never by a name alone, and Convert builds the chain it
+writes from these links: a certificate that copies an issuer's name with
+another key stays out of every chain (`TestInspectLinksIssuersBySignatureNotName`,
+`scripts/test-convert.mjs`). Every output reauthenticates the held PFX bytes with its password in
 the worker. Certificate outputs bind their full fingerprints. The private key
 comes out as unprotected PKCS#8 PEM, or as newly encrypted PKCS#8 PEM under a
 new password that must differ from the PFX password. A new PFX always needs a

@@ -559,10 +559,11 @@ func inventoryError(w http.ResponseWriter, err error) {
 
 // chainLink is one issuer above a saved certificate, nearest first.
 type chainLink struct {
-	Subject  string `json:"subject"`
-	Issuer   string `json:"issuer"`
-	NotAfter string `json:"not_after"`
-	Root     bool   `json:"root"`
+	Subject   string `json:"subject"`
+	Issuer    string `json:"issuer"`
+	NotBefore string `json:"not_before"`
+	NotAfter  string `json:"not_after"`
+	Root      bool   `json:"root"`
 }
 
 // certificateFacts reads what a page shows beside a saved certificate from
@@ -586,7 +587,7 @@ func certificateFacts(r publicinventory.Record) (ips []string, keyType string, c
 			break
 		}
 		chain = append(chain, chainLink{Subject: issuer.Subject.String(), Issuer: issuer.Issuer.String(),
-			NotAfter: issuer.NotAfter.UTC().Format(time.RFC3339), Root: bytes.Equal(issuer.RawIssuer, issuer.RawSubject) && issuer.CheckSignatureFrom(issuer) == nil})
+			NotBefore: issuer.NotBefore.UTC().Format(time.RFC3339), NotAfter: issuer.NotAfter.UTC().Format(time.RFC3339), Root: bytes.Equal(issuer.RawIssuer, issuer.RawSubject) && issuer.CheckSignatureFrom(issuer) == nil})
 	}
 	return ips, keyType, chain, authority
 }

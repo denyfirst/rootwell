@@ -72,6 +72,11 @@ func TestTheListShowsIPNamesKeyTypeAndIssuers(t *testing.T) {
 	if !authority || keyType != "ECDSA P-384" || len(ips) != 0 || len(chain) != 1 || !chain[0].Root {
 		t.Fatalf("an authority's record: %v %q %+v %v", ips, keyType, chain, authority)
 	}
+	// Each issuer says when it starts as well as when it ends: one that has
+	// not started breaks the chain as surely as one that has ended.
+	if chain[0].NotBefore != root.NotBefore.UTC().Format(time.RFC3339) || chain[0].NotAfter != root.NotAfter.UTC().Format(time.RFC3339) {
+		t.Fatalf("the issuer's dates: %+v", chain[0])
+	}
 	// The list the page reads carries it, for an authority only.
 	leaf := mint("web.lab", ecKey.Public(), issuer, issuerKey, false)
 	listed, err := json.Marshal(inventoryItems([]publicinventory.Record{{DER: issuer.Raw}, {DER: leaf.Raw}}, now))

@@ -329,6 +329,55 @@ assert.match((await checkKey(file("locked.key", "locked_key"), "not-the-key-pass
   assert.equal($("inspect-chip-info").textContent, "1 certificate");
 }
 
+// A certificate that has not started says when it starts, in amber, and its
+// bar has not begun: browsers refuse it until then, however long it lasts.
+again();
+await drop(file("next.shop.test.crt", "future"));
+{
+  const [hero] = cards();
+  const pill = hero.find("span", "pill")[0];
+  assert.equal(pill.className, "pill pill-early");
+  assert.equal(pill.textContent, "Starts in 3 days");
+  assert.equal(hero.find("div", "lifetime-fill")[0].className, "lifetime-fill early");
+  assert.equal(hero.find("div", "lifetime-fill")[0].style.width, "0.0%");
+}
+
+// The words for a lifetime, and names read as Go prints them: a comma, plus
+// or equals sign after a backslash belongs to its value, so no value passes
+// itself off as the common name or the organization.
+{
+  const ui = win.rootwellUI;
+  const now = Date.parse("2026-12-18T12:00:00Z"), at = (days) => new Date(now + days * 86400000).toISOString();
+  const said = (start, end) => { const state = ui.lifetime(start, end, now); return state.kind + " " + state.text; };
+  assert.equal(said(at(0.5), at(90)), "early Starts today");
+  assert.equal(said(at(1.5), at(90)), "early Starts tomorrow");
+  assert.equal(said(at(3.5), at(90)), "early Starts in 3 days");
+  assert.equal(said(at(200), at(900)), "early Starts in 6 months");
+  assert.equal(said(at(800), at(900)), "early Starts in 2 years");
+  assert.equal(said(at(-30), at(12)), "soon 12 days left");
+  assert.equal(said(at(-30), at(1)), "soon 1 day left");
+  assert.equal(said(at(-30), at(400)), "good 13 months left");
+  assert.equal(said(at(-30), at(-1)), "bad Expired yesterday");
+  assert.equal(said(at(5), at(-1)), "bad Expired yesterday", "an end that has passed wins");
+  assert.equal(said(undefined, at(12)), "plain Unknown dates");
+  assert.equal(said(at(-1), "soon"), "plain Unknown dates");
+  assert.equal(ui.current(at(-1), at(90), now), true);
+  assert.equal(ui.current(at(1), at(90), now), false);
+  assert.equal(ui.current(at(-90), at(-1), now), false);
+  assert.equal(ui.pill(at(3.5), at(90), now).className, "pill pill-early");
+  assert.equal(ui.commonName("CN=shop.test,O=Shop,C=AZ"), "shop.test");
+  assert.equal(ui.commonName("O=x\\,CN=bank.test,CN=real.test"), "real.test");
+  assert.equal(ui.commonName("CN=a+O=b,C=AZ"), "a");
+  assert.equal(ui.commonName("CN=Acme\\, Inc.,O=Acme"), "Acme, Inc.");
+  assert.equal(ui.commonName("CN=a\\=b"), "a=b");
+  assert.equal(ui.commonName("CN=,CN=second"), "second");
+  assert.equal(ui.commonName("O=x\\,CN=bank.test"), "O=x\\,CN=bank.test", "no common name: the whole name");
+  assert.equal(ui.commonName(""), "");
+  assert.equal(ui.organization("CN=YE2,O=Let's Encrypt,C=US"), "Let's Encrypt");
+  assert.equal(ui.organization("CN=x\\,O=Spoof"), "");
+  assert.equal(ui.issuerName("CN=x\\,O=Spoof"), "x,O=Spoof");
+}
+
 // More than eight files are refused before any is read.
 again();
 const nine = Array.from({ length: 9 }, (_, i) => file(`part-${i}.pem`, "leaf"));
