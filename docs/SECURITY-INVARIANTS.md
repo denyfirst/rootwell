@@ -99,7 +99,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `TestABundleOfManyElementsIsRefusedBeforeTheyAreRead` and
 `scripts/test-browser-wasm.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image
@@ -113,14 +113,22 @@ Nothing is built, signed or called reproduced for a tag that
 `scripts/check-release-tag.sh` refuses: its name is `vX.Y.Z` or
 `vX.Y.Z-rcN`, it is annotated and carries that same name, it is signed by a
 key in the default branch's `.github/commit-signers`, and its commit is on
-the default branch. `build-release.yml`, `release.ps1` and `reproduce.yml`
-each run the default branch's copy of it, never the tag's own. `scripts/check-release-list.sh` requires `SHA256SUMS` to say
+the default branch. `build-release.yml` and `reproduce.yml` run the default
+branch's copy of it, never the tag's own, in a job of its own that holds no
+token; their other jobs wait for it, read nothing of the default branch,
+and build or reproduce only the commit it checked.
+`release.ps1` runs the tag's own copy, with the default branch's signers and
+history read as data: nothing the default branch holds runs on the machine
+that holds the key. Every workflow refuses a tag holding any character a tag
+name does not before it matches the name, so a line break cannot pass on its
+first line. `scripts/check-release-list.sh` requires `SHA256SUMS` to say
 exactly what the release holds: every line in sha256sum's own form, nothing
 listed twice, the release's own files named, every other name carrying its
 version, nothing in the folder off the list, every file there with its hash.
 `release.ps1` runs it on the draft, and `reproduce.yml` on the published
-release. `release.ps1` needs the tag checked out unchanged, takes the build
-script only from the tag, always rebuilds and compares, and stops if
+release. `release.ps1` needs the tag checked out with nothing changed or
+added, asks git again before the rebuild, takes the build script only from
+the tag, always rebuilds and compares, and stops if
 `.allowed_signers` is missing. Nobody can move or delete a `v*` tag, only an
 administrator can create one, and a published release cannot change
 (repository settings).
@@ -149,8 +157,11 @@ signs other Denyfirst products, and their signatures never pass. They check
 that the list names `install.sh`, `docker-compose.yml` and the named
 release's image, each exactly once, in sha256sum's form, and compared as
 plain text, so a list that does not name a file never vouches for it, and
-then the hashes of the files downloaded; otherwise they remove the download,
-so root is handed nothing to run. `release.ps1` signs for that namespace and
+then the hashes of the files downloaded; otherwise they remove the download
+by its exact names, never a pattern, so root is handed nothing to run in any
+shell: in one where a pattern that matches nothing stops the command, as in
+zsh or bash with failglob, a pattern stopped the removal and left the
+unchecked `install.sh` for the last line. `release.ps1` signs for that namespace and
 no other, and `docs/verify.md` writes out the same key.
 
 `install.sh` changes nothing before its checks pass. It takes
@@ -190,8 +201,9 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
 it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
 `scripts/test-ssh-rule.sh`,
-`scripts/test-release-tag.sh`
-and `scripts/test-release-list.sh`.
+`scripts/test-release-tag.sh`,
+`scripts/test-release-list.sh`, `scripts/test-release-script.sh`
+and `scripts/check-release-workflows.mjs`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100)
 

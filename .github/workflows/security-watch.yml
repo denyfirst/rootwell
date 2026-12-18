@@ -70,7 +70,15 @@ jobs:
               exit 0
             fi
           fi
-          # A release's name, before it goes into a refspec.
+          # A release's name, before it goes into a refspec or $GITHUB_ENV:
+          # its characters first, since grep matches a name with a line break
+          # in it on its first line alone (re-review of 18 December 2026).
+          case "${tag}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
           if ! printf '%s' "${tag}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
             echo "::error::'${tag}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
             exit 1
