@@ -204,12 +204,17 @@
       }
       if (ticket !== generation) throw new Error("stale");
       // Each file is read by what it holds: a PFX with any name, a P7B, or
-      // one PEM with the certificate, its key and its chain.
+      // one PEM with the certificate, its key and its chain. The reading
+      // happens in a one-shot worker: a key in a file is parsed there, never
+      // by this page's engine.
+      const reads = await globalThis.rootwellFileWorker.read(engine.module, loaded.map((part) => part.bytes), signal);
+      for (const read of reads) for (const name of ["certificates", "key"]) if (read.result && read.result[name] instanceof Uint8Array) normalized.push(read.result[name]);
+      if (ticket !== generation) throw new Error("stale");
       const certParts = [];
-      for (const part of loaded) {
-        const read = engine.readFile(part.bytes);
-        const parts = read && read.ok === true && read.result;
-        if (!parts) throw new Plain(ui.fileProblem(part.name, read && read.error));
+      for (const [index, part] of loaded.entries()) {
+        const read = reads[index];
+        const parts = read.ok === true && read.result;
+        if (!parts) throw new Plain(ui.fileProblem(part.name, read.error));
         if (parts.kind === "pfx") {
           if (next.pfx) throw new Plain("Choose one PFX at a time.");
           if (part.bytes.byteLength > pfxLimit) throw new Plain(part.name + " is too large.");
@@ -218,13 +223,11 @@
           continue;
         }
         if (parts.certificates) {
-          normalized.push(parts.certificates);
           const answer = JSON.parse(engine.explore(parts.certificates));
           if (!answer.ok) throw new Plain(answer.error && answer.error.code === "duplicate-certificate" ? part.name + " holds the same certificate twice." : ui.fileProblem(part.name));
           certParts.push({ bytes: parts.certificates, list: answer.result.certificates });
         }
         if (parts.key) {
-          normalized.push(parts.key);
           if (next.key) throw new Plain("Choose one private key at a time.");
           const key = await keyInfo(parts.key, null, signal);
           if (ticket !== generation) throw new Error("stale");

@@ -1,6 +1,10 @@
 "use strict";
 
 (function () {
+  // Functions only a one-shot worker may hold: the page's engine offers none
+  // of them, and the page does not start if it does (audit RW-20).
+  const workerOnly = ["rootwellReadFile", "rootwellUnlockKey", "rootwellPrivateInspect", "rootwellPrivateExport",
+    "rootwellPFXInspect", "rootwellPFXOutput", "rootwellPFXImport", "rootwellCSROperate", "rootwellCertificateKeyMatch"];
   const ready = new Promise(function (resolve, reject) {
     let settled = false;
     let wasmModule = null;
@@ -22,8 +26,7 @@
           typeof globalThis.rootwellExportVerifiedSimple !== "function" ||
           typeof globalThis.rootwellExportVerifiedExplicit !== "function" ||
           typeof globalThis.rootwellExport !== "function" ||
-          typeof globalThis.rootwellReadFile !== "function" ||
-          typeof globalThis.rootwellUnlockKey !== "function" ||
+          workerOnly.some(function (name) { return typeof globalThis[name] === "function"; }) ||
           !(wasmModule instanceof WebAssembly.Module) ||
           !Number.isSafeInteger(globalThis.rootwellInspectMaxBytes)) {
         fail();
@@ -40,8 +43,6 @@
         exportVerifiedSimple: globalThis.rootwellExportVerifiedSimple,
         exportVerifiedExplicit: globalThis.rootwellExportVerifiedExplicit,
         exportPublic: globalThis.rootwellExport,
-        readFile: globalThis.rootwellReadFile,
-        unlockKey: globalThis.rootwellUnlockKey,
         module: wasmModule,
         maxBytes: globalThis.rootwellInspectMaxBytes
       }));

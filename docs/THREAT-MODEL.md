@@ -171,9 +171,13 @@ Three of them work on files a person chooses and never send them anywhere:
 - **Request** makes a CSR with a new key or an existing one.
 
 The engine is the Go core compiled to WebAssembly. Public certificates are
-parsed in the page; private keys, PFX files, requests and key matching run in
+parsed in the page. Private keys, PFX files, requests and key matching run in
 a fresh worker for each operation, with a deadline, cancellation when the page
-moves on, and clearing of the bytes it received. Responses are versioned and
+moves on, and clearing of the bytes it received. So do reading a chosen file,
+which may hold a key, and opening an old-style locked key. Each copy of the
+engine offers only its role's functions: the page's copy has no function that
+parses a private key, a PFX or a request, and the page does not start if it
+has one (ADR 0106). Responses are versioned and
 exclude paths, input bytes and attacker-controlled diagnostics; the 16 MiB
 input limit is checked before Go copies are allocated.
 

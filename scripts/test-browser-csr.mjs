@@ -10,6 +10,7 @@ const openssl = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/ope
 const version = execFileSync(openssl, ["version"], { encoding: "utf8" }).trim();
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
 let ready; const signal = new Promise(resolve => { ready = resolve; }); globalThis.rootwellWasmReady = ready;
+globalThis.rootwellRole = "csr";
 const go = new Go(); const module = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject); go.run(module.instance);
 await Promise.race([signal, new Promise((_, reject) => setTimeout(() => reject(new Error("CSR WASM initialization timeout")), 10000))]);
 assert.equal(typeof rootwellCSROperate, "function");

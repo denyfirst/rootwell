@@ -84,14 +84,18 @@ The hidden Renewals page and its older stylesheet were removed on
   credentials or redirects, and hands the engine to the page.
 - `private-worker-client.js` and `private-key-worker.js`,
   `pfx-worker-client.js` and `pfx-worker.js`, `csr-worker-client.js` and
-  `csr-worker.js` — one-shot workers for private keys, PFX files, requests
-  and key matching.
+  `csr-worker.js`, `file-worker-client.js` and `file-worker.js` — one-shot
+  workers for private keys, PFX files, requests and key matching, and for
+  reading chosen files and opening old-style locked keys. The engine gives
+  each worker only its own functions, and a page only the public ones.
 
 ## Security boundary
 
 - Inspect, Convert and Request read the files a person chooses and make no
   request: their scripts and `ui.js` have no network, storage, worker or
-  HTML-writing capability of their own. Files never leave the browser.
+  HTML-writing capability of their own. Files never leave the browser. What
+  a chosen file holds is read in the one-shot file worker, not by the page's
+  engine, which has no function that parses a private key (ADR 0106).
   Request's new keys are made by Rootwell itself: `request-keep.js` sends the
   names and details a person typed to `/api/requests/create`, after
   `/api/inventory` for the list's count, and reads no file (ADR 0091).

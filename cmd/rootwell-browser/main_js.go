@@ -18,42 +18,53 @@ import (
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 )
 
+// role names the functions this copy of the engine offers. A page offers
+// only the public ones: it never holds a function that parses a private key,
+// a PFX or a request (audit RW-20). Each one-shot worker names its role
+// before the engine starts, and gets only its own functions. A window is
+// always a page, whatever it names.
+func role() string {
+	global := js.Global()
+	if global.Get("window").Type() != js.TypeUndefined || global.Get("document").Type() != js.TypeUndefined {
+		return "page"
+	}
+	if named := global.Get("rootwellRole"); named.Type() == js.TypeString {
+		return named.String()
+	}
+	return "page"
+}
+
 func main() {
-	inspectFunction := js.FuncOf(inspectCertificate)
-	exploreFunction := js.FuncOf(exploreCertificates)
-	analyzeFunction := js.FuncOf(analyzeChainCandidates)
-	bundleExportFunction := js.FuncOf(exportPublicBundle)
-	verifySimpleFunction := js.FuncOf(verifySimple)
-	verifyExplicitFunction := js.FuncOf(verifyExplicit)
-	verifiedExportSimpleFunction := js.FuncOf(exportVerifiedSimple)
-	verifiedExportExplicitFunction := js.FuncOf(exportVerifiedExplicit)
-	exportFunction := js.FuncOf(exportPublicCertificate)
-	privateInspectFunction := js.FuncOf(inspectPrivateKey)
-	privateExportFunction := js.FuncOf(exportPrivateKey)
-	pfxInspectFunction := js.FuncOf(pfxInspect)
-	pfxOutputFunction := js.FuncOf(pfxOutput)
-	csrFunction := js.FuncOf(csrOperation)
-	js.Global().Set("rootwellInspect", inspectFunction)
-	js.Global().Set("rootwellExplore", exploreFunction)
-	js.Global().Set("rootwellAnalyze", analyzeFunction)
-	js.Global().Set("rootwellExportBundle", bundleExportFunction)
-	js.Global().Set("rootwellVerifySimple", verifySimpleFunction)
-	js.Global().Set("rootwellVerifyExplicit", verifyExplicitFunction)
-	js.Global().Set("rootwellExportVerifiedSimple", verifiedExportSimpleFunction)
-	js.Global().Set("rootwellExportVerifiedExplicit", verifiedExportExplicitFunction)
-	js.Global().Set("rootwellExport", exportFunction)
-	js.Global().Set("rootwellPrivateInspect", privateInspectFunction)
-	js.Global().Set("rootwellPrivateExport", privateExportFunction)
-	js.Global().Set("rootwellPFXInspect", pfxInspectFunction)
-	js.Global().Set("rootwellPFXOutput", pfxOutputFunction)
-	js.Global().Set("rootwellPFXImport", js.FuncOf(pfxImport))
-	js.Global().Set("rootwellCSROperate", csrFunction)
-	js.Global().Set("rootwellCompare", js.FuncOf(compareCertificates))
-	js.Global().Set("rootwellCertificateKeyMatch", js.FuncOf(certificateKeyMatch))
-	js.Global().Set("rootwellReadFile", js.FuncOf(readFile))
-	js.Global().Set("rootwellUnlockKey", js.FuncOf(unlockKey))
-	js.Global().Set("rootwellInspectMaxBytes", float64(limits.MaxInputBytes))
-	if ready := js.Global().Get("rootwellWasmReady"); ready.Type() == js.TypeFunction {
+	global := js.Global()
+	switch role() {
+	case "file":
+		global.Set("rootwellReadFile", js.FuncOf(readFile))
+		global.Set("rootwellUnlockKey", js.FuncOf(unlockKey))
+	case "private-key":
+		global.Set("rootwellPrivateInspect", js.FuncOf(inspectPrivateKey))
+		global.Set("rootwellPrivateExport", js.FuncOf(exportPrivateKey))
+	case "pfx":
+		global.Set("rootwellPFXInspect", js.FuncOf(pfxInspect))
+		global.Set("rootwellPFXOutput", js.FuncOf(pfxOutput))
+	case "certificate-pfx":
+		global.Set("rootwellPFXImport", js.FuncOf(pfxImport))
+	case "csr":
+		global.Set("rootwellCSROperate", js.FuncOf(csrOperation))
+		global.Set("rootwellCertificateKeyMatch", js.FuncOf(certificateKeyMatch))
+	default:
+		global.Set("rootwellInspect", js.FuncOf(inspectCertificate))
+		global.Set("rootwellExplore", js.FuncOf(exploreCertificates))
+		global.Set("rootwellAnalyze", js.FuncOf(analyzeChainCandidates))
+		global.Set("rootwellExportBundle", js.FuncOf(exportPublicBundle))
+		global.Set("rootwellVerifySimple", js.FuncOf(verifySimple))
+		global.Set("rootwellVerifyExplicit", js.FuncOf(verifyExplicit))
+		global.Set("rootwellExportVerifiedSimple", js.FuncOf(exportVerifiedSimple))
+		global.Set("rootwellExportVerifiedExplicit", js.FuncOf(exportVerifiedExplicit))
+		global.Set("rootwellExport", js.FuncOf(exportPublicCertificate))
+		global.Set("rootwellCompare", js.FuncOf(compareCertificates))
+		global.Set("rootwellInspectMaxBytes", float64(limits.MaxInputBytes))
+	}
+	if ready := global.Get("rootwellWasmReady"); ready.Type() == js.TypeFunction {
 		ready.Invoke()
 	}
 	select {}

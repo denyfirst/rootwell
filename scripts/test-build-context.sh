@@ -47,6 +47,7 @@ while IFS= read -r file; do
     web/workbench/private-worker-client.js | web/workbench/private-key-worker.js) ;;
     web/workbench/pfx-worker-client.js | web/workbench/pfx-worker.js) ;;
     web/workbench/csr-worker-client.js | web/workbench/csr-worker.js) ;;
+    web/workbench/file-worker-client.js | web/workbench/file-worker.js) ;;
     *)
       echo "unreviewed file in the Docker build context: $file" >&2
       status=1

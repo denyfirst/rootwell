@@ -37,14 +37,20 @@ assert.match(html, /<strong>My own key<\/strong><span>Used here, not kept in Roo
 const radios = [...html.matchAll(/<input type="radio" name="request-key" value="([a-z0-9-]+)"( checked)?>/g)].map((m) => m[1] + (m[2] ? "*" : ""));
 assert.deepEqual(radios, ["ec-p256*", "rsa-2048", "own"]);
 
+// The real engine: the page's copy, and each worker's own, as the browser
+// starts them. The page's copy offers no file or key function.
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
-let started;
-const ready = new Promise((resolve) => { started = resolve; });
-globalThis.rootwellWasmReady = started;
-const go = new Go();
-const instance = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
-go.run(instance.instance);
-await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000))]);
+const compiled = await WebAssembly.compile(fs.readFileSync(wasmPath));
+for (const role of [undefined, "csr", "private-key"]) {
+  if (role === undefined) delete globalThis.rootwellRole;
+  else globalThis.rootwellRole = role;
+  const ready = new Promise((resolve) => { globalThis.rootwellWasmReady = resolve; });
+  const go = new Go();
+  go.run(await WebAssembly.instantiate(compiled, go.importObject));
+  await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000).unref())]);
+  if (role === undefined) assert.equal(typeof globalThis.rootwellReadFile, "undefined", "the page's engine reads no file");
+}
+delete globalThis.rootwellRole;
 const fixture = JSON.parse(execFileSync("go", ["run", "./scripts/generate-convert-fixture.go"], { encoding: "utf8" }));
 const bytesOf = (name) => Uint8Array.from(Buffer.from(fixture[name], "base64"));
 const text = (bytes) => new TextDecoder().decode(bytes);

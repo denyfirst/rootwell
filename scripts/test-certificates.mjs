@@ -45,15 +45,21 @@ assert.doesNotMatch(html, /style="|demo|example\.com/i, "no inline style and no 
   for (const selector of [".scrim", ".sheet", ".dialog"]) assert.ok(layer(selector) > layer(".rail"), selector + " stacks above the narrow bar");
 }
 
+// The real engine: the page's copy, and each worker's own, as the browser
+// starts them. The page's copy offers no file or key function.
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
-let started;
-const ready = new Promise((resolve) => { started = resolve; });
-globalThis.rootwellWasmReady = started;
-const runtime = new Go();
-const instance = await WebAssembly.instantiate(fs.readFileSync(wasmPath), runtime.importObject);
-runtime.run(instance.instance);
-await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000))]);
-const engine = Object.freeze({ explore: rootwellExplore, analyze: rootwellAnalyze, exportPublic: rootwellExport, readFile: rootwellReadFile, unlockKey: rootwellUnlockKey, module: {} });
+const compiled = await WebAssembly.compile(fs.readFileSync(wasmPath));
+for (const role of [undefined, "file", "certificate-pfx"]) {
+  if (role === undefined) delete globalThis.rootwellRole;
+  else globalThis.rootwellRole = role;
+  const ready = new Promise((resolve) => { globalThis.rootwellWasmReady = resolve; });
+  const go = new Go();
+  go.run(await WebAssembly.instantiate(compiled, go.importObject));
+  await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000).unref())]);
+  if (role === undefined) assert.equal(typeof globalThis.rootwellReadFile, "undefined", "the page's engine reads no file");
+}
+delete globalThis.rootwellRole;
+const engine = Object.freeze({ explore: rootwellExplore, analyze: rootwellAnalyze, exportPublic: rootwellExport, module: {} });
 const fixture = JSON.parse(execFileSync("go", ["run", "./scripts/generate-convert-fixture.go"], { encoding: "utf8" }));
 const bytesOf = (name) => Uint8Array.from(Buffer.from(fixture[name], "base64"));
 
@@ -221,11 +227,31 @@ class TestURL extends URL {
   static createObjectURL(blob) { lastBlob = blob; return "blob:test"; }
   static revokeObjectURL() {}
 }
+// The cancel signal of every read, key opening and PFX preparation.
+const signals = [];
 const location_ = { hash: "", pathname: "/certificates" };
 const history_ = { replaceState(_, __, url) { location_.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
 const win = {
   rootwellWorkbenchReady: Promise.resolve(engine),
-  rootwellCertificatePFX: { run: async (module, input, password) => {
+  // The file worker client, as direct engine calls on copies, the way the
+  // worker receives them. Every read must be cancellable.
+  rootwellFileWorker: {
+    read: async (module, files, signal) => {
+      assert.ok(signal && typeof signal.addEventListener === "function", "a read can be cancelled");
+      signals.push(signal);
+      if (signal.aborted) throw new Error("file worker unavailable");
+      return files.map((bytes) => rootwellReadFile(bytes.slice()));
+    },
+    unlock: async (module, key, password, signal) => {
+      assert.ok(signal && typeof signal.addEventListener === "function", "opening a key can be cancelled");
+      signals.push(signal);
+      if (signal.aborted) throw new Error("file worker unavailable");
+      return rootwellUnlockKey(key.slice(), password.slice());
+    },
+  },
+  rootwellCertificatePFX: { run: async (module, input, password, signal) => {
+    assert.ok(signal && typeof signal.addEventListener === "function" && !signal.aborted, "opening a PFX can be cancelled");
+    signals.push(signal);
     const answer = rootwellPFXImport(input.slice(), password.slice());
     if (!answer || answer.ok !== true) throw Object.assign(new Error("PFX preparation failed"), { code: answer && answer.error });
     return answer.result;
@@ -486,11 +512,13 @@ assert.equal(mail.has_private_key, false);
 const saves = () => api.requests.filter((r) => r.url === "/api/certificates/key/save").length;
 const savesBefore = saves();
 $("key-file").files = [new File(["synthetic key"], "mail.key")];
+const keyFrom = signals.length;
 const closedMidway = $("key-save").listeners.click();
 $("sheet-close").listeners.click();
 await closedMidway;
 await settle();
 assert.equal(saves(), savesBefore, "no key is saved after the sheet was closed");
+assert.ok(signals.length > keyFrom && signals.slice(keyFrom).every((signal) => signal.aborted), "closing the sheet stopped the key's reading");
 assert.equal(mail.has_private_key, false);
 await go(mail);
 $("sheet-facts").children[0].children[2].listeners.click();
@@ -662,6 +690,7 @@ api.authority = false;
 $("add-close").listeners.click();
 
 // A PFX opens with its password; its key travels locked.
+const pfxFrom = signals.length;
 await dropAdd(new File([bytesOf("pfx")], "shop.pfx"));
 assert.equal($("add-password-label").textContent, "PFX password");
 $("add-password").value = "not-the-password";
@@ -679,6 +708,9 @@ await settle();
 assert.match($("add-preview").text(), /shop\.test .* Key matches/);
 assert.equal($("add-save").disabled, false);
 $("add-close").listeners.click();
+// Closing Add stops what it started: the file's reading and the PFX's
+// preparation (ADR 0106).
+assert.ok(signals.length - pfxFrom >= 3 && signals.slice(pfxFrom).every((signal) => signal.aborted), "closing Add left its work running");
 
 // Files are read by what they hold, not by their names.
 const checked = () => lastRequest("/api/certificates/check").body;

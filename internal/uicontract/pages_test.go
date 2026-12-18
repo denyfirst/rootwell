@@ -14,7 +14,7 @@ var pageAssetNames = []string{
 	"certificates.html", "certificates.js", "inspect.html", "inspect.js", "convert.html", "convert.js",
 	"request.html", "request.js", "request-keep.js", "alerts.html", "alerts.js", "ui.js", "rootwell.css", "theme.js", "session.js", "favicon.svg",
 	"wasm-loader.js", "private-worker-client.js", "private-key-worker.js", "pfx-worker-client.js", "pfx-worker.js",
-	"csr-worker-client.js", "csr-worker.js",
+	"csr-worker-client.js", "csr-worker.js", "file-worker-client.js", "file-worker.js",
 }
 
 func pageAssets(t *testing.T) map[string]string {
@@ -135,12 +135,18 @@ func TestPagesSeparateFileAndNetworkCapabilities(t *testing.T) {
 		{"private key", "private-worker-client.js", "private-key-worker.js", []string{`new Worker("private-key-worker.js"`,
 			`setTimeout(function () { finish(true); }`, "worker.terminate()", `signal.addEventListener("abort"`, "source.fill(0)",
 			"current.fill(0)", "output.fill(0)", `importScripts("wasm_exec.js")`, "WebAssembly.instantiate(request.module", "input.fill(0)",
-			"currentPassword.fill(0)", "outputPassword.fill(0)", "self.rootwellPrivateInspect", "self.rootwellPrivateExport"}},
+			"currentPassword.fill(0)", "outputPassword.fill(0)", "self.rootwellPrivateInspect", "self.rootwellPrivateExport",
+			`self.rootwellRole = "private-key"`}},
 		{"PFX", "pfx-worker-client.js", "pfx-worker.js", []string{`new Worker("pfx-worker.js"`, "worker.terminate()",
-			`signal.addEventListener("abort"`, `importScripts("wasm_exec.js")`, "self.rootwellPFXInspect", "self.rootwellPFXOutput", "bytes.fill(0)"}},
+			`signal.addEventListener("abort"`, `importScripts("wasm_exec.js")`, "self.rootwellPFXInspect", "self.rootwellPFXOutput", "bytes.fill(0)",
+			`self.rootwellRole = "pfx"`}},
 		{"CSR and key match", "csr-worker-client.js", "csr-worker.js", []string{`new Worker("csr-worker.js"`, "worker.terminate()",
 			`signal.addEventListener("abort"`, `importScripts("wasm_exec.js")`, "bytes.fill(0)", "180000", "90000", "30000",
-			"self.rootwellCertificateKeyMatch"}},
+			"self.rootwellCertificateKeyMatch", `self.rootwellRole = "csr"`}},
+		{"file reading", "file-worker-client.js", "file-worker.js", []string{`new Worker("file-worker.js"`, "worker.terminate()",
+			`signal.addEventListener("abort"`, "DEADLINE_MS = 30000", "bytes.slice()", `importScripts("wasm_exec.js")`,
+			"WebAssembly.instantiate(request.module", "for (const bytes of inputs) bytes.fill(0)", "self.rootwellReadFile",
+			"self.rootwellUnlockKey", `self.rootwellRole = "file"`, `event.origin !== ""`}},
 	}
 	for _, w := range workers {
 		path := assets[w.client] + "\n" + assets[w.worker]
@@ -232,4 +238,54 @@ func relativeLuminance(t *testing.T, value string) float64 {
 		return math.Pow((linear+0.055)/1.055, 2.4)
 	}
 	return 0.2126*channel(red) + 0.7152*channel(green) + 0.0722*channel(blue)
+}
+
+// The page's engine offers no function that parses a private key, a PFX or a
+// request, and the page does not start if it does. Pages read chosen files
+// only through the file worker, and every worker names its role before its
+// engine starts (audit RW-20, ADR 0106).
+func TestPagesHoldNoKeyFunctionAndEachWorkerNamesItsRole(t *testing.T) {
+	assets := pageAssets(t)
+	workerOnly := []string{"rootwellReadFile", "rootwellUnlockKey", "rootwellPrivateInspect", "rootwellPrivateExport",
+		"rootwellPFXInspect", "rootwellPFXOutput", "rootwellPFXImport", "rootwellCSROperate", "rootwellCertificateKeyMatch"}
+	loader := assets["wasm-loader.js"]
+	if !strings.Contains(loader, "workerOnly.some(") || strings.Contains(loader, "readFile:") || strings.Contains(loader, "unlockKey:") {
+		t.Error("the loader must refuse an engine that offers a worker's function, and hand none to the page")
+	}
+	for _, name := range workerOnly {
+		if !strings.Contains(loader, `"`+name+`"`) {
+			t.Errorf("the loader does not refuse %s in the page", name)
+		}
+	}
+	for _, page := range []string{"certificates.js", "inspect.js", "convert.js", "request.js", "ui.js"} {
+		for _, forbidden := range append([]string{"engine.readFile", "engine.unlockKey", ".unlockKey("}, workerOnly...) {
+			if strings.Contains(assets[page], forbidden) {
+				t.Errorf("%s uses %q: files and keys are read only in a worker", page, forbidden)
+			}
+		}
+	}
+	for _, page := range []string{"certificates", "inspect", "convert"} {
+		if !strings.Contains(assets[page+".js"], "globalThis.rootwellFileWorker.read(engine.module") ||
+			!strings.Contains(assets[page+".html"], `<script src="/file-worker-client.js" defer></script>`) {
+			t.Errorf("%s does not read chosen files in the file worker", page)
+		}
+	}
+	if strings.Count(assets["certificates.js"], "globalThis.rootwellFileWorker.unlock(") != 2 {
+		t.Error("Certificates must open old-style keys in the file worker")
+	}
+	workers := map[string]string{
+		"private-key-worker.js": `self.rootwellRole = "private-key";`, "pfx-worker.js": `self.rootwellRole = "pfx";`,
+		"csr-worker.js": `self.rootwellRole = "csr";`, "file-worker.js": `self.rootwellRole = "file";`,
+		"certificate-pfx-worker.js": `self.rootwellRole="certificate-pfx";`,
+	}
+	for name, role := range workers {
+		source := assets[name]
+		if name == "certificate-pfx-worker.js" {
+			source = repositoryFile(t, "cmd", "rootwelld", "auth", name)
+		}
+		at, load := strings.Index(source, role), strings.Index(source, "importScripts(")
+		if at < 0 || load < 0 || at > load || strings.Count(source, "rootwellRole") != 1 {
+			t.Errorf("%s must name its role once, before its engine loads", name)
+		}
+	}
 }

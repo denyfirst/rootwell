@@ -74,6 +74,7 @@ workerGlobal.self = workerGlobal;
 workerGlobal.Go = class {
   constructor() { this.importObject = {}; }
   run() {
+    assert.equal(workerGlobal.rootwellRole, "pfx", "the worker names its role before its engine starts");
     workerGlobal.rootwellPFXInspect = (input, secret) => { seenInput = input; seenPassword = secret; return "public-summary"; };
     workerGlobal.rootwellPFXOutput = (_operation, input, _key, _chain, secret) => {
       seenInput = input; seenPassword = secret;

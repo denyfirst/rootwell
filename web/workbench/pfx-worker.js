@@ -1,5 +1,7 @@
 "use strict";
 
+// The engine offers this worker only the PFX functions.
+self.rootwellRole = "pfx";
 importScripts("wasm_exec.js");
 
 let initialized = false;

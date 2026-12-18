@@ -29,7 +29,8 @@ the alerts about watched websites, then the alert channels and the mail
 server's authority, then what the vault file keeps after a removal, then
 how `install.sh` meets a terminal, links and partial failures, then SSH
 forwarding for one account, a restore that opens every record and the
-recovery guides, and all come before any release. Renewal through ACME and delivery to servers come after
+recovery guides, then a page engine with no key function, and all come before
+any release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists

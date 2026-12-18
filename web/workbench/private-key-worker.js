@@ -2,6 +2,8 @@
 
 // This worker receives secrets only after its runtime is ready. It cannot
 // read files or access the DOM; the response CSP denies network connections.
+// The engine offers it only the private-key functions.
+self.rootwellRole = "private-key";
 importScripts("wasm_exec.js");
 
 let initialized = false;

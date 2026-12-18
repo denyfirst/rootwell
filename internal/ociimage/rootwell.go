@@ -91,7 +91,7 @@ func BuildRelease(tag, dist, assetsDir, rootsFile string) (*Layout, error) {
 var ServedAssets = []string{
 	"alerts.html", "alerts.js", "certificates.html", "certificates.js",
 	"convert.html", "convert.js", "csr-worker-client.js", "csr-worker.js",
-	"favicon.svg", "fresh.js", "inspect.html", "inspect.js",
+	"favicon.svg", "file-worker-client.js", "file-worker.js", "fresh.js", "inspect.html", "inspect.js",
 	"pfx-worker-client.js", "pfx-worker.js", "private-key-worker.js",
 	"private-worker-client.js", "request-keep.js", "request.html", "request.js",
 	"rootwell.css", "rootwell.wasm", "session.js", "theme.js", "ui.js",

@@ -726,7 +726,7 @@ func TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork(t *testing.T) {
 		}
 	}
 	// The workers open keys and passwords: they may reach nothing.
-	for _, worker := range []string{"/private-key-worker.js", "/pfx-worker.js", "/csr-worker.js", "/certificate-pfx-worker.js"} {
+	for _, worker := range []string{"/private-key-worker.js", "/pfx-worker.js", "/csr-worker.js", "/file-worker.js", "/certificate-pfx-worker.js"} {
 		csp := call(g, "GET", worker, "", ready).Header().Get("Content-Security-Policy")
 		if !strings.Contains(csp, "connect-src 'none'") || !strings.Contains(csp, "worker-src 'none'") || strings.Contains(csp, "connect-src 'self'") {
 			t.Fatalf("%s policy: %q", worker, csp)

@@ -10,6 +10,7 @@ vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePat
 let ready;
 const signal = new Promise(resolve => { ready = resolve; });
 globalThis.rootwellWasmReady = ready;
+globalThis.rootwellRole = "pfx";
 const go = new Go();
 const module = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
 go.run(module.instance);

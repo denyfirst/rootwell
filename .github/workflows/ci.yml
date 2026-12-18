@@ -308,6 +308,8 @@ jobs:
           node --check web/workbench/pfx-worker.js
           node --check web/workbench/csr-worker-client.js
           node --check web/workbench/csr-worker.js
+          node --check web/workbench/file-worker-client.js
+          node --check web/workbench/file-worker.js
           node --check cmd/rootwelld/auth/auth.js
           node --check cmd/rootwelld/auth/website-check.js
           node --check cmd/rootwelld/auth/watched.js
@@ -324,6 +326,7 @@ jobs:
           node --check scripts/test-workbench-private-worker.mjs
           node --check scripts/test-workbench-pfx-worker.mjs
           node --check scripts/test-workbench-csr-worker.mjs
+          node --check scripts/test-workbench-file-worker.mjs
           node --check scripts/test-certificate-pfx-worker.mjs
           node --check scripts/test-certificates.mjs
           node --check scripts/test-website-check.mjs
@@ -344,6 +347,7 @@ jobs:
           node scripts/test-workbench-private-worker.mjs
           node scripts/test-workbench-pfx-worker.mjs
           node scripts/test-workbench-csr-worker.mjs
+          node scripts/test-workbench-file-worker.mjs
           node scripts/test-certificate-pfx-worker.mjs
           node scripts/test-rootwelld-auth.mjs
           node scripts/test-session.mjs

@@ -30,17 +30,22 @@ assert.doesNotMatch(html, /style="|demo|example\.com/i, "no inline style and no 
 // Where keys stay: in this browser here; only Certificates keeps one, sealed.
 assert.match(html, /Files, keys and passwords stay in this browser; Rootwell keeps nothing from this page\. Keys you want kept go in <a href="\/certificates">Certificates<\/a>, sealed\./);
 
-// The real engine.
+// The real engine: the page's copy, and each worker's own, as the browser
+// starts them. The page's copy offers no file or key function.
 vm.runInThisContext(fs.readFileSync(runtimePath, "utf8"), { filename: runtimePath });
-let started;
-const ready = new Promise((resolve) => { started = resolve; });
-globalThis.rootwellWasmReady = started;
-const go = new Go();
-const instance = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
-go.run(instance.instance);
-await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000))]);
+const compiled = await WebAssembly.compile(fs.readFileSync(wasmPath));
+for (const role of [undefined, "file", "private-key", "pfx", "csr"]) {
+  if (role === undefined) delete globalThis.rootwellRole;
+  else globalThis.rootwellRole = role;
+  const ready = new Promise((resolve) => { globalThis.rootwellWasmReady = resolve; });
+  const go = new Go();
+  go.run(await WebAssembly.instantiate(compiled, go.importObject));
+  await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("WASM timeout")), 10000).unref())]);
+  if (role === undefined) assert.equal(typeof globalThis.rootwellReadFile, "undefined", "the page's engine reads no file");
+}
+delete globalThis.rootwellRole;
 const engine = Object.freeze({
-  explore: rootwellExplore, analyze: rootwellAnalyze, inspect: rootwellInspect, exportPublic: rootwellExport, readFile: rootwellReadFile,
+  explore: rootwellExplore, analyze: rootwellAnalyze, inspect: rootwellInspect, exportPublic: rootwellExport,
   module: {}, maxBytes: rootwellInspectMaxBytes,
 });
 const fixture = JSON.parse(execFileSync("go", ["run", "./scripts/generate-convert-fixture.go"], { encoding: "utf8" }));
@@ -53,6 +58,20 @@ const certificates = (bytes) => JSON.parse(engine.explore(bytes)).result.certifi
 const copy = (bytes) => bytes.slice();
 const win = {
   rootwellWorkbenchReady: Promise.resolve(engine),
+  // The file worker client, as direct engine calls on copies, the way the
+  // worker receives them. Every read must be cancellable.
+  rootwellFileWorker: {
+    read: async (module, files, signal) => {
+      assert.ok(signal && typeof signal.addEventListener === "function", "a read can be cancelled");
+      if (signal.aborted) throw new Error("file worker unavailable");
+      return files.map((bytes) => rootwellReadFile(bytes.slice()));
+    },
+    unlock: async (module, key, password, signal) => {
+      assert.ok(signal && typeof signal.addEventListener === "function", "opening a key can be cancelled");
+      if (signal.aborted) throw new Error("file worker unavailable");
+      return rootwellUnlockKey(key.slice(), password.slice());
+    },
+  },
   rootwellPFXWorker: { run: async (module, operation, inputs, password, second, option) => operation === "inspect" ?
     rootwellPFXInspect(copy(inputs[0]), copy(password)) :
     rootwellPFXOutput(operation, copy(inputs[0]), copy(inputs[1]), copy(inputs[2]), copy(password), copy(second), option) },
