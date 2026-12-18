@@ -41,3 +41,9 @@ This ceremony is access-only. It is not a backup of certificate inventory,
 private keys, or future vault data; it is not anti-rollback, native Windows
 storage, remote administration, or a production disaster-recovery guarantee.
 An independent release audit and fresh restore drills remain mandatory.
+
+## Later
+
+On 18 December 2026 `golang.org/x/term` moved to v0.49.0 and
+`golang.org/x/sys` to v0.51.0, after a review of what changed
+([ADR 0107](0107-five-modules-move-to-their-latest-versions.md)).
