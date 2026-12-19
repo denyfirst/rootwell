@@ -223,6 +223,16 @@ jobs:
           sh scripts/test-release-tag.sh
           sh scripts/test-release-list.sh
 
+      # release.ps1 runs nothing of the default branch and nothing added to
+      # the checkout, and the release workflows run the default branch's
+      # check only in a job without a token (re-review of 18 December 2026).
+      # The rebuild and the signature need Windows, the signing machine;
+      # here the script says it skips them.
+      - name: The signing script and the release workflows run only what they must
+        run: |
+          sh scripts/test-release-script.sh
+          node scripts/check-release-workflows.mjs
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04
@@ -318,6 +328,7 @@ jobs:
           node --check scripts/check-container-config.mjs
           node --check scripts/test-container-config.mjs
           node --check scripts/test-release-guards.mjs
+          node --check scripts/check-release-workflows.mjs
           node --check scripts/test-session.mjs
           node --check scripts/test-rootwelld-auth.mjs
           node --check scripts/test-browser-wasm.mjs

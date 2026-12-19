@@ -135,10 +135,11 @@ printf '%s\n' "$*" >"${STUB}/command"
 mkdir "${STUB}/files" && cp -R . "${STUB}/files/"
 EOF
 chmod 755 "${tmp}/bin/sudo"
-lines() {
+lines() { # $1 block, [$2 the shell that runs it, with its options]
 	rm -rf "${tmp:?}/home" "${tmp:?}/stub"
 	mkdir "${tmp}/home" "${tmp}/stub"
-	(cd "${tmp}/home" && PATH="${tmp}/bin:${PATH}" STUB="${tmp}/stub" sh "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
+	# shellcheck disable=SC2086 # the shell's name and its options, split
+	(cd "${tmp}/home" && PATH="${tmp}/bin:${PATH}" STUB="${tmp}/stub" ${2:-sh} "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
 }
 handed() { (cd "${tmp}/stub/files" 2>/dev/null && ls -A | LC_ALL=C sort | tr '\n' ' '); }
 same() { # the files root was handed are the build's
@@ -180,13 +181,14 @@ else
 fi
 
 # Both blocks, unless the case names one: each block checks the list itself.
+# A third argument names the shell that runs them.
 stops() {
 	for kind in ${2:-online offline}; do
 		case "${kind}" in
 		online) what=$1 ;;
 		*) what="$1, without a registry" ;;
 		esac
-		lines "${kind}"
+		lines "${kind}" "${3:-sh}"
 		if ! grep -qx 'STOP: the download did not verify and was removed' "${tmp}/out"; then
 			wrong "${what}: no STOP"
 		elif [ -n "$(handed)" ]; then
@@ -325,6 +327,46 @@ release
 sign
 rm "${rel}/${image}"
 stops 'the image missing from the release' offline
+
+# A shell where a pattern that matches nothing stops the whole command, as
+# zsh's does unless told otherwise and bash's does with failglob. The lines
+# hold no pattern, so they act there as anywhere: a good release reaches the
+# install, and a bad one is removed. The STOP branch once removed the image
+# as rootwell-image_*.tar; in such a shell, with no image downloaded, that
+# stopped the removal, install.sh stayed, and the last line handed it to
+# root unchecked (re-review of 18 December 2026).
+for shell in 'bash -O failglob' zsh; do
+	if ! command -v "${shell%% *}" >/dev/null 2>&1; then
+		echo "skip  ${shell%% *} is not on this machine"
+		continue
+	fi
+	release
+	sign
+	lines online "${shell}"
+	if ! verified || [ "$(handed)" != "docker-compose.yml install.sh " ] || ! same install.sh docker-compose.yml; then
+		wrong "in ${shell}, a good release did not reach the install: $(handed)"
+	else
+		echo "ok    in ${shell}, a good release reaches the install with its checked files"
+	fi
+	lines offline "${shell}"
+	if ! verified || [ "$(handed)" != "docker-compose.yml install.sh ${image} " ] ||
+		! same install.sh docker-compose.yml "${image}"; then
+		wrong "in ${shell}, a good release did not reach the install without a registry: $(handed)"
+	else
+		echo "ok    in ${shell}, without a registry, a good release reaches the install with its checked files and image"
+	fi
+
+	release
+	sign
+	printf 'echo not Rootwell\n' >"${rel}/install.sh"
+	rm "${rel}/${image}"
+	stops "in ${shell}, a changed install script served without the image" offline "${shell}"
+
+	release
+	sign
+	printf 'id\n' >>"${rel}/install.sh"
+	stops "in ${shell}, the install script changed after signing" 'online offline' "${shell}"
+done
 
 [ "${failed}" -eq 0 ] || fail 'the lines did something wrong'
 echo 'The install lines did the right thing in every case.'

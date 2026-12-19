@@ -309,6 +309,12 @@ the first one.
     named as it was made; the list is read line by line against the
     release's files; the comparison always runs; only an administrator can
     create a release tag, and a published release cannot change;
+  - since the re-review of 18 December 2026, `release.ps1` runs only the
+    tag's own files, from a checkout with nothing changed or added; the
+    workflows check the tag in a job of its own that holds no token; and the
+    publish block publishes a draft only while it is still exactly what was
+    signed (ADR 0108). `release.ps1` changed, so a dry run is owed before
+    the first release;
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;
@@ -372,6 +378,11 @@ the first one.
     for another Denyfirst product, served with a script of somebody else's,
     would have handed root that script; the test now serves exactly that,
     and lists that leave out any of the three files, and each stops.
+  - Since the re-review of 18 December, the lines remove a download that
+    did not verify by its exact names, never a pattern, and the test runs
+    them in bash with `failglob` too, and in zsh where it is installed.
+    Before, the offline lines left an unchecked `install.sh` for root in
+    such a shell (ADR 0108).
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image

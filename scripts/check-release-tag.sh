@@ -13,8 +13,10 @@
 #   sh scripts/check-release-tag.sh TAG MAIN
 #
 # TAG is the tag's name; refs/tags/TAG has to be here. MAIN is a ref to the
-# default branch that the caller has fetched with its history. Used by
-# build-release.yml and reproduce.yml, and by release.ps1 before it signs.
+# default branch that the caller has fetched with its history. The release
+# workflows run the default branch's copy, in a job that holds no token;
+# release.ps1 runs the tag's own, so nothing of the default branch runs on
+# the machine that holds the key (ADR 0108).
 set -eu
 # Git for Windows' bash rewrites an argument such as rev:path as a Windows
 # path list before git sees it. release.ps1 runs this there.

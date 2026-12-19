@@ -190,9 +190,12 @@ every step that builds, signs or reproduces runs them:
 - `scripts/check-release-tag.sh`: a release name, an annotated tag carrying
   that same name (a signed tag cannot be pushed again under another), a
   signature by a key in the default branch's `.github/commit-signers`, and
-  a commit on the default branch. `build-release.yml`, `release.ps1` and
-  `reproduce.yml` run the default branch's copy of it: a tag must not bring
-  the script that decides whether it is trusted. On a tag push the workflow
+  a commit on the default branch. `build-release.yml` and `reproduce.yml`
+  run the default branch's copy of it: a tag must not bring the script that
+  decides whether it is trusted. Since
+  [ADR 0108](0108-the-signing-machine-runs-only-the-tag.md) they run it in a
+  job of its own that holds no token, and `release.ps1` runs the tag's own
+  copy, so nothing of the default branch runs where the key is. On a tag push the workflow
   itself is the tag's, so there it catches mistakes and records what was
   checked; the tag ruleset is what stops anybody else.
 - `scripts/check-release-list.sh`: every line in sha256sum's own form,
@@ -201,7 +204,8 @@ every step that builds, signs or reproduces runs them:
   file there with its hash. `release.ps1` runs it on the draft, and
   `reproduce.yml` on every published file, not only the list.
 
-`release.ps1` needs the tag checked out with nothing changed, takes the
+`release.ps1` needs the tag checked out with nothing changed or added
+(ADR 0108), takes the
 build script only from the tag, always rebuilds and compares (`-Compare` is
 accepted and changes nothing), and stops if `.allowed_signers` is missing.
 

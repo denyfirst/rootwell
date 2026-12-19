@@ -26,8 +26,15 @@
     the list read loosely, which let a signature vouch for bytes nobody here
     had rebuilt, or for a list that left a file out.
 
-    It needs the tag checked out, with nothing changed, and bash (Git for
-    Windows has one).
+    It runs nothing but the tag's own files: its tag check, its list check
+    and its build script come from the checkout, and the default branch is
+    read only as data, for its signers and its history. Running the default
+    branch's copy of the tag check let a commit landed after the tag run
+    code on this machine, the one that holds the key (re-review of 18
+    December 2026).
+
+    It needs the tag checked out, with nothing changed or added, and bash
+    (Git for Windows has one).
 
 .PARAMETER Tag
     The version being released, such as v0.1.0.
@@ -142,14 +149,23 @@ try {
     # below are scripts in it, so it has to be the tag with nothing changed.
     # This was checked only when -Compare was given, so a run without it
     # read its checks from whatever happened to be checked out.
+    #
+    # Nothing added either. `git diff` sees only files git tracks, and the
+    # build compiles a file nobody committed as readily as one somebody did
+    # (re-review of 18 December 2026). Asked again just before the rebuild,
+    # after every check has run from this checkout.
+    function Assert-TagCheckout([string]$when) {
+        $changes = @(git status --porcelain --untracked-files=all)
+        if ($LASTEXITCODE -ne 0) { throw "git status could not read the checkout $($when). Nothing was signed." }
+        if ($changes.Count -gt 0) {
+            throw "The checkout of $Tag has changes $($when):`n  $($changes -join "`n  ")`nThe checks and the build this script runs are read from it, so it has to hold the tag and nothing else. Nothing was signed."
+        }
+    }
     $head = (git rev-parse HEAD).Trim()
     if ($head -ne $tagged) {
         throw "HEAD is $head but $Tag points at $tagged. Check out the tag first:`n  git checkout $Tag`nNothing was signed."
     }
-    git diff --quiet HEAD --
-    if ($LASTEXITCODE -ne 0) {
-        throw "The checkout of $Tag has changes. The checks and the build this script runs are read from it, so they have to be the tag's. Nothing was signed."
-    }
+    Assert-TagCheckout 'before anything runs'
 
     # Git for Windows ships bash, and puts only its cmd\ directory on PATH.
     # So `bash` is absent from an ordinary PowerShell session on a machine
@@ -189,24 +205,23 @@ Nothing was signed.
     # Signed by a key in the default branch's .github/commit-signers, named
     # as it was made, and on the default branch: a tag on a side branch, or a
     # signed tag pushed again under another name, is not signed for (review
-    # of 16 December 2026). The same script the release workflows run, and
-    # the default branch's copy of it, never the tag's own: a tag must not
-    # bring the script that decides whether it is trusted.
+    # of 16 December 2026).
+    #
+    # The tag's own copy of the check, from this checkout. This used to run
+    # the default branch's copy, so that a tag would not bring the script
+    # that decides whether it is trusted. On this machine that bought
+    # nothing and cost the most: this script and the build are the tag's
+    # already, and the default branch's copy was code a commit landed after
+    # the tag could change, run where the key is, before anything was
+    # compared (re-review of 18 December 2026). The default branch is
+    # fetched for its signers and its history, which the check reads as
+    # data. The release workflows still run the default branch's copy, in a
+    # job of its own that holds no token and hands the build only its answer.
     Write-Host "Checking the tag" -ForegroundColor Cyan
     git fetch --quiet --no-tags origin main
     if ($LASTEXITCODE -ne 0) { throw "Could not fetch the default branch to check $Tag against. Nothing was signed." }
-    $tagCheck = Join-Path ([System.IO.Path]::GetTempPath()) "rootwell-tag-check-$([System.IO.Path]::GetRandomFileName()).sh"
-    try {
-        cmd /c "git show refs/remotes/origin/main:scripts/check-release-tag.sh > `"$tagCheck`" 2>nul" | Out-Null
-        if ($LASTEXITCODE -ne 0 -or (Get-Item $tagCheck).Length -eq 0) {
-            throw "The default branch has no scripts/check-release-tag.sh to check $Tag with. Nothing was signed."
-        }
-        & $bash.Source $tagCheck $Tag refs/remotes/origin/main
-        if ($LASTEXITCODE -ne 0) { throw "$Tag is not a tag this script signs for, as said above. Nothing was signed." }
-    }
-    finally {
-        Remove-Item $tagCheck -ErrorAction SilentlyContinue
-    }
+    & $bash.Source scripts/check-release-tag.sh $Tag refs/remotes/origin/main
+    if ($LASTEXITCODE -ne 0) { throw "$Tag is not a tag this script signs for, as said above. Nothing was signed." }
 
     # ── Fetch what the workflow built ──────────────────────────────────────
     #
@@ -352,6 +367,8 @@ was signed.
     # without it vouched for bytes nobody here had rebuilt (review of 16
     # December 2026). -Compare is still accepted and changes nothing.
 
+    Assert-TagCheckout 'after the checks, before the rebuild'
+
     Write-Host "`nRebuilding locally to compare" -ForegroundColor Cyan
     Write-Host "  (identical bytes are expected wherever the toolchain came from the module cache;" -ForegroundColor DarkGray
     Write-Host "   compare the goroot line in BUILD before reading a difference as tampering)" -ForegroundColor DarkGray
@@ -465,10 +482,9 @@ was signed.
     }
 
     Write-Host "`nSigned." -ForegroundColor Green
-    Write-Host "Upload the signature, then the notes, then publish (docs/releasing.md):" -ForegroundColor Green
-    Write-Host "  gh release upload $Tag dist\$Tag\SHA256SUMS.sig --clobber" -ForegroundColor DarkGray
-    Write-Host "  gh release edit $Tag --notes-file NOTES.md" -ForegroundColor DarkGray
-    Write-Host "  gh release edit $Tag --draft=false" -ForegroundColor DarkGray
+    Write-Host "Publish with the block in docs/releasing.md, Publish: it uploads the" -ForegroundColor Green
+    Write-Host "signature and the notes, and publishes only if the draft still holds" -ForegroundColor Green
+    Write-Host "exactly the files in dist\$Tag, the ones checked and signed here." -ForegroundColor Green
 }
 finally {
     Pop-Location

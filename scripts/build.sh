@@ -21,6 +21,11 @@ set -euo pipefail
 tag=${1:?usage: build.sh TAG OUTPUT_DIR}
 out=${2:?usage: build.sh TAG OUTPUT_DIR}
 
+# Only go.mod and go.sum say which modules are built. A go.work file in the
+# checkout, which .gitignore hides from git status, or in any folder above
+# it, would otherwise point the build at other copies of them (ADR 0108).
+export GOWORK=off
+
 mkdir -p "$out"
 
 # The pages and the browser engine are assembled here and go into the image

@@ -203,9 +203,12 @@ git checkout v0.1.0
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
 
-The script needs the tag checked out, with nothing changed. It checks the
-tag first: signed by a key in the default branch's
+The script needs the tag checked out, with nothing changed or added, and
+asks git again before it rebuilds. It checks the tag first, with the tag's
+own `scripts/check-release-tag.sh`: signed by a key in the default branch's
 `.github/commit-signers`, carrying its own name, and on the default branch.
+The default branch's signers and history are read as data; none of its files
+runs here, on the machine that holds the key (ADR 0108).
 It reads `SHA256SUMS` line by line against the draft's files: each listed
 once with its hash, the release's own files named, nothing in the draft off
 the list. Then it rebuilds every artifact from the checked-out tag and
@@ -225,19 +228,21 @@ The notes go on before the release is published, or the draft's "not signed
 yet" text goes public. Write them to `NOTES.md` outside the commit, then:
 
 ```powershell
-$sig = 'dist\v0.1.0\SHA256SUMS.sig'; $got = Join-Path $env:TEMP ('sig-' + [guid]::NewGuid())
+$dir = 'dist\v0.1.0'; $sig = 'dist\v0.1.0\SHA256SUMS.sig'; $got = Join-Path $env:TEMP ('release-' + [guid]::NewGuid())
 if (-not (Test-Path NOTES.md)) { Write-Host 'STOP: NOTES.md does not exist; nothing was uploaded' } elseif (Test-Path $sig) {
 gh release upload v0.1.0 dist\v0.1.0\SHA256SUMS.sig --clobber
 gh release edit v0.1.0 --notes-file NOTES.md
 $body = (gh release view v0.1.0 --json body --jq .body) -join "`n"
 $noted = ($body.Length -gt 0) -and ($body -notmatch 'no signature yet')
-gh release download v0.1.0 --pattern SHA256SUMS.sig --dir $got
-$ok = (Test-Path "$got\SHA256SUMS.sig") -and ((Get-FileHash "$got\SHA256SUMS.sig").Hash -eq (Get-FileHash $sig).Hash)
+gh release download v0.1.0 --dir $got
+$mine = @(Get-ChildItem -Force -File $dir | ForEach-Object { $_.Name + ' ' + (Get-FileHash $_.FullName).Hash } | Sort-Object) -join "`n"
+$theirs = @(Get-ChildItem -Force -File $got -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + (Get-FileHash $_.FullName).Hash } | Sort-Object) -join "`n"
+$ok = ($mine -match 'SHA256SUMS\.sig ') -and ($theirs -ceq $mine)
 Remove-Item -Recurse -Force $got -ErrorAction SilentlyContinue
 if ($ok -and $noted) {
 gh release edit v0.1.0 --draft=false
 Remove-Item NOTES.md
-} elseif (-not $noted) { Write-Host 'STOP: the notes are not on the release; it stays a draft' } else { Write-Host 'STOP: the release does not carry the signature release.ps1 made; it stays a draft' }
+} elseif (-not $noted) { Write-Host 'STOP: the notes are not on the release; it stays a draft' } else { Write-Host 'STOP: the draft does not hold exactly the files release.ps1 checked and signed; it stays a draft' }
 } else { Write-Host "STOP: $sig does not exist, so release.ps1 signed nothing; nothing was uploaded" }
 ```
 
@@ -246,8 +251,14 @@ The signature comes from the directory named for the tag, which only
 
 The block is one statement. PowerShell reads it to the last brace before it
 runs any of it, so no step that fails can be followed by the publish, and the
-release is published only once the signature downloaded back from it is the
-one `release.ps1` wrote and the notes read back from it are not the draft's.
+release is published only once everything downloaded back from it is, by name
+and hash, exactly what `release.ps1` left in `dist\v0.1.0`: the files it
+checked against the list and rebuilt, and the signature it made, with nothing
+missing and nothing added. Until it is published a draft can still change:
+the build workflow run again, or anyone who can write to the repository, can
+replace a file on it, and the signed list would no longer say what goes
+public. Immutable releases fix the files only from the publish on. The notes
+read back from it must not be the draft's either.
 That holds only while every `elseif` and `else` sits on the line its brace
 closes: pasted into a PowerShell window, an `if` runs as soon as its brace
 closes at the end of a line, and an `elseif` on the next line is a command of
@@ -283,8 +294,9 @@ ran.
 | Signed tag | Which commit is being released, and by whom |
 | Public build | The binaries and the image correspond to that commit, in a log anyone can read |
 | Gates in the workflow | That commit passes its own tests and carries no known reachable vulnerability |
-| `release.ps1` checks | The tag is the maintainer's, signed and on the default branch; the build record names this tag, this commit and the tag's own build script; the list says exactly what the draft holds; every file rebuilds here to the same bytes |
+| `release.ps1` checks | It runs only the tag's own files, from a checkout with nothing changed or added; the tag is the maintainer's, signed and on the default branch; the build record names this tag, this commit and the tag's own build script; the list says exactly what the draft holds; every file rebuilds here to the same bytes |
 | The signature | The list of hashes came from the key in `.allowed_signers` |
+| The publish block | What goes public is exactly what `release.ps1` checked and signed for |
 | `reproduce.yml` | Someone other than the maintainer can rebuild the same bytes, the tag and the release are signed, every published file is on the signed list, and the registry serves the signed image |
 
 No one of these is enough alone.
