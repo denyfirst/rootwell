@@ -1,52 +1,105 @@
+// Checks what Docker Compose makes of a compose file, as
+// `docker compose --profile maintenance config --format json` prints it,
+// against everything the two services may say. What is not listed here is
+// refused, whatever its value: a setting that is merely looked for can be
+// missed, and `privileged`, a device, the host's processes or a third
+// service would pass (re-review of 18 December 2026, RE-B3; ADR 0109).
 import { pathToFileURL } from 'node:url';
 
-function sameTargets(service, expected) {
-  const volumes = service?.volumes;
-  if (!Array.isArray(volumes)) return false;
-  const actual = volumes.map((mount) => mount?.target).sort();
-  return JSON.stringify(actual) === JSON.stringify([...expected].sort());
-}
+const is = (wanted) => (value) => value === wanted;
+const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const same = (wanted) => (value) => JSON.stringify(value) === JSON.stringify(wanted);
+// A key with exactly these members, in any order.
+const members = (wanted) => (value) => object(value) &&
+  JSON.stringify(Object.entries(value).sort()) === JSON.stringify(Object.entries(wanted).sort());
+// Compose prints null for what a service does not say.
+const unset = (value) => value === undefined || value === null;
+
+const developmentImage = 'rootwell:local';
+const releaseImage = /^ghcr\.io\/denyfirst\/rootwell@sha256:[0-9a-f]{64}$/;
+
+// Exactly these places, each a directory of the host and nothing more said
+// about it than whether it is read-only.
+const mounts = (...targets) => (volumes) => Array.isArray(volumes) &&
+  same(targets.sort())(volumes.map((mount) => mount?.target).sort()) &&
+  volumes.every((mount) => object(mount) && mount.type === 'bind' &&
+    typeof mount.source === 'string' && /^\/[^:]+$/.test(mount.source) &&
+    Object.entries(mount).every(([key, value]) => ['type', 'source', 'target', 'read_only'].includes(key) || unset(value)));
+
+const both = {
+  image: (value) => value === developmentImage || (typeof value === 'string' && releaseImage.test(value)),
+  // The owner of the directories, never root.
+  user: (value) => typeof value === 'string' && /^[1-9][0-9]*:[1-9][0-9]*$/.test(value),
+  read_only: is(true),
+  cap_drop: same(['ALL']),
+  security_opt: same(['no-new-privileges:true']),
+  pids_limit: is(128),
+};
+const services = {
+  server: {
+    ...both,
+    network_mode: is('host'),
+    // On a stop, rootwelld rewrites its vault file without the pages routine
+    // writes freed; Docker waits this long before it kills (ADR 0103).
+    stop_grace_period: is('30s'),
+    volumes: mounts('/data', '/key'),
+    // Anybody who reaches the port can make the server write a line, so
+    // Docker keeps its output rotated: three files of at most 10 MB (ADR 0099).
+    logging: (value) => object(value) && Object.keys(value).sort().join() === 'driver,options' &&
+      value.driver === 'local' && members({ 'max-size': '10m', 'max-file': '3' })(value.options),
+    restart: (value) => value === 'unless-stopped' || value === 'no',
+  },
+  maintenance: {
+    ...both,
+    profiles: same(['maintenance']),
+    network_mode: is('none'),
+    volumes: mounts('/data', '/key', '/backup'),
+    stdin_open: is(true),
+    tty: is(true),
+    // What it prints may be a secret: Docker keeps none of it.
+    logging: (value) => members({ driver: 'none' })(value) ||
+      (object(value) && Object.keys(value).sort().join() === 'driver,options' &&
+        value.driver === 'none' && members({})(value.options)),
+  },
+};
 
 export function checkContainerConfig(config) {
-  const server = config?.services?.rootwell;
-  const maintenance = config?.services?.maintenance;
   const requireBoundary = (condition, label) => {
     if (!condition) throw new Error(`Compose boundary changed: ${label}`);
   };
-  for (const [name, service] of [['server', server], ['maintenance', maintenance]]) {
-    requireBoundary(service?.read_only === true, `${name}.read_only`);
-    requireBoundary(Array.isArray(service.cap_drop) && service.cap_drop.includes('ALL'), `${name}.cap_drop`);
-    requireBoundary(Array.isArray(service.security_opt) &&
-      service.security_opt.includes('no-new-privileges:true'), `${name}.security_opt`);
-    requireBoundary(!service.ports || service.ports.length === 0, `${name}.ports`);
-    requireBoundary(!service.environment || Object.keys(service.environment).length === 0, `${name}.environment`);
+  requireBoundary(object(config) && object(config.services), 'services');
+  for (const [key, value] of Object.entries(config)) {
+    requireBoundary(['name', 'services'].includes(key) || unset(value), key);
   }
-  requireBoundary(server.network_mode === 'host', 'server.network_mode');
-  // On a stop, rootwelld rewrites its vault file without the pages routine
-  // writes freed; Docker waits this long before it kills (ADR 0103).
-  requireBoundary(server.stop_grace_period === '30s', 'server.stop_grace_period');
-  requireBoundary(maintenance.network_mode === 'none', 'maintenance.network_mode');
-  requireBoundary(sameTargets(server, ['/data', '/key']), 'server.volumes');
+  requireBoundary(Object.keys(config.services).sort().join() === 'maintenance,rootwell', 'services');
+  const server = config.services.rootwell;
+  const maintenance = config.services.maintenance;
+  for (const [name, service] of [['server', server], ['maintenance', maintenance]]) {
+    requireBoundary(object(service), name);
+    for (const [key, value] of Object.entries(service)) {
+      if (Object.hasOwn(services[name], key) || unset(value)) continue;
+      // The development file builds its image from the Dockerfile; a release
+      // starts the one its signature covers and builds nothing.
+      requireBoundary(name === 'server' && key === 'build' && service.image === developmentImage &&
+        object(value) && Object.keys(value).sort().join() === 'context,dockerfile' &&
+        value.dockerfile === 'Dockerfile' && typeof value.context === 'string', `${name}.${key}`);
+    }
+    for (const [key, holds] of Object.entries(services[name])) {
+      requireBoundary(holds(service[key]), `${name}.${key}`);
+    }
+  }
+  requireBoundary(server.image === maintenance.image, 'maintenance.image');
+  requireBoundary(server.user === maintenance.user, 'maintenance.user');
+  const mount = (service, target) => service.volumes.find((volume) => volume.target === target);
+  // Both open the same vault, and the three directories are three.
+  for (const target of ['/data', '/key']) {
+    requireBoundary(mount(server, target).source === mount(maintenance, target).source, `maintenance.volumes ${target}`);
+  }
+  requireBoundary(new Set(maintenance.volumes.map((volume) => volume.source)).size === 3, 'maintenance.volumes sources');
   // The server reads the instance key and never writes it.
-  requireBoundary(server.volumes.find((mount) => mount?.target === '/key')?.read_only === true, 'server.key');
-  requireBoundary(sameTargets(maintenance, ['/data', '/key', '/backup']), 'maintenance.volumes');
+  requireBoundary(mount(server, '/key').read_only === true, 'server.key');
   // Maintenance only reads backups: restore never writes or removes one.
-  requireBoundary(maintenance.volumes.find((mount) => mount?.target === '/backup')?.read_only === true, 'maintenance.backup');
-  requireBoundary(maintenance.stdin_open === true && maintenance.tty === true, 'maintenance.terminal');
-  const logging = maintenance.logging;
-  const options = logging?.options;
-  requireBoundary(logging?.driver === 'none' &&
-    (options === undefined || (options !== null && typeof options === 'object' &&
-      !Array.isArray(options) && Object.keys(options).length === 0)),
-    'maintenance.logging');
-  // Anybody who reaches the port can make the server write a line, so Docker
-  // keeps its output rotated: three files of at most 10 MB (ADR 0099).
-  const serverOptions = server.logging?.options;
-  requireBoundary(server.logging?.driver === 'local' && serverOptions !== null &&
-    typeof serverOptions === 'object' && !Array.isArray(serverOptions) &&
-    JSON.stringify(Object.entries(serverOptions).sort()) ===
-      JSON.stringify([['max-file', '3'], ['max-size', '10m']]),
-    'server.logging');
+  requireBoundary(mount(maintenance, '/backup').read_only === true, 'maintenance.backup');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,22 +2,128 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { checkContainerConfig } from './check-container-config.mjs';
 
+// What Docker Compose 2.26 to 5.8 print for deploy/docker-compose.yml, but
+// for the order of the keys. CI checks both compose files as they are.
 const restricted = {
+  command: null,
+  entrypoint: null,
+  image: `ghcr.io/denyfirst/rootwell@sha256:${'0'.repeat(64)}`,
+  user: '65532:65532',
   read_only: true,
   cap_drop: ['ALL'],
   security_opt: ['no-new-privileges:true'],
+  pids_limit: 128,
 };
+const bind = (source, target, more = {}) => ({ type: 'bind', source, target, ...more });
 const valid = {
+  name: 'rootwell',
   services: {
-    rootwell: { ...restricted, network_mode: 'host', stop_grace_period: '30s',
-      volumes: [{ target: '/data' }, { target: '/key', read_only: true }],
+    rootwell: { ...restricted, network_mode: 'host', stop_grace_period: '30s', restart: 'unless-stopped',
+      volumes: [bind('/srv/rootwell/data', '/data'), bind('/etc/rootwell/key', '/key', { read_only: true })],
       logging: { driver: 'local', options: { 'max-size': '10m', 'max-file': '3' } } },
-    maintenance: { ...restricted, network_mode: 'none',
-      volumes: [{ target: '/data' }, { target: '/key' }, { target: '/backup', read_only: true }],
+    maintenance: { ...restricted, profiles: ['maintenance'], network_mode: 'none',
+      volumes: [bind('/srv/rootwell/data', '/data'), bind('/etc/rootwell/key', '/key'),
+        bind('/srv/rootwell/backup', '/backup', { read_only: true })],
       stdin_open: true, tty: true, logging: { driver: 'none' } },
   },
 };
 checkContainerConfig(valid);
+// The development file: its image is built here, and it does not restart.
+const development = structuredClone(valid);
+for (const service of Object.values(development.services)) service.image = 'rootwell:local';
+development.services.rootwell.restart = 'no';
+development.services.rootwell.build = { context: '/src/rootwell', dockerfile: 'Dockerfile' };
+checkContainerConfig(development);
+
+// Everything a service does not say here is refused, also what a check that
+// looks for known settings would not know (re-review of 18 December 2026,
+// RE-B3): each of these opens the container to the host, gives it another
+// program, or takes a limit away.
+const additions = {
+  privileged: true, cap_add: ['SYS_ADMIN'], devices: [{ source: '/dev/kmsg', target: '/dev/kmsg' }],
+  device_cgroup_rules: ['a *:* rwm'], gpus: [{ capabilities: ['gpu'] }], pid: 'host', ipc: 'host', uts: 'host',
+  userns_mode: 'host', cgroup: 'host', cgroup_parent: '/', group_add: ['0'], ports: [{ target: 4180, published: '4180' }],
+  environment: { GODEBUG: 'x' }, env_file: [{ path: '/etc/environment' }], entrypoint: ['/bin/sh'], command: ['serve'],
+  volumes_from: ['other'], tmpfs: ['/tmp'], secrets: [{ source: 's' }], configs: [{ source: 'c' }],
+  networks: { default: null }, extra_hosts: ['ghcr.io=127.0.0.1'], dns: ['192.0.2.1'], sysctls: { 'kernel.core_pattern': 'x' },
+  runtime: 'other', storage_opt: { size: '1G' }, oom_kill_disable: true, ulimits: { core: -1 },
+  post_start: [{ command: ['x'], privileged: true }], develop: { watch: [] }, depends_on: { other: {} }, 'x-any': 1,
+  init: true, working_dir: '/', healthcheck: { test: ['CMD', 'x'] }, labels: { a: 'b' }, container_name: 'other',
+};
+for (const [service, name] of [['rootwell', 'server'], ['maintenance', 'maintenance']]) {
+  for (const [key, value] of Object.entries(additions)) {
+    const widened = structuredClone(valid);
+    widened.services[service][key] = value;
+    assert.throws(() => checkContainerConfig(widened), { message: `Compose boundary changed: ${name}.${key}` }, `${name}.${key}`);
+  }
+}
+// A setting the two do say, with another value or left out.
+const changes = {
+  image: ['ghcr.io/denyfirst/rootwell:latest', 'rootwell:other', `docker.io/denyfirst/rootwell@sha256:${'0'.repeat(64)}`, undefined],
+  user: ['0:0', '0:65532', '65532:0', 'root', '65532', '', undefined],
+  read_only: [false, 'true', undefined],
+  cap_drop: [[], ['NET_RAW'], ['ALL', 'NET_RAW'], 'ALL', undefined],
+  security_opt: [[], ['no-new-privileges:false'], ['no-new-privileges:true', 'seccomp:unconfined'],
+    ['no-new-privileges:true', 'apparmor:unconfined'], undefined],
+  pids_limit: [0, -1, 1280, undefined],
+};
+for (const [service, name] of [['rootwell', 'server'], ['maintenance', 'maintenance']]) {
+  for (const [key, values] of Object.entries(changes)) {
+    for (const value of values) {
+      const changed = structuredClone(valid);
+      changed.services[service][key] = value;
+      assert.throws(() => checkContainerConfig(changed), { message: `Compose boundary changed: ${name}.${key}` },
+        `${name}.${key}: ${JSON.stringify(value)}`);
+    }
+  }
+}
+for (const [what, change, label] of [
+  ['a third service', (c) => { c.services.other = structuredClone(c.services.rootwell); }, 'services'],
+  ['no maintenance service', (c) => { delete c.services.maintenance; }, 'services'],
+  ['a named volume', (c) => { c.volumes = { vault: {} }; }, 'volumes'],
+  ['a network', (c) => { c.networks = { default: {} }; }, 'networks'],
+  ['a secret', (c) => { c.secrets = { s: { file: '/x' } }; }, 'secrets'],
+  ['a server that always runs maintenance', (c) => { c.services.maintenance.profiles = []; }, 'maintenance.profiles'],
+  ['a server that never comes back', (c) => { delete c.services.rootwell.restart; }, 'server.restart'],
+  ['two images', (c) => { c.services.maintenance.image = c.services.maintenance.image.replace('0000', '1111'); }, 'maintenance.image'],
+  ['two users', (c) => { c.services.maintenance.user = '1000:1000'; }, 'maintenance.user'],
+  ['another vault for maintenance', (c) => { c.services.maintenance.volumes[0].source = '/srv/other'; }, 'maintenance.volumes /data'],
+  ['another key for maintenance', (c) => { c.services.maintenance.volumes[1].source = '/srv/other'; }, 'maintenance.volumes /key'],
+  ['the backups in the data directory', (c) => { c.services.maintenance.volumes[2].source = '/srv/rootwell/data'; }, 'maintenance.volumes sources'],
+  ['a release that builds its image', (c) => { c.services.rootwell.build = { context: '/', dockerfile: 'Dockerfile' }; }, 'server.build'],
+]) {
+  const changed = structuredClone(valid);
+  change(changed);
+  assert.throws(() => checkContainerConfig(changed), { message: `Compose boundary changed: ${label}` }, what);
+}
+for (const [what, build] of [
+  ['another Dockerfile', { context: '/src', dockerfile: 'Other' }],
+  ['a build that gets secrets', { context: '/src', dockerfile: 'Dockerfile', secrets: [{ source: 's' }] }],
+  ['a privileged build', { context: '/src', dockerfile: 'Dockerfile', privileged: true }],
+]) {
+  const changed = structuredClone(development);
+  changed.services.rootwell.build = build;
+  assert.throws(() => checkContainerConfig(changed), /server\.build/, what);
+}
+// A mount is a directory of the host at a place listed, and nothing more.
+for (const [what, mount] of [
+  ['a named volume', { type: 'volume', source: 'vault', target: '/data' }],
+  ['memory', { type: 'tmpfs', target: '/data' }],
+  ['a path that is not whole', bind('data', '/data')],
+  ['the whole host', bind('/', '/data')],
+  ['a mount shared back to the host', bind('/srv/rootwell/data', '/data', { bind: { propagation: 'shared' } })],
+  ['the Docker socket', bind('/var/run/docker.sock', '/var/run/docker.sock')],
+]) {
+  const changed = structuredClone(valid);
+  changed.services.rootwell.volumes[0] = mount;
+  assert.throws(() => checkContainerConfig(changed), /server\.volumes/, what);
+}
+const socket = structuredClone(valid);
+socket.services.rootwell.volumes.push(bind('/var/run/docker.sock', '/var/run/docker.sock'));
+assert.throws(() => checkContainerConfig(socket), /server\.volumes/);
+for (const config of [null, undefined, [], 'x', {}, { services: null }, { services: [] }, { services: { rootwell: null, maintenance: null } }]) {
+  assert.throws(() => checkContainerConfig(config), /^Error: Compose boundary changed/, JSON.stringify(config));
+}
 const explicitEmptyLogOptions = structuredClone(valid);
 explicitEmptyLogOptions.services.maintenance.logging.options = {};
 checkContainerConfig(explicitEmptyLogOptions);
