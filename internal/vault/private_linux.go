@@ -3,9 +3,11 @@
 package vault
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // privateDirectory accepts only a real 0700 directory owned by the service's
@@ -70,6 +72,36 @@ func syncDirectory(path string) error {
 		return ErrRefused
 	}
 	return nil
+}
+
+// syncRoot makes the names in the root's directory last a power cut. A file
+// system that cannot sync a directory at all says so, and there is nothing to
+// try again.
+func syncRoot(root *os.Root) error {
+	d, err := root.Open(".")
+	if err != nil {
+		return ErrRefused
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return ErrRefused
+	}
+	return nil
+}
+
+// lockFile takes the lock bbolt takes: flock, for writing, waited for that
+// long. It belongs to the open file, so bbolt, given the same file, finds it
+// held already, and it goes when the file is closed.
+func lockFile(f *os.File, wait time.Duration) error {
+	for deadline := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) // #nosec G115 -- a file descriptor fits an int.
+		if err == nil {
+			return nil
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EINTR || time.Now().After(deadline) {
+			return ErrRefused
+		}
+	}
 }
 
 // Linux renames a file over one still open, so a rewrite keeps the vault

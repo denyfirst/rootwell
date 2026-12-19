@@ -212,3 +212,125 @@ func TestLinuxInitShowsNoCodeForAKeyDirectoryOthersCanRead(t *testing.T) {
 		t.Fatal("a key file was written into a loose directory")
 	}
 }
+
+// A rotation that reports an error may have moved the vault or not. The new
+// key goes only when the old one opens the vault: one that does not open now,
+// as when something else holds it, may be under either.
+func TestLinuxARotationThatFailedNeverLosesTheKeyInUse(t *testing.T) {
+	data, keyFile, _ := installed(t)
+	old, err := vault.ReadKeyFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := vault.NewInstanceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := keyFile + ".new"
+	settle := func() (error, bool) {
+		t.Helper()
+		if err := os.Remove(pending); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := vault.WriteKeyFile(pending, next); err != nil {
+			t.Fatal(err)
+		}
+		err := settleRotation(data, keyFile, pending, old, next)
+		_, statErr := os.Lstat(pending)
+		return err, statErr == nil
+	}
+	if err, kept := settle(); err == nil || !strings.Contains(err.Error(), "nothing was changed") || kept {
+		t.Errorf("the vault stayed under the old key: %v, new key kept %v", err, kept)
+	}
+	v, err := vault.Open(data, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err, kept := settle(); err == nil || !strings.Contains(err.Error(), "both keys were kept") || !kept {
+		t.Errorf("the vault is held: %v, new key kept %v", err, kept)
+	}
+	if err := v.Rotate(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err, kept := settle(); err != nil || !kept {
+		t.Errorf("the vault moved: %v, new key kept %v", err, kept)
+	}
+}
+
+// A vault file cut short or overwritten in part is named as damaged by every
+// command that opens it, and the key file is never blamed.
+func TestLinuxADamagedVaultIsNamedAndABackupOfItIsNotKept(t *testing.T) {
+	data, keyFile, _ := installed(t)
+	withRecord(t, data, keyFile)
+	key, err := vault.ReadKeyFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := vault.RecoveryCode(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(data, "rootwell.db")
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages []int
+	for at := 2 * os.Getpagesize(); at+16 <= len(whole); at += os.Getpagesize() {
+		if whole[at+8] == 0x02 { // a page of records
+			pages = append(pages, at)
+		}
+	}
+	if len(pages) == 0 {
+		t.Fatal("no page of records in the vault file")
+	}
+	noType := bytes.Clone(whole)
+	for _, at := range pages {
+		noType[at+8] = 0x40
+	}
+	for name, damaged := range map[string][]byte{
+		"cut short":          whole[:2*os.Getpagesize()+100],
+		"empty":              {},
+		"a page overwritten": noType,
+		"not a vault file":   bytes.Repeat([]byte("something else\n"), 3000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			for _, args := range [][]string{
+				{"key-export", data, keyFile},
+				{"key-rotate", data, keyFile},
+				{"setup-code", data, keyFile},
+				{"serving-names", data, keyFile},
+				{"key-restore", data, filepath.Join(ceremonyPrivateDir(t), "lost.key")},
+			} {
+				err := runOfflineCommand(args, ceremonySecrets(t, code), &out)
+				if err == nil || !strings.Contains(err.Error(), "rootwell.db is damaged") {
+					t.Errorf("%s: %v", args[0], err)
+				}
+			}
+			if err := serve(data, keyFile, "", nil); err == nil || !strings.Contains(err.Error(), "rootwell.db is damaged") {
+				t.Errorf("serve: %v", err)
+			}
+			dir := filepath.Join(t.TempDir(), "restored")
+			err := runOfflineCommand([]string{"restore", path, dir, keyFile}, ceremonySecrets(t), &out)
+			if err == nil || !strings.Contains(err.Error(), "damaged") && !strings.Contains(err.Error(), "it is empty") {
+				t.Errorf("restore: %v", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Errorf("a refused restore left %v: %v", entries, err)
+			}
+			if out.Len() != 0 {
+				t.Errorf("printed %q", out.String())
+			}
+			if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, damaged) {
+				t.Errorf("the damaged file was changed: %v", err)
+			}
+		})
+	}
+}

@@ -29,7 +29,7 @@ func openVault(dir, keyFile string) (*vault.Store, []byte, error) {
 	v, err := vault.Open(dir, key)
 	if err != nil {
 		clear(key)
-		return nil, nil, errors.New("the vault did not open with this key, or rootwelld is still running; stop it first")
+		return nil, nil, openRefused(err, "the vault did not open with this key, or rootwelld is still running; stop it first")
 	}
 	return v, key, nil
 }
@@ -77,7 +77,7 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	clear(key)
+	defer clear(key)
 	open := true
 	defer func() {
 		if open {
@@ -107,15 +107,9 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 	_ = v.Close()
 	open = false
 	if rotateErr != nil {
-		// A failed commit may still have reached the disk: keep the new key
-		// if it opens the vault, and remove it only when it does not.
-		check, err := vault.Open(dir, next)
-		if err != nil {
-			// #nosec G703 -- pending is derived from a local operator CLI path.
-			_ = os.Remove(pending)
-			return errors.New("the vault could not move to the new key; nothing was changed")
+		if err := settleRotation(dir, keyFile, pending, key, next); err != nil {
+			return err
 		}
-		_ = check.Close()
 	}
 	// Freed pages of the file still hold records under the old key until the
 	// file is rewritten without them.
@@ -131,6 +125,27 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 	}
 	_, err = io.WriteString(out, "The vault now opens with the new key in "+keyFile+", and nothing left in its file opens with the old one. Start rootwelld again.\n")
 	return err
+}
+
+// settleRotation finds out where a rotation that reported an error left the
+// vault: a failed commit may still have reached the disk. It returns nil when
+// the new key opens the vault. It removes the new key only when the old one
+// does: the vault may also not open because something else holds it now, and
+// then neither key may go.
+func settleRotation(dir, keyFile, pending string, old, next []byte) error {
+	opens := func(key []byte) bool {
+		v, err := vault.Open(dir, key)
+		return err == nil && v.Close() == nil
+	}
+	if opens(next) {
+		return nil
+	}
+	if !opens(old) {
+		return fmt.Errorf("the vault may have moved to the new key, so both keys were kept. Start rootwelld with %s; if it does not start, the vault moved: rename %s to %s", keyFile, pending, keyFile)
+	}
+	// #nosec G703 -- pending is derived from a local operator CLI path.
+	_ = os.Remove(pending)
+	return errors.New("the vault could not move to the new key; nothing was changed")
 }
 
 func syncDir(dir string) {
@@ -190,19 +205,30 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 	if err := copyBackup(backup, root); err != nil {
 		return err
 	}
+	// The directory was empty, so what is in it now came from this backup:
+	// until every record opened, whatever goes wrong, nothing stays.
+	kept := false
+	defer func() {
+		if !kept {
+			_ = root.Remove("rootwell.db")
+			_ = root.Remove("rootwell.db.compact")
+		}
+	}()
 	syncDir(dir)
 	v, err := vault.Open(dir, key)
+	if errors.Is(err, vault.ErrDamaged) {
+		return errors.New("that backup is damaged: it is cut short, was changed, or is not a backup of Rootwell. Nothing was kept; restore another backup")
+	}
 	if err != nil {
-		_ = root.Remove("rootwell.db")
 		return errors.New("that backup does not open with this key; nothing was kept. A backup opens with the key the vault had when it was made")
 	}
 	// Every record must open, not only the vault: a damaged or changed
 	// record would otherwise show only when a page first reads it.
 	if err := v.Check(); err != nil {
 		_ = v.Close()
-		_ = root.Remove("rootwell.db")
 		return errors.New("that backup opens with this key, but not every record in it does: it is damaged or was changed. Nothing was kept; restore another backup")
 	}
+	kept = true
 	if err := v.Close(); err != nil {
 		return errors.New("the restored vault could not be closed cleanly")
 	}

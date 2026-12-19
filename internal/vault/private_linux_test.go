@@ -4,9 +4,14 @@ package vault
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func privateDir(t *testing.T) string {
@@ -143,5 +148,190 @@ func TestLinuxARewriteKeepsTheVaultLockedAndPrivate(t *testing.T) {
 	defer r.Close()
 	if got, _, err := get(r, "certificate-key", "b"); err != nil || got != "written after the rewrite" {
 		t.Fatalf("after a restart: %q %v", got, err)
+	}
+}
+
+// waitingOpen starts an open of the vault while running holds it, and returns
+// once it waits for the lock of the file that is the vault now. What it ends
+// with comes through the channel.
+func waitingOpen(t *testing.T, dir string, key []byte) <-chan error {
+	t.Helper()
+	ended := make(chan error, 1)
+	path := filepath.Join(dir, dbName)
+	before := openCount(t, path)
+	go func() {
+		s, err := Open(dir, key)
+		if err == nil {
+			// It got in, and so put its own copy over the vault.
+			err = s.Close()
+		}
+		ended <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); openCount(t, path) == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the second open never reached the file")
+		}
+	}
+	return ended
+}
+
+// openCount is how often this process has the file at path open.
+func openCount(t *testing.T, path string) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, entry := range entries {
+		if to, err := os.Readlink("/proc/self/fd/" + entry.Name()); err == nil && to == path {
+			n++
+		}
+	}
+	return n
+}
+
+// The vault's file is replaced at a rewrite, and the lock goes with the file.
+// An open that waits for the lock of the file then replaced gets it when that
+// file is let go. It must not open it: it would put the old vault back over
+// the one in use, and every write since would be lost.
+func TestLinuxAnOpenWaitingThroughARewriteIsRefused(t *testing.T) {
+	key := testKey(t)
+	dir := privateDir(t)
+	running, err := Create(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, running, "certificate-key", "gone", "deleted while the second open waits")
+	ended := waitingOpen(t, dir, key)
+	if err := running.Update(func(tx *Tx) error { return tx.Delete("certificate-key", "gone") }); err != nil {
+		t.Fatal(err)
+	}
+	put(t, running, "certificate-key", "after", "written by the running store after the rewrite")
+	if err := <-ended; !errors.Is(err, ErrRefused) {
+		t.Errorf("an open that waited for the replaced file: %v", err)
+	}
+	put(t, running, "certificate-key", "later", "written after the second open ended")
+	if err := running.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"after", "later"} {
+		if _, _, err := get(s, "certificate-key", id); err != nil {
+			t.Errorf("the record %q the running store wrote is gone: %v", id, err)
+		}
+	}
+	if _, _, err := get(s, "certificate-key", "gone"); !errors.Is(err, ErrMissing) {
+		t.Errorf("the deleted record came back: %v", err)
+	}
+}
+
+// An open that waits while the vault only closes, with nothing to rewrite,
+// gets the same file and goes on, as a quick restart needs.
+func TestLinuxAnOpenWaitingForAClosingVaultGoesOn(t *testing.T) {
+	key := testKey(t)
+	dir := privateDir(t)
+	running, err := Create(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, running, "note", "a", "kept")
+	ended := waitingOpen(t, dir, key)
+	if err := running.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatalf("the waiting open: %v", err)
+	}
+}
+
+// While the vault is open, the lock is on the file rootwell.db names now, and
+// bbolt's own lock is the same one: opened outright, the file is refused too.
+func TestLinuxTheVaultAndBboltHoldOneLock(t *testing.T) {
+	key := testKey(t)
+	dir := privateDir(t)
+	s, err := Create(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, dbName)
+	outright := func() error {
+		db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 100 * time.Millisecond})
+		if err == nil {
+			_ = db.Close()
+		}
+		return err
+	}
+	if err := outright(); !errors.Is(err, bolterrors.ErrTimeout) {
+		t.Fatalf("bbolt beside the open vault: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := outright(); err != nil {
+		t.Fatalf("bbolt once the vault closed: %v", err)
+	}
+	// A refused file is let go too: nothing keeps its lock.
+	if err := os.Truncate(path, 5000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, key); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("a vault cut short: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := lockFile(f, 0); err != nil {
+		t.Fatalf("a refused file stayed locked: %v", err)
+	}
+}
+
+// A power cut can undo a rename whose directory was not synced, and the old
+// file with the removed record would be back. So a rewrite whose sync failed
+// is made again by the next write.
+func TestLinuxARewriteTheDirectoryDidNotKeepIsMadeAgain(t *testing.T) {
+	key := testKey(t)
+	dir := privateDir(t)
+	s, err := Create(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, "certificate-key", "a", "a key deleted next")
+	put(t, s, "certificate-key", "kept", "kept")
+	real := s.syncDir
+	s.syncDir = func(*os.Root) error { return ErrRefused }
+	if err := s.Update(func(tx *Tx) error { return tx.Delete("certificate-key", "a") }); err != nil {
+		t.Fatalf("the delete was made, and said otherwise: %v", err)
+	}
+	if !s.owed.Load() {
+		t.Error("the rewrite was taken as done")
+	}
+	if got, _, err := get(s, "certificate-key", "kept"); err != nil || got != "kept" {
+		t.Fatalf("the vault after it: %q %v", got, err)
+	}
+	s.syncDir = real
+	before := fileInfo(t, dir)
+	put(t, s, "note", "a", "any write")
+	if os.SameFile(before, fileInfo(t, dir)) || s.owed.Load() {
+		t.Error("the next write did not make the rewrite again")
+	}
+	before = fileInfo(t, dir)
+	put(t, s, "note", "b", "another")
+	if !os.SameFile(before, fileInfo(t, dir)) {
+		t.Error("a write that removed nothing rewrote the file")
+	}
+	// Close says when it could not be made.
+	s.syncDir = func(*os.Root) error { return ErrRefused }
+	if err := s.Update(func(tx *Tx) error { return tx.Delete("note", "b") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err == nil {
+		t.Error("Close took a rewrite that may not last as done")
 	}
 }

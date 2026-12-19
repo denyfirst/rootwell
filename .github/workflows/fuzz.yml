@@ -61,6 +61,8 @@ jobs:
             package: ./internal/publicbundle
           - target: FuzzOpenSealedRecord
             package: ./internal/vault
+          - target: FuzzCheckStructure
+            package: ./internal/vault
           - target: FuzzDecodeCBOR
             package: ./internal/passkey
           - target: FuzzVerifyRegistration

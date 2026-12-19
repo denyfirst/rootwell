@@ -152,7 +152,9 @@ saves `rootwell-backup-<date and time>.db`. The service keeps running.
   to keep, and rehearse a restore from time to time.
 - A backup keeps what the vault held when it was made: a key deleted in
   Rootwell later is still in it. Rootwell's own file no longer holds the key
-  once the delete is done.
+  once the delete is done. Only when the disk had no room to write the file
+  anew does the key, still sealed, stay in it until the next change, stop or
+  start that can.
 
 The page hands out up to 64 MiB. A larger vault is copied on the host with
 the service stopped:
@@ -209,9 +211,13 @@ data directory stays either way; remove it once the restored Rootwell works.
 - The maintenance container sees `/backup` read-only: `restore` only reads
   the backup, and nothing run there can change or remove one.
 - `restore` keeps the backup only if it opens with `/key/instance.key` and
-  every record in it opens too; otherwise it leaves `/data` empty. A backup opens only with the key the
-  vault had when it was made: after a key rotation, an older backup needs the
-  old key, or its old recovery code.
+  every record in it opens too; otherwise it leaves `/data` empty. It says
+  when a backup is damaged: restore another one. A backup opens only with the
+  key the vault had when it was made: after a key rotation, an older backup
+  needs the old key, or its old recovery code.
+- If Rootwell does not start and `docker compose logs rootwell` says that
+  `rootwell.db` is damaged, the key is not the reason. Keep the data
+  directory, check the disk, and restore the newest backup as above.
 - **If the key file is lost too,** point `ROOTWELL_KEY_DIR` at an empty `0700`
   directory owned by the same UID first; on a server, as in
   [Lost key file](#lost-key-file). `restore` then asks for the instance

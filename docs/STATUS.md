@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-18 December 2026. Rootwell is in development and has not been released: use
+20 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -95,6 +95,9 @@ the first one.
   password, is gone from `rootwell.db` when the page says it is done: the
   vault rewrites its file without it. Backups and copies made before keep
   what they held (ADR 0103).
+- One process holds the vault at a time, also while it rewrites its file, and
+  a damaged vault file or backup is named as damaged before anything reads
+  it (ADR 0111).
 - The list holds up to 500 certificates, with no limit on how often it
   changes.
 - What a user can do:
