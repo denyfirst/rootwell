@@ -56,6 +56,10 @@ safe to paste on its own: one runs whether or not the one before it worked.
 - The signature is checked for Rootwell releases alone
   (`rootwell-release@denyfirst.dev`). The same key signs other Denyfirst
   products, and none of their signatures passes here.
+- The files are yours until root copies them, at the start of the last line.
+  A program that runs under your account on the server could change them
+  before that, as it could change what you type: use an account nothing else
+  runs under.
 - [`verify.md`](verify.md) says what each part proves.
 
 `install.sh` checks everything before it changes anything. Then it:
@@ -175,6 +179,13 @@ carries it. A backup of the whole server, or `etckeeper`'s history of
 `/etc`, holds both: keep such a copy as you keep the key, or leave
 `/etc/rootwell/key` out of it.
 
+If you change a directory in `.env`, write it as `install.sh` does: on a line
+of its own, once, with letters, digits and `/ . _ -` only, and no quotes,
+spaces or comment after it. A comment goes on its own line. Docker Compose
+takes other forms too, but `install.sh` refuses them rather than read another
+directory than Compose mounts. It also refuses an override that mounts the
+data, the key or the backups from elsewhere.
+
 Rootwell's commands run in `/etc/rootwell`, with `sudo`:
 
 ```sh
@@ -248,7 +259,10 @@ upgrade removes it too. `install.sh` prints the line.
 
 The data, the key, the account and `docker-compose.override.yml` stay.
 Sessions live in memory, so everyone signs in again. `install.sh` refuses a
-release older than the one running: go back as below instead.
+release older than the one running: go back as below instead. It also refuses
+to go on, and changes nothing, if the data directory holds no vault although
+Rootwell has run there, such as when its disk is not mounted, or if
+`/etc/rootwell/release` does not say which release runs.
 
 ## Going back
 

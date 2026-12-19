@@ -6,6 +6,8 @@ Accepted on 18 December 2026, for findings A-F1 (its install part), A-F3,
 A-F4 and E-F5 of the independent review of 16 December. It amends the
 install script of [ADR 0094](0094-releases-the-porch-way.md)
 and the key placement of [ADR 0088](0088-keybash-foundation.md).
+[ADR 0109](0109-the-installer-reads-what-compose-reads.md) says how the
+script reads its settings and keeps the files it checked.
 
 ## Context
 

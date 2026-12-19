@@ -99,7 +99,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `TestABundleOfManyElementsIsRefusedBeforeTheyAreRead` and
 `scripts/test-browser-wasm.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image
@@ -177,7 +177,18 @@ lies in the data or the backup directory, where its links lead, is refused
 copy that cannot be made changes nothing else and starts the old release
 again; after an upgrade only its own copy stays, as a plain file named for a
 release; run again with the release a server runs, it gives the setup link,
-on a terminal while no account is made. When the server's SSH, asked with
+on a terminal while no account is made. The three directories in
+`/etc/rootwell/.env` count only in the one form that `install.sh` and
+Docker Compose read the same, each once, with nothing after it; any other
+form is refused. Where Docker and an installation are there, Compose's own
+account of the mounts has to agree, so an override cannot put the vault
+elsewhere unseen, and nothing of Rootwell's or Compose's is taken from the
+environment. A key without its vault, a server Rootwell has run on without
+either, and an upgrade from a release nobody wrote down are refused with
+nothing changed. `install.sh` checks copies of the release's files that only
+root can open, and uses those copies; `sh` reads the whole script before it
+runs any of it. So a file changed in the download folder while it runs
+changes nothing (ADR 0109). When the server's SSH, asked with
 its `Match` blocks as for the person's connection, would not let their
 account forward to Rootwell's port, it prints lines for that one account
 and address: they keep what the account may forward already, open nothing
@@ -200,7 +211,7 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
 it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
-`scripts/test-ssh-rule.sh`,
+`scripts/test-install-settings.sh`, `scripts/test-ssh-rule.sh`,
 `scripts/test-release-tag.sh`,
 `scripts/test-release-list.sh`, `scripts/test-release-script.sh`
 and `scripts/check-release-workflows.mjs`.
@@ -1590,6 +1601,15 @@ through `docker logs` (ADR 0052). Serving retains secret-free diagnostics.
 Custom configs, terminal recording, host administrators and previously
 retained logs remain outside this boundary.
 
+Both compose files, as Docker Compose itself resolves them, are held to a
+list of every setting the two services may have, each with its value: the
+image, a user that is never root, a read-only root, no capability, no new
+privileges, a process limit, the network, the mounts, the log, and for the
+server its restart and its stop. Any other setting, service, volume or
+network is refused, also one the check does not know: `privileged`, an added
+capability, a device, the host's processes or a third service (ADR 0109). A
+build is allowed only for the development image.
+
 A disposable CI drill seeds a volume (with the base commit's drill when the
 base already has the vault, otherwise with the candidate), then reopens it in
 a new container with the candidate and refuses another key. It serves the
@@ -1604,8 +1624,9 @@ offsite durability, automatic backup, external anti-rollback, Windows support,
 or production readiness.
 
 Guarded by `TestContainerVolumeDrill`,
-`scripts/test-container-config.mjs` (overprivileged and ephemeral-volume
-sabotage, and a writable key mount on the server), and
+`scripts/test-container-config.mjs` (settings added to either
+service, values changed or left out, other mounts, a third service, and a
+writable key mount on the server), and
 `scripts/test-container-volume.sh` in the required Linux container CI job.
 
 ## C49 — One public certificate can have bounded manual locations, never a deployment verdict

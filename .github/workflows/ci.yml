@@ -90,6 +90,11 @@ jobs:
       - name: install.sh keeps secrets on the terminal, the key apart, and one upgrade copy
         run: sh scripts/test-install-script.sh
 
+      # The runner's own Docker Compose says what each form of a line in .env
+      # means; install.sh reads it the same or refuses it (ADR 0109).
+      - name: install.sh reads an installation's settings as Docker Compose does
+        run: sh scripts/test-install-settings.sh
+
       # The SSH lines install.sh prints, against OpenSSH itself in throwaway
       # Ubuntu 24.04 and Debian 13 containers, over real connections
       # (ADR 0105).
