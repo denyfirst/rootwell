@@ -100,7 +100,9 @@ root runs either.
 `rootwell-image_<version>.tar` in the release is the same image, for a
 machine that should not reach a registry: `docker load -i
 rootwell-image_<version>.tar` puts it where the compose file finds it by
-digest. The reproduction workflow rebuilds the archive from the tagged
+digest. Docker has to keep its images in containerd's store for that, which
+[`install.md`](install.md#the-store-docker-keeps-images-in) describes. The
+reproduction workflow rebuilds the archive from the tagged
 source, compares it, and then reads the image back from `ghcr.io`
 anonymously and fails unless every byte is the one the release signed.
 

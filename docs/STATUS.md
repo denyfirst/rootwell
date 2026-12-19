@@ -390,6 +390,15 @@ the first one.
     Before, ten of sixteen forms Compose takes were read as another
     directory; with a comment after each and Rootwell stopped, an upgrade
     left the new release running on the vault with no copy from before.
+  - Since 19 December, `install.sh` refuses an image file before any change
+    where Docker keeps images in its older store, which cannot load one:
+    Debian 13's own Docker, Docker 25 to 28, and one upgraded from those.
+    `install.md` has the setting that changes the store (ADR 0110). Before,
+    Docker's own error stopped the install, with nothing of Rootwell's
+    changed and no way on. An upgrade now removes only images no container
+    uses. Docker's own clean-up, on 25 and 26 with the newer store, also took
+    the one Rootwell runs. Installed, upgraded and started again on Debian 13
+    with its own Docker, with and without a registry.
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image
