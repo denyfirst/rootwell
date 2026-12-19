@@ -383,6 +383,13 @@ the first one.
     them in bash with `failglob` too, and in zsh where it is installed.
     Before, the offline lines left an unchecked `install.sh` for root in
     such a shell (ADR 0108).
+  - Since the same re-review, `install.sh` takes the directories in `.env`
+    only in the form Docker Compose reads the same, asks Compose where it
+    mounts them, refuses a server whose vault or running release it does
+    not know, and uses its own copies of the files it checked (ADR 0109).
+    Before, ten of sixteen forms Compose takes were read as another
+    directory; with a comment after each and Rootwell stopped, an upgrade
+    left the new release running on the vault with no copy from before.
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image
@@ -426,7 +433,9 @@ the first one.
     the same to the byte;
   - one build command, and a release script that parses;
   - a container volume drill: seed, reopen, serve over HTTPS, refusals and
-    restart; the release image's roots and compose boundary.
+    restart; the release image's roots; both compose files held to a list
+    of every setting they may have; `install.sh` against a stand-in Docker,
+    and its reading of the settings against Docker Compose itself.
 - Every week, govulncheck reads main and, once there is one, the latest
   published release, for Linux and for the pages' WebAssembly engine. A
   release build reads the tagged source for both too.
