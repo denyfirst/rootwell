@@ -168,7 +168,8 @@ no other, and `docs/verify.md` writes out the same key.
 Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
-image file only if it holds that digest), copies the vault before an upgrade,
+image file only if it holds that digest, and only where Docker can load it and
+find it by that digest, ADR 0110), copies the vault before an upgrade,
 and refuses an older release on a vault a newer one has opened. A first
 install needs a terminal for its input and its output, so the recovery code
 and the setup link never land in a file; a key directory that is, holds or
@@ -176,7 +177,8 @@ lies in the data or the backup directory, where its links lead, is refused
 (ADR 0104). A start counts only by lines written after it began; a vault
 copy that cannot be made changes nothing else and starts the old release
 again; after an upgrade only its own copy stays, as a plain file named for a
-release; run again with the release a server runs, it gives the setup link,
+release, and only images with Rootwell's label that no container uses go;
+run again with the release a server runs, it gives the setup link,
 on a terminal while no account is made. The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
 Docker Compose read the same, each once, with nothing after it; any other

@@ -240,11 +240,21 @@ else
   fi
 fi
 
+# Docker keeps images in one of two stores. The older one, the usual one before
+# Docker 29, does not load a release's image file, and would not find the image
+# by the digest the compose file names (ADR 0110). Another store is another
+# setting of Docker's, which hides what it holds now: the person's step.
+containerd_store() {
+  docker info --format '{{json .DriverStatus}}' 2>/dev/null | grep -qF '"io.containerd.snapshotter.v1"'
+}
+older_store='keeps images in its older store, which cannot load an image file. docs/install.md, Without a registry, has the setting that changes this, and what comes before it; then run this again'
+
 packages=''
 if docker compose version >/dev/null 2>&1; then
   engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) \
     || refuse 'Docker is installed, but its service does not answer: start it (systemctl start docker), then run this again'
   test "${engine%%.*}" -ge 25 2>/dev/null || refuse "Docker ${engine} is older than 25, which loads and starts the image by its digest"
+  [ -z "${image}" ] || containerd_store || refuse "Docker ${engine} ${older_store}"
 else
   # shellcheck disable=SC1091 # the system's own file
   . /etc/os-release
@@ -254,6 +264,11 @@ else
     *) refuse "Docker with docker compose is missing, and this installs it only on Ubuntu 24.04 or later and Debian 13 or later. Install it as https://docs.docker.com/engine/install/ says, then run this again" ;;
   esac
   command -v apt-get >/dev/null 2>&1 || refuse 'missing apt-get'
+  # Debian 13's own Docker is 26: the older store, unless its settings say so.
+  if [ -n "${image}" ] && [ "${ID}:${VERSION_ID}" = debian:13 ] \
+    && ! { test -f /etc/docker/daemon.json && tr -d '[:space:]' </etc/docker/daemon.json | grep -qF '"containerd-snapshotter":true'; }; then
+    refuse "Debian 13's own Docker ${older_store}"
+  fi
 fi
 
 # What Docker Compose makes of the installation's files, an override's
@@ -429,10 +444,39 @@ account stays as it is:
 END
 }
 
+fetch_image() {
+  if [ -n "${image}" ]; then
+    say "Loading the image from ${image}"
+    docker load -q -i "${release_image}" >/dev/null || stopped "Docker could not load ${image}; nothing of Rootwell's was changed"
+    rm -f -- "${release_image}"
+  else
+    say "Pulling ${ref}"
+    docker pull -q "${ref}" >/dev/null || stopped "the image could not be pulled from ghcr.io; nothing of Rootwell's was changed. A server that cannot reach it takes the image file instead (docs/install.md, Without a registry)"
+  fi
+  docker image inspect "${ref}" >/dev/null 2>&1 || stopped "Docker does not find ${ref}; nothing of Rootwell's was changed"
+}
+# Every Rootwell image no container uses, picked by the label each one
+# carries, so no other image on the server is touched. Not with docker image
+# prune: on Docker 25 and 26 with the containerd store, that removes the image
+# of a running container too (ADR 0110). Without a sure answer on which images
+# are in use, the one just started among them, none is removed.
+remove_unused_images() {
+  containers=$(docker ps -a -q --no-trunc) || return 0
+  # shellcheck disable=SC2086 # the ids are words
+  used=$(docker inspect --format '{{.Image}}' ${containers}) || return 0
+  now=$(docker image inspect --format '{{.Id}}' "${ref}") || return 0
+  printf '%s\n' "${used}" | grep -qxF -- "${now}" || return 0
+  for id in $(docker image ls -a -q --no-trunc --filter "label=${label}" | sort -u); do
+    printf '%s\n' "${used}" | grep -qxF -- "${id}" || docker image rm "${id}" >/dev/null 2>&1 || true
+  done
+}
+
 # The release this server runs, started again: with what .env and an
 # override say now, and checked by its own lines. A first install stopped
 # before the setup link ends here, so it is printed now.
 if [ "${same}" = yes ]; then
+  # Its image may be gone, as after a docker image prune -a on such a Docker.
+  docker image inspect "${ref}" >/dev/null 2>&1 || fetch_image
   # An upgrade stopped between the two leaves the release before in the file,
   # and the next one would be placed after the wrong release.
   [ "${current}" = "${version}" ] || printf '%s\n' "${version}" >"${etc}/release"
@@ -455,19 +499,12 @@ if [ -n "${packages}" ]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q ${packages}
   systemctl enable --now docker
   docker compose version >/dev/null 2>&1 || stopped 'Docker was installed, but docker compose does not answer'
+  [ -z "${image}" ] || containerd_store || stopped "nothing of Rootwell's was changed. Docker was installed, but ${older_store}"
 fi
 
 # The image before anything of Rootwell's changes, so that a failed pull or
 # load leaves the server as it was.
-if [ -n "${image}" ]; then
-  say "Loading the image from ${image}"
-  docker load -q -i "${release_image}" >/dev/null || stopped "Docker could not load ${image}; nothing of Rootwell's was changed"
-  rm -f -- "${release_image}"
-else
-  say "Pulling ${ref}"
-  docker pull -q "${ref}" >/dev/null || stopped "the image could not be pulled from ghcr.io; nothing of Rootwell's was changed. A server that cannot reach it takes the image file instead (docs/install.md, Without a registry)"
-fi
-docker image inspect "${ref}" >/dev/null 2>&1 || stopped "Docker does not find ${ref}; nothing of Rootwell's was changed"
+fetch_image
 
 if [ "${upgrade}" = yes ]; then
   copy="${backup}/rootwell-before-${version}.db"
@@ -489,9 +526,7 @@ if [ "${upgrade}" = yes ]; then
   say "Starting Rootwell ${version}"
   start
   started || stopped "Rootwell ${version} did not start on the vault; the copy from before is ${copy} (docs/install.md, Going back)"
-  # Every Rootwell image no container uses now, picked by the label each one
-  # carries, so no other image on the server is touched.
-  docker image prune -a -f --filter "label=${label}" >/dev/null || true
+  remove_unused_images
   # Only this upgrade's copy is kept: going back starts from it. An earlier
   # one holds the vault as it was then, with every key deleted since (ADR
   # 0104). Only Rootwell's own copies go, never a link, nor another file.

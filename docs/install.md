@@ -145,7 +145,8 @@ sudo sshd -t && sudo systemctl reload ssh
 
 A server that should not reach `ghcr.io` takes the image from the release
 instead. These are the same lines, with the image file downloaded, checked on
-the same list, and handed to `install.sh`:
+the same list, and handed to `install.sh`. On Debian 13, and where Docker is
+older than 29, do [one thing first](#the-store-docker-keeps-images-in).
 
 <!-- scripts/install-lines-test.sh runs these lines too, without a registry. -->
 ```sh
@@ -160,6 +161,44 @@ sudo sh install.sh --version="${V}" --image="rootwell-image_${V}.tar"
 
 `install.sh` loads the image and checks that it is the one the compose file
 names, then goes on as above.
+
+### The store Docker keeps images in
+
+Docker has two stores for images, and only the newer one, containerd's, can
+load the image file. A new installation of Docker 29 uses it. Debian 13's own
+Docker, any Docker from 25 to 28, and one upgraded to 29 from those keep to
+the older one. There `install.sh` refuses the image file before it changes
+anything. The way with a registry works on both.
+
+To change the store:
+
+1. If Rootwell runs on this server already, take its container down. The vault
+   and its key stay where they are, and the lines above start it again:
+
+   ```sh
+   (cd /etc/rootwell && sudo docker compose down)
+   ```
+
+2. Turn the newer store on. Where Docker has a settings file, this writes
+   nothing, and you add the setting to that file:
+
+   ```sh
+   sudo mkdir -p /etc/docker && sudo test ! -e /etc/docker/daemon.json && echo '{ "features": { "containerd-snapshotter": true } }' | sudo tee /etc/docker/daemon.json
+   ```
+
+3. If Docker is installed already, restart it:
+
+   ```sh
+   sudo systemctl restart docker
+   ```
+
+**Docker then no longer shows or starts the images and containers it had.**
+They stay on the disk, and are back when the setting is taken out. On a
+server that runs other containers, use the way with a registry instead.
+
+With this store, `docker image prune -a` on Docker 25 and 26 also removes the
+image Rootwell runs, and Rootwell then does not start again. The lines above,
+with the release it runs, load the image and start it.
 
 ## Where it lives
 

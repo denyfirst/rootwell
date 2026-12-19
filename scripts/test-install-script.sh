@@ -9,7 +9,8 @@
 # December 2026, A-F1, A-F3, A-F4, E-F5). Settings it would read otherwise
 # than Docker Compose does, a vault mounted from elsewhere and an unknown
 # running release are refused with nothing changed, and files changed while
-# it runs change nothing (re-review of 18 December 2026, RE-B4, RE-B5).
+# it runs change nothing (re-review of 18 December 2026, RE-B4, RE-B5). An
+# image file is refused before any change where Docker could not load it.
 #
 #   sh scripts/test-install-script.sh
 #
@@ -55,10 +56,14 @@ digest2=sha256:2222222222222222222222222222222222222222222222222222222222222222
 # file while install.sh waits for a pull. Its config says what .env does,
 # unless /stub/data-from says the data directory is mounted from elsewhere,
 # as an override may; scripts/test-install-settings.sh holds install.sh's
-# reading against Docker Compose itself.
+# reading against Docker Compose itself. It keeps images in the containerd
+# store unless /stub/older-store is there, and is not installed while
+# /stub/no-docker is. Its image prune removes every image, the one in use
+# too, as Docker 25 and 26 do with that store.
 cat >/usr/bin/docker <<'EOF'
 #!/bin/sh
 S=/stub
+test ! -e "${S}/no-docker" || exit 127
 echo "docker $*" >>"${S}/calls"
 echo "${ROOTWELL_DATA_DIR:-}${COMPOSE_FILE:-}${COMPOSE_PROJECT_NAME:-}" >>"${S}/environment"
 if test -f "${S}/on-$1"; then sh "${S}/on-$1"; fi
@@ -66,16 +71,37 @@ emit() { printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" "$1" >>"${S}/out"
 setting() { sed -n "s/^$1=//p" /etc/rootwell/.env | tail -n 1; }
 case "$1" in
   version) echo 27.5.1; exit 0 ;;
+  info)
+    if test -e "${S}/older-store"; then echo '[["Backing Filesystem","extfs"],["Supports d_type","true"]]'
+    else echo '[["driver-type","io.containerd.snapshotter.v1"]]'; fi
+    exit 0 ;;
   pull) echo "$3" >>"${S}/images"; exit 0 ;;
   load)
+    if test -e "${S}/older-store"; then echo 'open blobs/json: no such file or directory' >&2; exit 1; fi
     sha256sum <"$4" >"${S}/loaded"
     echo ghcr.io/denyfirst/rootwell@sha256:2222222222222222222222222222222222222222222222222222222222222222 >>"${S}/images"
     exit 0 ;;
   image)
     case "$2" in
-      inspect) grep -qxF "$3" "${S}/images" 2>/dev/null; exit ;;
-      prune) exit 0 ;;
+      inspect)
+        shift 2
+        if [ "$1" = --format ]; then grep -xF "$3" "${S}/images" | sed 's/.*@//'; exit; fi
+        grep -qxF "$1" "${S}/images" 2>/dev/null; exit ;;
+      ls) case " $* " in *' --filter label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell '*) sed 's/.*@//' "${S}/images" ;; esac; exit 0 ;;
+      rm) sed -i "/@$3\$/d" "${S}/images"; exit 0 ;;
+      prune) : >"${S}/images"; exit 0 ;;
     esac ;;
+  ps)
+    if test -e "${S}/container"; then echo 0123456789ab; fi
+    if test -e "${S}/other-container"; then echo ba9876543210; fi
+    exit 0 ;;
+  inspect)
+    test ! -e "${S}/fail-inspect" || exit 1
+    shift 3
+    for id in "$@"; do
+      case "${id}" in 0123456789ab) sed 's/.*@//' "${S}/container" ;; ba9876543210) cat "${S}/other-container" ;; *) exit 1 ;; esac
+    done
+    exit 0 ;;
   compose) shift ;;
   *) echo "stand-in docker: $*" >&2; exit 2 ;;
 esac
@@ -91,6 +117,7 @@ case "$1" in
     exit 0 ;;
   up)
     image=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' docker-compose.yml)
+    if ! grep -qxF "${image}" "${S}/images" 2>/dev/null; then echo "no such image: ${image}" >&2; exit 18; fi
     if [ "$(cat "${S}/container" 2>/dev/null)" != "${image}" ]; then
       : >"${S}/out"
       echo "${image}" >"${S}/container"
@@ -155,6 +182,19 @@ chmod 0755 /usr/sbin/sshd
 mv /usr/bin/sleep /usr/bin/sleep.real
 printf '#!/bin/sh\nexit 0\n' >/usr/bin/sleep
 chmod 0755 /usr/bin/sleep
+
+# The stand-in apt-get installs the stand-in Docker. Its store is the older
+# one unless /stub/new-docker says this system's Docker is a newer one, or
+# Docker's settings ask for the other.
+cat >/usr/bin/apt-get.stub <<'EOF'
+#!/bin/sh
+echo "apt-get $*" >>/stub/calls
+case " $* " in *' install '*) ;; *) exit 0 ;; esac
+rm -f /stub/no-docker
+if ! test -e /stub/new-docker && ! grep -q '"containerd-snapshotter": true' /etc/docker/daemon.json 2>/dev/null; then touch /stub/older-store; fi
+EOF
+chmod 0755 /usr/bin/apt-get.stub
+mv /usr/bin/apt-get.stub /usr/bin/apt-get
 
 release() { # release folder $1 whose compose file names digest $2
   mkdir -p "/work/$1"
@@ -420,13 +460,58 @@ rm /work/v1.1.0/install.sh
 # The image file, changed after it was checked and before Docker loads it.
 mkdir -p /tmp/image
 printf '{"manifests":[{"digest":"%s","annotations":{"io.containerd.image.name":"ghcr.io/denyfirst/rootwell:v1.1.0"}}]}' "${digest2}" >/tmp/image/index.json
-tar -cf /work/v1.1.0/image.tar -C /tmp/image index.json
+image_file() { tar -cf /work/v1.1.0/image.tar -C /tmp/image index.json; }
+image_file
 checked=$(sha256sum </work/v1.1.0/image.tar)
 installed v1.0.0 "${digest1}"
 echo 'echo another image >/work/v1.1.0/image.tar' >"${S}/on-version"
 (cd /work/v1.1.0 && sh "${install_sh}" --version=v1.1.0 --image=image.tar) </dev/null >/tmp/out 2>&1 || { wrong 'an upgrade from an image file failed'; cat /tmp/out; }
 check 'an image file changed after its check is not the one Docker loads' test "$(cat "${S}/loaded")" = "${checked}"
 check 'and no copy of it stays' no_folder_left
+
+# Docker's older image store cannot load an image file, and the setting that
+# changes the store is the person's step: refused with nothing changed. The
+# way with a registry works on either store.
+image_file
+from_file() { # run install.sh v1.1.0 with its image file, on a terminal, typing $1
+  printf '%s\n' "$1" | (cd /work/v1.1.0 && script -qec "sh ${install_sh} --version=v1.1.0 --image=image.tar" /dev/null) >/tmp/out 2>&1
+}
+system() { printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >/etc/os-release; }
+no_docker() { fresh; rm -rf /etc/docker; touch "${S}/no-docker"; }
+installed v1.0.0 "${digest1}"
+touch "${S}/older-store"
+before=$(all_files)
+if from_file SAVED; then wrong "an image file was taken on Docker's older store"; else ok "an image file is refused on Docker's older store"; fi
+check 'it names the Docker and where the setting is' holds /tmp/out 'install refused: Docker 27.5.1 keeps images in its older store, which cannot load an image file. docs/install.md, Without a registry'
+check 'nothing changed for it, and the release still runs' unchanged
+if plain v1.1.0; then ok 'the same upgrade through the registry works on that store'; else wrong 'an upgrade through the registry failed on the older store'; cat /tmp/out; fi
+rm /etc/os-release
+system debian 13
+no_docker
+if from_file SAVED; then wrong "an image file was taken for Debian 13's own Docker"; else ok "an image file is refused before Debian 13's own Docker is installed"; fi
+check 'it says why' holds /tmp/out "install refused: Debian 13's own Docker keeps images in its older store"
+check 'nothing was installed for it' test ! -s "${S}/calls" -a ! -e /etc/rootwell -a ! -e /srv/rootwell
+mkdir -p /etc/docker
+echo '{ "features": { "containerd-snapshotter": false } }' >/etc/docker/daemon.json
+if from_file SAVED; then wrong 'the setting turned off was taken for on'; else ok 'the setting turned off is not taken for on'; fi
+check 'nothing was installed for that either' test ! -s "${S}/calls"
+printf '{\n  "features": {\n    "containerd-snapshotter": true\n  }\n}\n' >/etc/docker/daemon.json
+if from_file SAVED; then ok 'with the setting, Docker and then Rootwell are installed from the file'; else wrong 'with the setting, the install from a file failed'; cat /tmp/out; fi
+check 'the release runs' running
+check 'it was loaded, not pulled' test -f "${S}/loaded" -a "$(grep -c 'docker pull' "${S}/calls")" = 0
+no_docker
+if (cd /work/v1.0.0 && printf 'SAVED\n' | script -qec "sh ${install_sh} --version=v1.0.0" /dev/null) >/tmp/out 2>&1; then
+  ok "through the registry, Debian 13 needs no setting"
+else wrong "an install through the registry on Debian 13 failed"; cat /tmp/out; fi
+system debian 14
+no_docker
+touch "${S}/new-docker"
+if from_file SAVED; then ok 'a system whose Docker has the other store needs no setting'; else wrong 'an install from a file failed on a newer Docker'; cat /tmp/out; fi
+no_docker
+if from_file SAVED; then wrong 'the older store was not seen after Docker was installed'; else ok 'the older store is seen after Docker is installed'; fi
+check "it says that nothing of Rootwell's changed" holds /tmp/out "install stopped: nothing of Rootwell's was changed. Docker was installed, but keeps images in its older store"
+check 'and that is so' test ! -e /etc/rootwell -a ! -e /srv/rootwell -a "$(grep -c 'docker load' "${S}/calls")" = 0
+rm -rf /etc/docker
 rm /work/v1.1.0/image.tar
 
 installed v1.0.0 "${digest1}"
@@ -511,6 +596,39 @@ check 'a connection with more in it is not passed to sshd' lacks "${S}/sshd" 'us
 check 'sshd is asked as for this host instead' holds "${S}/sshd" '-T -C user=alice,host=127.0.0.1,addr=127.0.0.1'
 check 'and step 1 does not name that address' lacks /tmp/out '@192.0.2.10'
 unset SUDO_USER SSH_CONNECTION
+
+# --- An upgrade removes the images nothing uses ----------------------------------
+digest3=sha256:3333333333333333333333333333333333333333333333333333333333333333
+digest4=sha256:4444444444444444444444444444444444444444444444444444444444444444
+has_image() { holds "${S}/images" "$1"; }
+installed v1.0.0 "${digest1}"
+for other in "${digest3}" "${digest4}"; do echo "ghcr.io/denyfirst/rootwell@${other}" >>"${S}/images"; done
+echo "${digest4}" >"${S}/other-container"
+if plain v1.1.0; then ok 'an upgrade beside other images completes'; else wrong 'an upgrade beside other images failed'; cat /tmp/out; fi
+check 'the image it runs stays' has_image "${digest2}"
+check 'an image another container uses stays' has_image "${digest4}"
+check 'the images nothing uses are gone' test "$(wc -l <"${S}/images")" = 2
+if plain v1.1.0; then ok 'and the release starts again'; else wrong 'the release did not start again after its upgrade'; cat /tmp/out; fi
+
+installed v1.0.0 "${digest1}"
+touch "${S}/fail-inspect"
+if plain v1.1.0; then ok 'an upgrade completes where Docker does not say what is in use'; else wrong 'an upgrade failed where Docker does not say what is in use'; cat /tmp/out; fi
+check 'and no image is removed then' test "$(wc -l <"${S}/images")" = 2
+
+# The release's image is gone, as after a docker image prune -a: the same
+# lines bring it back, and a pull that fails leaves the release running.
+installed v1.0.0 "${digest1}"
+: >"${S}/images"
+if plain v1.0.0; then ok 'a release whose image is gone is run again'; else wrong 'a release whose image is gone did not start'; cat /tmp/out; fi
+check 'its image was pulled' has_image "${digest1}"
+check 'and it runs' running
+installed v1.0.0 "${digest1}"
+: >"${S}/images"
+# shellcheck disable=SC2016 # for the stand-in to expand
+echo 'kill "${PPID}"' >"${S}/on-pull"
+before=$(all_files)
+if plain v1.0.0; then wrong 'a failed pull was passed over'; else ok 'a pull that fails stops it'; fi
+check 'nothing changed, and the release still runs' test "$(all_files)" = "${before}" -a -e "${S}/running"
 
 # --- An upgrade keeps only its own copy ------------------------------------------
 installed v1.0.0 "${digest1}"
