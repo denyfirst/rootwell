@@ -35,8 +35,9 @@ server and a weekly check of the latest release, then every module at its
 latest version. A second review of those fixes ran on 18 December; what it
 found is being fixed the same way: the release chain and the installer, then
 the vault file, then the sign-in limits (ADR 0112), then what a certificate or
-key file may cost (ADR 0113). All of it comes before any release. Renewal through ACME and delivery to servers come after
-the first one.
+key file may cost (ADR 0113), then what an alert says and how often
+(ADR 0114). All of it comes before any release. Renewal through ACME and
+delivery to servers come after the first one.
 
 ## What exists
 
@@ -149,8 +150,8 @@ the first one.
   watching one. It also offers the names in the certificates kept here that
   are not watched yet, the soonest to end first; a press watches one. Rootwell checks each watched site every six hours, as a
   person's check, and writes through the alert channels when it serves
-  another certificate or has a problem, once per change. Up to 50 sites;
-  stopping needs a phone code.
+  another certificate or has a problem it did not have, once per change
+  (ADR 0114). Up to 50 sites; stopping needs a phone code.
 - `rootwelld` runs only on Linux, in practice in its container.
 
 **Website check (Linux only)**

@@ -71,6 +71,16 @@ type Entry struct {
 	Results map[string]string `json:"results"`
 }
 
+// delivered says at least one channel delivered it.
+func (e Entry) delivered() bool {
+	for _, result := range e.Results {
+		if result == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Store reads and changes the alert settings in the vault.
 type Store struct{ v *vault.Store }
 

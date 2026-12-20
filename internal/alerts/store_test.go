@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -287,24 +290,165 @@ func TestNotifySaysWhenNothingArrived(t *testing.T) {
 	s, _ := newTestStore(t)
 	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 	service := &Service{store: s, roots: noRoots, now: func() time.Time { return now }}
-	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); err != nil {
-		t.Fatalf("no channel set up: %v", err)
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); !told || err != nil {
+		t.Fatalf("no channel set up: told %v, %v", told, err)
 	}
 	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
 		t.Fatal(err)
 	}
 	f := &telegramStandIn{down: true}
 	service.telegram = f.start(t)
-	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); !errors.Is(err, ErrNotDelivered) {
-		t.Fatalf("nothing arrived: %v", err)
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); told || err != nil {
+		t.Fatalf("nothing arrived: told %v, %v", told, err)
 	}
 	_, state, _ := s.Settings()
 	if len(state.Log) != 1 || state.Log[0].Results["telegram"] != Explain(ErrTelegramRefused) {
 		t.Fatalf("the log: %+v", state.Log)
 	}
 	f.down = false
-	if err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); err != nil || len(f.messages) != 1 {
-		t.Fatalf("delivered: %v %d", err, len(f.messages))
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "The chain is incomplete."); !told || err != nil || len(f.messages) != 1 {
+		t.Fatalf("delivered: told %v, %v, %d messages", told, err, len(f.messages))
+	}
+}
+
+// With two channels, an alert is told once one of them delivered it, so a
+// mail server that is down does not repeat what Telegram brought; the log says
+// which one failed.
+func TestOneChannelThatDeliversIsEnough(t *testing.T) {
+	s, _ := newTestStore(t)
+	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetEmail(settings("tls", 465), false); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	f := &telegramStandIn{}
+	service := &Service{store: s, roots: noRoots, link: func(string) string { return "" }, now: func() time.Time { return now }, telegram: f.start(t),
+		certificates: func() ([]Certificate, error) {
+			return []Certificate{{Fingerprint: "AA", Name: "shop.test", NotAfter: now.Add(13 * day)}}, nil
+		},
+		email: emailSender{
+			lookup: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("10.0.0.25")}, nil
+			},
+			dial: func(context.Context, string) (net.Conn, error) { return nil, errors.New("nothing answers") },
+		}}
+	for range 2 {
+		if err := service.Run(context.Background()); err != nil || len(f.messages) != 1 {
+			t.Fatalf("a certificate: %v, %d messages", err, len(f.messages))
+		}
+	}
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "x"); !told || err != nil || len(f.messages) != 2 {
+		t.Fatalf("a watched change: told %v, %v, %d messages", told, err, len(f.messages))
+	}
+	_, state, err := s.Settings()
+	if err != nil || len(state.Log) != 2 || state.Log[0].Results["telegram"] != "" || state.Log[0].Results["email"] != Explain(ErrEmailUnreachable) || state.Sent["AA"].Step != 14 {
+		t.Fatalf("the log: %+v %v", state, err)
+	}
+}
+
+// spoil makes the record of past alerts unreadable, so nothing can be added
+// to it, and gives back what puts it right again.
+func spoil(t *testing.T, s *Store, v *vault.Store) func() {
+	t.Helper()
+	var before []byte
+	if err := v.Update(func(tx *vault.Tx) error {
+		kept, _, err := tx.Get(kindState, s.id(kindState))
+		if errors.Is(err, vault.ErrMissing) {
+			kept, err = []byte("{}"), nil
+		}
+		before = slices.Clone(kept)
+		if err != nil {
+			return err
+		}
+		return tx.Put(kindState, s.id(kindState), []byte("damaged"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := v.Update(func(tx *vault.Tx) error { return tx.Put(kindState, s.id(kindState), before) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An alert that arrived is told, even when the vault cannot keep that it was:
+// a certificate's step is not sent again the next hour, and is recorded as
+// soon as the vault takes it; a watched change is not said again; a test says
+// so. What did not arrive is still tried again (ADR 0114).
+func TestAnAlertThatArrivedIsNotRepeatedWhenItCannotBeRecorded(t *testing.T) {
+	s, v := newTestStore(t)
+	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	listed := []Certificate{{Fingerprint: "AA", Name: "shop.test", NotAfter: now.Add(13 * day)}}
+	// The vault stops taking the record while the message is on its way.
+	var during func()
+	var sent []string
+	status := http.StatusOK
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if during != nil {
+			during()
+		}
+		raw, _ := io.ReadAll(r.Body)
+		w.WriteHeader(status)
+		if status != http.StatusOK {
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":502}`))
+			return
+		}
+		sent = append(sent, string(raw))
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	service := &Service{store: s, certificates: func() ([]Certificate, error) { return listed, nil }, roots: noRoots,
+		link: func(string) string { return "" }, now: func() time.Time { return now }, telegram: testTelegram(server)}
+	var restore func()
+	during = func() { restore = spoil(t, s, v) }
+	// Not delivered and not recorded: nothing is held back.
+	status = http.StatusBadGateway
+	if err := service.Run(context.Background()); err == nil || errors.Is(err, ErrNotRecorded) || len(sent) != 0 {
+		t.Fatalf("neither sent nor recorded: %v, %d messages", err, len(sent))
+	}
+	restore()
+	status = http.StatusOK
+	if err := service.Run(context.Background()); !errors.Is(err, ErrNotRecorded) || len(sent) != 1 {
+		t.Fatalf("sent but not recorded: %v, %d messages", err, len(sent))
+	}
+	restore()
+	during = nil
+	if _, state, err := s.Settings(); err != nil || len(state.Sent) != 0 {
+		t.Fatalf("the vault has the step already: %+v %v", state, err)
+	}
+	now = now.Add(time.Hour)
+	if err := service.Run(context.Background()); err != nil || len(sent) != 1 {
+		t.Fatalf("an hour later: %v, %d messages", err, len(sent))
+	}
+	if _, state, _ := s.Settings(); state.Sent["AA"].Step != 14 || service.unsaved != nil {
+		t.Fatalf("the step was not recorded later: %+v, held %v", state, service.unsaved)
+	}
+	// The next step still goes out.
+	now = now.Add(7 * day)
+	if err := service.Run(context.Background()); err != nil || len(sent) != 2 {
+		t.Fatalf("the next step: %v, %d messages", err, len(sent))
+	}
+
+	restore = spoil(t, s, v)
+	defer restore()
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "x"); !told || !errors.Is(err, ErrNotRecorded) || len(sent) != 3 {
+		t.Fatalf("a watched change that arrived: told %v, %v", told, err)
+	}
+	if err := service.Test(context.Background(), "telegram"); err == nil || err.Error() != Explain(ErrNotRecorded) || len(sent) != 4 {
+		t.Fatalf("a test that arrived: %v", err)
+	}
+	status = http.StatusBadGateway
+	if told, err := service.Notify(context.Background(), "Rootwell: shop.example has a problem", "x"); told || err == nil || errors.Is(err, ErrNotRecorded) {
+		t.Fatalf("a watched change that did not arrive: told %v, %v", told, err)
+	}
+	if err := service.Test(context.Background(), "telegram"); err == nil || err.Error() != Explain(ErrTelegramRefused) {
+		t.Fatalf("a test that did not arrive: %v", err)
 	}
 }
 

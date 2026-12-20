@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,9 +135,88 @@ func TestAWatchMessageSaysWhatChanged(t *testing.T) {
 		!strings.Contains(text, "Rootwell checks this website every six hours") {
 		t.Fatalf("%s\n%s", subject, text)
 	}
-	subject, text = watchMessage(watchstore.Change{NewProblem: true, Site: watchstore.Site{Target: "intranet.lab:8443", Problem: "The chain is incomplete"}}, siteLink(""))
-	if subject != "Rootwell: intranet.lab:8443 has a problem" || !strings.HasPrefix(text, "The chain is incomplete\n") || strings.Contains(text, "https://") {
+	subject, text = watchMessage(watchstore.Change{Problems: []string{"The chain is incomplete.", "It ends soon."}, Site: watchstore.Site{Target: "intranet.lab:8443"}}, siteLink(""))
+	if subject != "Rootwell: intranet.lab:8443 has a problem" || !strings.HasPrefix(text, "The chain is incomplete. It ends soon.\n") || strings.Contains(text, "https://") {
 		t.Fatalf("%s\n%s", subject, text)
+	}
+	_, text = watchMessage(watchstore.Change{NewCertificate: true, Problems: []string{"The chain is incomplete."}, Site: watchstore.Site{Target: "shop.example"}}, link)
+	if !strings.HasPrefix(text, "shop.example now serves another certificate.\nIt also has a problem: The chain is incomplete.\n") {
+		t.Fatalf("another certificate with one problem:\n%s", text)
+	}
+}
+
+// A site whose certificate ends soon, and was told so, is then answered by a
+// server that sends the same chain without its key. The person is told, and
+// told that; and trouble with one site's alert keeps no other from its check
+// (ADR 0114).
+func TestLinuxACopiedChainIsToldOnASiteThatEndsSoon(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	for _, target := range []string{"shop.example", "wiki.example"} {
+		if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": target}); w.code != http.StatusCreated {
+			t.Fatalf("watch: %d", w.code)
+		}
+	}
+	copied := false
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		// The next site needs no 5-second gap on this test's clock.
+		g.mu.Lock()
+		g.websiteLast = time.Time{}
+		g.mu.Unlock()
+		report := websitechain.Report{State: "attention", Findings: []websitechain.Finding{{Code: "expires-soon", Level: "attention"}},
+			Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-10T00:00:00Z", Position: 1}}}
+		if copied {
+			report.Findings = append(report.Findings, websitechain.Finding{Code: "handshake-incomplete", Level: "attention"})
+		}
+		return report, nil
+	}
+	var said []string
+	answer := func(string) (bool, error) { return true, nil }
+	g.notify = func(_ context.Context, subject, text string) (bool, error) {
+		said = append(said, subject+": "+strings.SplitN(text, "\n", 2)[0])
+		return answer(subject)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	at := time.Now()
+	check := func() error {
+		at = at.Add(watchstore.Every)
+		g.now = func() time.Time { return at }
+		said = nil
+		return g.checkWatched(ctx)
+	}
+	if err := check(); err != nil || len(said) != 0 {
+		t.Fatalf("the first check: %v, said %q", err, said)
+	}
+	copied = true
+	want := []string{"Rootwell: shop.example has a problem: Rootwell could not confirm that the server holds the certificate's key.",
+		"Rootwell: wiki.example has a problem: Rootwell could not confirm that the server holds the certificate's key."}
+	// The first alert arrives but cannot be recorded; the second cannot be
+	// sent at all. Both sites are checked, and the first trouble is named.
+	answer = func(subject string) (bool, error) {
+		if strings.Contains(subject, "shop.example") {
+			return true, alerts.ErrNotRecorded
+		}
+		return false, alerts.ErrUnavailable
+	}
+	if err := check(); !errors.Is(err, alerts.ErrNotRecorded) || !slices.Equal(said, want) {
+		t.Fatalf("a copied chain: %v, said %q", err, said)
+	}
+	sites, err := g.watches.List()
+	if err != nil || len(sites) != 2 {
+		t.Fatalf("the sites: %+v %v", sites, err)
+	}
+	for _, site := range sites {
+		if site.Problem != "Rootwell could not confirm that the server holds the certificate's key." {
+			t.Fatalf("the page shows %+v", site)
+		}
+	}
+	// What arrived is not said again; what did not is.
+	answer = func(string) (bool, error) { return true, nil }
+	if err := check(); err != nil || !slices.Equal(said, want[1:]) {
+		t.Fatalf("the next check: %v, said %q", err, said)
+	}
+	if err := check(); err != nil || len(said) != 0 {
+		t.Fatalf("once both are told: %v, said %q", err, said)
 	}
 }
 
@@ -153,12 +233,9 @@ func TestLinuxAWatchedChangeNotDeliveredIsSaidAgain(t *testing.T) {
 	}
 	var said []string
 	delivered := false
-	g.notify = func(_ context.Context, subject, _ string) error {
+	g.notify = func(_ context.Context, subject, _ string) (bool, error) {
 		said = append(said, subject)
-		if !delivered {
-			return alerts.ErrNotDelivered
-		}
-		return nil
+		return delivered, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -191,7 +268,7 @@ func TestLinuxAWatchedChangeNotDeliveredIsSaidAgain(t *testing.T) {
 	g.notify = nil
 	leaf = "CC"
 	check()
-	g.notify = func(context.Context, string, string) error { t.Fatal("told twice"); return nil }
+	g.notify = func(context.Context, string, string) (bool, error) { t.Fatal("told twice"); return true, nil }
 	check()
 }
 
@@ -204,16 +281,16 @@ func TestLinuxWatchedChangesGoThroughTheAlertService(t *testing.T) {
 		t.Fatal("nothing tells watched changes")
 	}
 	subject := "Rootwell: shop.example has a problem"
-	if err := g.notify(context.Background(), subject, "The chain is incomplete."); err != nil {
-		t.Fatalf("with no channel set up: %v", err)
+	if told, err := g.notify(context.Background(), subject, "The chain is incomplete."); !told || err != nil {
+		t.Fatalf("with no channel set up: told %v, %v", told, err)
 	}
 	if err := g.alertStore.SetTelegram(alerts.Telegram{Token: "123456789:AAH-synthetic_token_for_tests_only_000", ChatID: "42"}, false); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := g.notify(ctx, subject, "The chain is incomplete."); !errors.Is(err, alerts.ErrNotDelivered) {
-		t.Fatalf("nothing arrived: %v", err)
+	if told, err := g.notify(ctx, subject, "The chain is incomplete."); told || err != nil {
+		t.Fatalf("nothing arrived: told %v, %v", told, err)
 	}
 	_, state, err := g.alertStore.Settings()
 	if err != nil || len(state.Log) != 1 || state.Log[0].Subject != subject || state.Log[0].Results["telegram"] == "" {

@@ -7,7 +7,9 @@ builds on Website check (ADR 0090) and alerts (ADR 0092). Amended the same
 day: a site is checked every six hours, not once a day, so a change is known
 the same working day. Amended on 30 November 2026: the list has a page of its
 own, Watched sites, in the menu after Website check, where a site can also be
-added by name; Website check keeps "Watch this site" and links there.
+added by name; Website check keeps "Watch this site" and links there. Since
+20 December 2026 a second problem on a site that has one is told too
+([ADR 0114](0114-an-alert-names-each-problem-once-and-means-what-it-shows.md)).
 
 ## Context
 

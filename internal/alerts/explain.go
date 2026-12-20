@@ -20,6 +20,7 @@ var explained = []struct {
 	{ErrEmailTLS, "The mail server's TLS could not be checked. It needs STARTTLS or TLS, and a certificate from a public authority, or from the authority chosen for it on Alerts."},
 	{ErrEmailSignIn, "The mail server did not accept the user name and password."},
 	{ErrEmailRefused, "The mail server did not take the message. Check the sender and the recipients."},
+	{ErrNotRecorded, "The message went out, but Rootwell could not record it. Check that its disk is not full."},
 	{ErrEmailTooLong, "The mail server sent far more than a mail server answers, so Rootwell stopped reading. Check that the port is the mail server's."},
 }
 

@@ -267,11 +267,13 @@ func observe(ctx context.Context, deps dependencies, target Target, address stri
 		// The certificates arrive before the server proves it holds the
 		// website certificate's key, and anyone can send a copy of a public
 		// certificate. A handshake that did not finish proves nothing, so it
-		// is never verified (ADR 0100).
+		// is never verified (ADR 0100). A server that requires a client
+		// certificate over TLS 1.2 has proved its key by then, but only a
+		// finished handshake tells Rootwell so.
 		r.TLS = ""
 		r.Findings = append(r.Findings, websitechain.Finding{Code: "handshake-incomplete", Level: "attention",
-			Title:        "The server stopped before it proved it holds the certificate's key",
-			Detail:       "The certificates below were received, but the server ended the connection before it proved it holds the website certificate's key. A copy of a public certificate proves nothing without its key. A server that asks visitors for a client certificate can also stop here.",
+			Title:        "Rootwell could not confirm that the server holds the certificate's key",
+			Detail:       "The certificates below were received, but the connection ended before it was complete. Anyone can send a copy of a public certificate; only a complete connection shows that the server has its key. A server that asks visitors for a client certificate can also end it here.",
 			Action:       "If this website asks visitors for a client certificate, this is expected. If not, check that the server's key and certificate files belong together.",
 			Certificates: []string{}})
 		if r.State == "verified" {

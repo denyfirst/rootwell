@@ -8,7 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
-	"mime"
+	"fmt"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
@@ -298,22 +298,62 @@ func converse(ctx context.Context, conn net.Conn, e Email, roots *x509.CertPool,
 // below, no line of the header is longer than RFC 5322's 998 octets.
 const maxSubject = 250
 
+// A line that holds an encoded word is at most 76 characters long
+// (RFC 2047, section 2).
+const maxEncodedLine = 76
+
+// subjectLine writes a subject as a header carries it. Printable ASCII goes
+// as it is, unless it holds "=?": a reader takes that for the start of an
+// encoded word and would show what it decodes to, which a certificate's name
+// could choose. Anything else is written as encoded words, one on each line
+// (RFC 2047, ADR 0114).
+func subjectLine(subject string) string {
+	asIs := !strings.Contains(subject, "=?")
+	for _, r := range subject {
+		asIs = asIs && r >= ' ' && r <= '~'
+	}
+	if asIs {
+		return subject
+	}
+	const open, end = "=?utf-8?q?", "?="
+	var b strings.Builder
+	b.WriteString(open)
+	line := len("Subject: ") + len(open)
+	for _, r := range subject {
+		var letter string
+		switch {
+		case r == ' ':
+			letter = "_"
+		case r > ' ' && r <= '~' && r != '=' && r != '?' && r != '_':
+			letter = string(r)
+		default:
+			for _, octet := range []byte(string(r)) {
+				letter += fmt.Sprintf("=%02X", octet)
+			}
+		}
+		// A character is never split between two words.
+		if line+len(letter)+len(end) > maxEncodedLine {
+			b.WriteString(end + "\r\n " + open)
+			line = 1 + len(open)
+		}
+		b.WriteString(letter)
+		line += len(letter)
+	}
+	b.WriteString(end)
+	return b.String()
+}
+
 // message builds a plain-text mail. Every header value is checked or
-// encoded, so nothing in a certificate's name can add a header. An encoded
-// subject is folded between its encoded words, so each line stays short
-// (ADR 0101).
+// encoded, so nothing in a certificate's name can add a header or be read
+// as anything but itself. Recipients go one on each line, and an encoded
+// subject is folded between its words, so each line stays short (ADR 0101,
+// ADR 0114).
 func message(from string, to []string, subject, text string, now time.Time) ([]byte, error) {
 	if strings.ContainsAny(subject, "\r\n") || !utf8.ValidString(subject) || !utf8.ValidString(text) {
 		return nil, ErrEmailRefused
 	}
 	if runes := []rune(subject); len(runes) > maxSubject {
 		subject = string(runes[:maxSubject-1]) + "\u2026"
-	}
-	encoded := mime.QEncoding.Encode("utf-8", subject)
-	if encoded != subject {
-		// Encoded words are joined by single spaces; a fold is a space after
-		// a line break, and the words come back joined when read.
-		encoded = strings.ReplaceAll(encoded, " ", "\r\n ")
 	}
 	var id [12]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -322,8 +362,8 @@ func message(from string, to []string, subject, text string, now time.Time) ([]b
 	var b bytes.Buffer
 	header := func(name, value string) { b.WriteString(name + ": " + value + "\r\n") }
 	header("From", from)
-	header("To", strings.Join(to, ", "))
-	header("Subject", encoded)
+	header("To", strings.Join(to, ",\r\n "))
+	header("Subject", subjectLine(subject))
 	header("Date", now.UTC().Format(time.RFC1123Z))
 	header("Message-ID", "<"+hex.EncodeToString(id[:])+"@rootwell.invalid>")
 	header("MIME-Version", "1.0")

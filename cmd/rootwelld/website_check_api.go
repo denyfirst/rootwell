@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 	"github.com/denyfirst/rootwell/internal/websitechain"
@@ -251,7 +250,9 @@ func (g *gate) websiteTurn(ctx context.Context) bool {
 // checkWatched checks the watched sites not checked in the last six hours, one
 // at a time, as Website check does, and tells the person what changed: another
 // certificate, or a new problem (ADR 0093). A change no channel delivered
-// stays untold, and the next check says it again (ADR 0100).
+// stays untold, and the next check that still finds it says it again
+// (ADR 0100). Trouble with an alert stops no check: the other sites still get
+// theirs, and the first trouble is returned at the end.
 func (g *gate) checkWatched(ctx context.Context) error {
 	if g.websiteCheck == nil && !websiteprobe.Available() {
 		return nil
@@ -264,6 +265,7 @@ func (g *gate) checkWatched(ctx context.Context) error {
 	if check == nil {
 		check = websiteprobe.Probe
 	}
+	var trouble error
 	for _, site := range due {
 		target, err := websiteprobe.ParseTarget(site.Target)
 		if err != nil {
@@ -280,7 +282,7 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		g.mu.Unlock()
 		result := watchstore.Result{State: "unreachable"}
 		if err != nil {
-			result.Problem = websiteFailure(target, err)
+			result.Problems = []watchstore.Problem{{Code: "unreachable", Text: websiteFailure(target, err)}}
 		} else {
 			result = watchResult(report)
 		}
@@ -293,32 +295,39 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		}
 		if g.notify != nil {
 			subject, text := watchMessage(*change, g.alertSite)
-			err := g.notify(ctx, subject, text)
-			if errors.Is(err, alerts.ErrNotDelivered) {
-				continue
+			told, err := g.notify(ctx, subject, text)
+			if trouble == nil {
+				trouble = err
 			}
-			if err != nil {
-				return err
+			if !told {
+				continue
 			}
 		}
 		if err := g.watches.Told(site.Target, change.Key); err != nil {
 			return err
 		}
 	}
-	return nil
+	return trouble
 }
 
-// watchResult keeps what a person needs from one check: the verdict, the
-// first problem in a sentence of Rootwell's own, and the fingerprint and end
-// of the certificate the site served. A finding's title can quote names the
-// server wrote, so it is never kept (ADR 0100).
+// watchResult keeps what a person needs from one check: the verdict, every
+// problem in a sentence of Rootwell's own, and the fingerprint and end of the
+// certificate the site served. A finding's title can quote names the server
+// wrote, so it is never kept (ADR 0100). What failed comes first; then a
+// server whose key was not seen, which may not be the person's at all; then
+// the rest, as the report has them (ADR 0114).
 func watchResult(report websitechain.Report) watchstore.Result {
 	result := watchstore.Result{State: report.State}
-	for _, finding := range report.Findings {
-		if finding.Level == "failed" || (finding.Level == "attention" && result.Problem == "") {
-			result.Problem = watchProblem(finding.Code)
-			if finding.Level == "failed" {
-				break
+	named := map[string]bool{}
+	for _, wanted := range []func(websitechain.Finding) bool{
+		func(f websitechain.Finding) bool { return f.Level == "failed" },
+		func(f websitechain.Finding) bool { return f.Level == "attention" && f.Code == "handshake-incomplete" },
+		func(f websitechain.Finding) bool { return f.Level == "attention" },
+	} {
+		for _, finding := range report.Findings {
+			if wanted(finding) && !named[finding.Code] {
+				named[finding.Code] = true
+				result.Problems = append(result.Problems, watchstore.Problem{Code: finding.Code, Text: watchProblem(finding.Code)})
 			}
 		}
 	}
@@ -344,13 +353,14 @@ var watchProblems = map[string]string{
 	"untrusted-root":       "The chain ends at a root that is neither public nor saved in Rootwell.",
 	"issuer-not-linked":    "The server sends the wrong issuer certificate.",
 	"missing-issuer":       "An issuer certificate is missing from the chain.",
+	"sha1":                 "A certificate in the chain is signed with SHA-1, which browsers refuse.",
 	"unrelated":            "The server sends a certificate that does not belong here.",
 	"extra-expired":        "The server also sends an out-of-date certificate.",
 	"expires-soon":         "A certificate in the chain expires soon.",
 	"weak-algorithm":       "A certificate in the chain uses an outdated algorithm or a small key.",
 	"order":                "The certificates are sent in the wrong order.",
 	"repeated":             "The server sends the same certificate more than once.",
-	"handshake-incomplete": "The server stopped before it proved it holds the certificate's key.",
+	"handshake-incomplete": "Rootwell could not confirm that the server holds the certificate's key.",
 }
 
 // watchProblem names a finding in Rootwell's own words.

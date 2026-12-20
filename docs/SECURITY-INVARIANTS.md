@@ -273,7 +273,7 @@ it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
 `scripts/test-release-list.sh`, `scripts/test-release-script.sh`
 and `scripts/check-release-workflows.mjs`.
 
-## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100)
+## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114)
 
 `POST /api/watch/add` needs a signed-in session, the exact Origin and the
 page header, and takes only a target, read as Website check reads one; an
@@ -287,18 +287,28 @@ checker, address rule, saved roots and limits as Website check (C103), and
 takes the same single slot and 5-second gap; while it waits, a person does
 not take two turns in a row, so neither starves the other (ADR 0101). It
 keeps the verdict, the first problem in a sentence of Rootwell's own chosen
-by the finding's code, and the served certificate's fingerprint and end; no
-name or other text a server sent is kept, and a name an older version kept
-is dropped (ADR 0100). A change is told through the alert channels (C117):
-another certificate than the one last told, or a problem not told yet. It
-counts as told only once a channel delivered it, or when none is set up;
-otherwise the next check says it again. The message holds the target, dates
-and Rootwell's sentences. The first check after watching tells nothing.
+by the finding's code, the code of every problem, and the served
+certificate's fingerprint and end; no name or other text a server sent is
+kept, and a name an older version kept is dropped (ADR 0100). What failed
+comes first, then a server whose key was not seen, then the rest. A change is
+told through the alert channels (C117): another certificate than the one last
+told, or a problem not told yet, also on a site that has another one; a
+problem that is gone is told again if it comes back (ADR 0114). It counts as
+told only once a channel delivered it, or when none is set up, and then also
+when the vault cannot record it; otherwise the next check that still finds it
+says it again. Trouble with one site's alert keeps no other site from its
+check. The message holds the target, dates and Rootwell's sentences. The
+first check after watching tells nothing.
 
 Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`,
 `TestEachChangeIsToldOnce`, `TestAChangeNotDeliveredIsToldAgain`,
 `TestASiteRecordIsReadStrictly`, `TestAnOlderRecordWithTheServedNameStillOpens`,
 `TestNotifySaysWhenNothingArrived`,
+`TestANewProblemIsToldOnASiteThatHasOneAlready`,
+`TestAnOlderToldProblemIsSaidOnceMore`,
+`TestTheMostImportantProblemOfAWatchedSiteComesFirst`,
+`TestAlertTroubleIsNamed`,
+`TestLinuxACopiedChainIsToldOnASiteThatEndsSoon`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
 `TestLinuxAWatchedChangeNotDeliveredIsSaidAgain`,
@@ -309,16 +319,18 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
 
-## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102)
+## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102, ADR 0114)
 
 `rootwelld serve` checks a minute after it starts and every hour, and sends
 an alert 30, 14 and 7 days before a saved certificate ends and on the day it
 ends, once per step and certificate, the nearest step only; a replaced
 certificate gets none. A step counts as sent only when a channel delivered
-it. All due certificates go in one message, which names at most ten of them
-and three places for each and counts the rest; text from a certificate loses
-its control, format, line and paragraph separator characters and is cut at
-200 characters.
+it, and then also when the vault cannot record it: it is remembered and
+recorded by a later run, not sent again every hour (ADR 0114). All due
+certificates go in one message, which names at most ten of them and three
+places for each and counts the rest; text from a certificate loses its
+control, format, line and paragraph separator characters and the `=?` that
+starts an encoded word, and is cut at 200 characters.
 
 Telegram is reached only at `api.telegram.org:443`, over TLS against the
 public roots, with no environment proxy, no redirects and a time limit. Its
@@ -336,9 +348,11 @@ and every address its name resolves to, must pass `netpolicy.Reachable`, the
 rule Website check uses: loopback, link-local, metadata, multicast,
 documentation and reserved ranges are never dialled. Sender and recipients
 are bare addresses, at most ten; a line break in any setting or the subject
-is refused, the subject is cut at 250 characters, MIME-encoded and folded
-between its encoded words, and the body quoted-printable, so no header can
-be added and no line passes 998 octets. Mail server text is never shown.
+is refused. The subject is cut at 250 characters; unless it is printable
+ASCII without `=?`, it is written as encoded words, one on each line of at
+most 76 octets, so a reader shows it as it is. Each recipient has its own
+line, and the body is quoted-printable: no header can be added and no line
+passes 998 octets. Mail server text is never shown.
 
 The settings and the secrets (mail password, bot token) are two sealed vault
 records, read strictly; reading the settings opens no secret, and no answer
@@ -363,12 +377,15 @@ Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
 `TestEmailSettingsAreCheckedBeforeConnecting`,
 `TestTheSecretsAreKeptApartAndNeverShown`, `TestAlertRecordsAreReadStrictly`,
 `TestAlertsGoOutOnceAndRetryWhenNothingArrived`, `TestNoChannelSendsNothing`,
+`TestOneChannelThatDeliversIsEnough`,
 `TestPlainTextStaysOnOneLine`, `TestAKeptPasswordStaysWithItsServer`,
 `TestTheMailAuthorityIsAFingerprintOrNone`,
 `TestMailIsCheckedOnlyAgainstTheAuthorityChosenForIt`,
 `TestLinuxTheMailServerTrustsOnlyTheAuthorityChosenForIt`,
 `TestTelegramSplitsWhatIsTooLongForOneMessage`,
 `TestAMailSubjectIsFoldedAndBounded`,
+`TestANameIsNeverReadAsAnEncodedWord`, `TestEveryRecipientHasItsOwnLine`,
+`TestAnAlertThatArrivedIsNotRepeatedWhenItCannotBeRecorded`,
 `TestOneMessageListsABoundedNumberOfCertificates`,
 `TestLinuxTestMessagesAreBoundedADay`,
 `TestLinuxAlertSettingsNeedAFreshCodeAndNeverShowSecrets`,
@@ -1074,8 +1091,8 @@ not become trusted; only self-signed authorities the owner saved in
 Certificates may end a path, and a check saves nothing. Issuer names alone
 cannot create a signature link. Every finding names the certificates it is
 about; failures name only the canonical target and the dialed address. A
-handshake that stops after the certificates, before the server proved it
-holds the key, is never verified (ADR 0100). Path,
+handshake that stops after the certificates, before it is complete, is never
+verified: nothing then shows that the server holds the key (ADR 0100). Path,
 hostname and current dates remain separate facts. No result is published
 after the original session is lost; nothing is persisted. The page has no
 sample websites; each press of Check sends one request with the fixed
