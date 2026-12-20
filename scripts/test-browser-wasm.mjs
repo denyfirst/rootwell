@@ -384,7 +384,7 @@ assert.equal(invalidBundleRequest.error, "invalid-browser-request");
   assert.equal(read(bytes("old_key")).result.key_old_style, true);
   assert.equal(read(bytes("locked_key")).result.key_locked, true);
   for (const [input, code] of [[new TextEncoder().encode("hello\n"), "unreadable"], [bytes("csr"), "certificate-request"],
-    [bytes("large_key"), "key-too-large"], [new Uint8Array(0), "empty-input"], ["not bytes", "unreadable"]]) {
+    [bytes("large_key"), "key-too-large"], [bytes("many_names"), "certificate-value-limit"], [new Uint8Array(0), "empty-input"], ["not bytes", "unreadable"]]) {
     const answer = read(input);
     assert.equal(answer.ok, false);
     assert.equal(answer.error, code);
@@ -403,6 +403,33 @@ assert.equal(invalidBundleRequest.error, "invalid-browser-request");
   assert.equal(JSON.parse(globalThis.rootwellPrivateInspect(bytes("old_key"), new TextEncoder().encode("wrong"))).error, "wrong-password");
   assert.equal(JSON.parse(globalThis.rootwellPrivateInspect(bytes("locked_key"), new TextEncoder().encode("wrong"))).error, "wrong-password");
   assert.equal(JSON.parse(globalThis.rootwellPrivateInspect(bytes("ec_params_key"), new Uint8Array(0))).ok, true);
+
+  // What costs too much to read is named, by every function that meets it,
+  // and never called a wrong password.
+  const none = new Uint8Array(0);
+  const keyPassword = new TextEncoder().encode(generated.key_password);
+  const pfxPassword = new TextEncoder().encode(generated.pfx_password);
+  const wrong = new TextEncoder().encode("wrong");
+  for (const [name, password] of [["private_large", none], ["locked_large", keyPassword], ["old_large", keyPassword]]) {
+    assert.deepEqual(JSON.parse(globalThis.rootwellPrivateInspect(bytes(name), password)), { schema_version: "rootwell.browser.private-convert.v1", ok: false, result: null, error: "private-key-too-large" }, name);
+    const exported = globalThis.rootwellPrivateExport(bytes(name), password, "AA:".repeat(31) + "AA", "pkcs8-pem", none);
+    assert.equal(exported.ok, false, name);
+    assert.equal(exported.result, null, name);
+    const matched = JSON.parse(globalThis.rootwellCertificateKeyMatch(bytes("leaf"), bytes(name), password));
+    assert.deepEqual([matched.ok, matched.error, matched.records], [false, "private-key-too-large", null], name);
+  }
+  assert.equal(JSON.parse(globalThis.rootwellPrivateInspect(bytes("locked_large"), wrong)).error, "wrong-password");
+  assert.equal(read(bytes("private_large")).ok, true, "the file holds a key; the key reader measures it");
+  assert.equal(globalThis.rootwellUnlockKey(read(bytes("old_large")).result.key, keyPassword).error, "private-key-too-large");
+  assert.equal(JSON.parse(globalThis.rootwellAnalyze([bytes("tangled")])).error, "too-much-checking");
+  assert.equal(JSON.parse(globalThis.rootwellAnalyze([bytes("leaf"), bytes("issuer"), bytes("root")])).result.certificates.length, 3);
+  assert.equal(JSON.parse(globalThis.rootwellExplore(bytes("many_names"))).ok, false);
+  for (const [name, code] of [["pfx_large", "pfx-key-too-large"], ["pfx_far_large", "pfx-key-too-large"], ["pfx_tangled", "pfx-too-much-checking"]]) {
+    assert.equal(JSON.parse(globalThis.rootwellPFXInspect(bytes(name), pfxPassword)).error, code, name);
+    assert.equal(globalThis.rootwellPFXImport(bytes(name), pfxPassword).error, code, name);
+  }
+  assert.equal(JSON.parse(globalThis.rootwellPFXInspect(bytes("pfx_large"), wrong)).error, "pfx-wrong-password");
+  assert.equal(JSON.parse(globalThis.rootwellPFXInspect(bytes("pfx_far_large"), wrong)).error, "pfx-key-too-large", "refused before the password is tried");
 }
 
 console.log("Rootwell browser WebAssembly integration passed.");

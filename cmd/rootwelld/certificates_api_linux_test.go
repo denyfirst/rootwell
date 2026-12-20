@@ -6,10 +6,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -422,6 +425,78 @@ func TestLinuxAWrongKeyPasswordIsNamed(t *testing.T) {
 	later := map[string]any{"fingerprint": record.Fingerprint, "private_key": locked, "key_password": []byte("not-the-password"), "expected_generation": 2}
 	if w := post(t, e, cookie, "/api/certificates/key/check", later); w.code != 422 || w.header.Get("X-Rootwell-Refusal") != "key-password-wrong" {
 		t.Fatalf("wrong password for a key added later: %d %q", w.code, w.header.Get("X-Rootwell-Refusal"))
+	}
+}
+
+// What costs too much to read is refused by name, on every path that reads
+// it, before anything is saved.
+func TestLinuxWhatIsTooLargeIsRefusedByName(t *testing.T) {
+	_, cookie, e := readyGate(t)
+	cert, _ := selfSigned(t, "large.rootwell.invalid")
+	record, canonical, err := certificatepair.Prepare(cert, nil, nil, "", "")
+	clear(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An RSA key whose modulus is small and whose one factor is not.
+	number := func(bits int) *big.Int {
+		n := new(big.Int).SetBit(new(big.Int), bits-1, 1)
+		return n.SetBit(n, 0, 1)
+	}
+	one := big.NewInt(1)
+	pkcs1, err := asn1.Marshal(struct {
+		Version             int
+		N                   *big.Int
+		E                   int
+		D, P, Q, Dp, Dq, Qi *big.Int
+	}{0, number(2048), 65537, one, number(200_000), one, one, one, one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	large, err := asn1.Marshal(struct {
+		Version    int
+		Algorithm  pkix.AlgorithmIdentifier
+		PrivateKey []byte
+	}{0, pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}, Parameters: asn1.NullRawValue}, pkcs1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(route string, input map[string]any, name string) {
+		t.Helper()
+		if w := post(t, e, cookie, route, input); w.code != http.StatusBadRequest || w.header.Get("X-Rootwell-Refusal") != name {
+			t.Errorf("%s: %d %q %s", route, w.code, w.header.Get("X-Rootwell-Refusal"), w.body)
+		}
+	}
+	refused("/api/certificates/check", map[string]any{"certificate": cert, "private_key": large, "expected_generation": 1}, "private-key-too-large")
+	refused("/api/certificates/save", map[string]any{"certificate": cert, "private_key": large, "expected_generation": 1, "fingerprint": record.Fingerprint}, "private-key-too-large")
+
+	// Nine authorities of one name on P-521, each signed by the next.
+	keys := make([]*ecdsa.PrivateKey, 9)
+	for i := range keys {
+		if keys[i], err = ecdsa.GenerateKey(elliptic.P521(), rand.Reader); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authority := &x509.Certificate{Subject: pkix.Name{CommonName: "Synthetic tangled authority"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	var tangled [][]byte
+	for i := range keys {
+		authority.SerialNumber = big.NewInt(int64(i + 1))
+		der, err := x509.CreateCertificate(rand.Reader, authority, authority, keys[i].Public(), keys[min(i+1, len(keys)-1)])
+		if err != nil {
+			t.Fatal(err)
+		}
+		tangled = append(tangled, der)
+	}
+	refused("/api/certificates/check", map[string]any{"certificate": certificatepair.PublicPEM(tangled), "expected_generation": 1}, "too-much-checking")
+
+	if w := post(t, e, cookie, "/api/certificates/save", map[string]any{"certificate": cert, "expected_generation": 1, "fingerprint": record.Fingerprint}); w.code != 201 {
+		t.Fatalf("the certificate alone: %d %s", w.code, w.body)
+	}
+	refused("/api/certificates/key/check", map[string]any{"fingerprint": record.Fingerprint, "private_key": large, "expected_generation": 2}, "private-key-too-large")
+	refused("/api/certificates/key/save", map[string]any{"fingerprint": record.Fingerprint, "private_key": large, "expected_generation": 2}, "private-key-too-large")
+	if out := listCertificates(t, e.g, cookie); out.Generation != 2 || len(out.Records) != 1 || out.Records[0].HasPrivateKey {
+		t.Fatalf("after the refusals: %+v", out)
 	}
 }
 

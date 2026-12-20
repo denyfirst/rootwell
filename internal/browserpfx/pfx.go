@@ -86,7 +86,7 @@ func RevealKey(input, password []byte, fingerprint string) ([]byte, error) {
 }
 
 // refusal keeps ErrInvalid as the error every caller checks and wraps the
-// pfxinspect cause, so the page can say whether the password was wrong.
+// cause, so the page can say whether the password was wrong.
 func refusal(err error) error {
 	if err == nil || errors.Is(err, ErrInvalid) {
 		return ErrInvalid
@@ -114,14 +114,14 @@ func Inspect(input, password []byte) (Summary, error) {
 	for _, additional := range result.Additional {
 		certs = append(certs, summarize(additional, false))
 	}
-	if !link(result, certs) {
-		return Summary{}, ErrInvalid
+	if err := link(result, certs); err != nil {
+		return Summary{}, refusal(err)
 	}
 	return Summary{Certificates: certs}, nil
 }
 
 // link fills in who signed whom, by the certificates' own signatures.
-func link(result pfxinspect.Result, certs []Certificate) bool {
+func link(result pfxinspect.Result, certs []Certificate) error {
 	parsed := make([]*x509.Certificate, 0, len(certs))
 	copies := make([][]byte, 0, len(certs))
 	defer func() {
@@ -132,23 +132,23 @@ func link(result pfxinspect.Result, certs []Certificate) bool {
 	for _, c := range certs {
 		der, ok := result.CertificateDER(c.Fingerprint)
 		if !ok {
-			return false
+			return ErrInvalid
 		}
 		copies = append(copies, der)
 		certificate, err := certinspect.ParseDER(der)
 		if err != nil {
-			return false
+			return ErrInvalid
 		}
 		parsed = append(parsed, certificate)
 	}
-	links, ok := browserchain.Links(parsed)
-	if !ok {
-		return false
+	links, err := browserchain.Links(parsed)
+	if err != nil {
+		return err
 	}
 	for index := range certs {
 		certs[index].Parents, certs[index].SelfSigned = links[index].Parents, links[index].SelfSigned
 	}
-	return true
+	return nil
 }
 
 func summarize(result certinspect.Result, matching bool) Certificate {

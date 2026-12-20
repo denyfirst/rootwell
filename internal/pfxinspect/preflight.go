@@ -18,6 +18,8 @@ var (
 	ErrNotPFX = fmt.Errorf("%w: the file is not a PFX", ErrUnsupported)
 	// ErrNoIntegrity is a PFX without a MAC: nothing shows whether it was changed.
 	ErrNoIntegrity = fmt.Errorf("%w: the PFX has no integrity check", ErrUnsupported)
+	// ErrKeyTooLarge is a PFX whose private key is larger than Rootwell reads.
+	ErrKeyTooLarge = fmt.Errorf("%w: the private key is too large", ErrUnsupported)
 )
 
 const (
@@ -25,6 +27,11 @@ const (
 	// The largest visible work factor. OpenSSL writes 2048, Windows 2000, and
 	// Java at most 100000 (Java 8) or 10000 (later releases).
 	maxIterations = 250_000
+	// The most one key may take, encrypted. An RSA key of 8,192 bits, the
+	// largest Rootwell reads, takes under 5 KiB. The decoder calculates with
+	// the key as it reads it, so a longer one is refused before the password
+	// is tried; what fits costs it a fraction of a second.
+	maxKeyBytes = 8 << 10
 	// One key and at most 16 certificates, as in Inspect.
 	maxBags       = 17
 	maxAttributes = 8
@@ -270,6 +277,9 @@ func checkVisibleBags(safe []byte) (int, error) {
 			var key encryptedPrivateKeyInfo
 			if unmarshalExact(bag.Value.Bytes, &key) != nil || checkCiphertext(key.Algorithm, key.Bytes) != nil {
 				return 0, ErrUnsupported
+			}
+			if len(key.Bytes) > maxKeyBytes {
+				return 0, ErrKeyTooLarge
 			}
 			keys++
 		default:

@@ -27,6 +27,9 @@ var (
 	// ErrWrongPassword means the password does not open the key. A damaged
 	// ciphertext looks the same and cannot be told apart.
 	ErrWrongPassword = errors.New("password does not open the key")
+	// ErrKeyTooLarge is an RSA key with a number longer than
+	// limits.MaxRSAKeyBits, found before anything calculates with it.
+	ErrKeyTooLarge = errors.New("the private key is larger than Rootwell reads")
 )
 
 const maxPasswordBytes = 256
@@ -75,6 +78,13 @@ func Decrypt(block *pem.Block, password []byte) ([]byte, error) {
 	var parsed any
 	var parseErr error
 	if block.Type == "RSA PRIVATE KEY" {
+		if err := keymatch.CheckPKCS1Size(der); errors.Is(err, keymatch.ErrPrivateKeyResourceLimit) {
+			clear(der)
+			return nil, ErrKeyTooLarge
+		} else if err != nil {
+			clear(der)
+			return nil, ErrWrongPassword
+		}
 		parsed, parseErr = x509.ParsePKCS1PrivateKey(der)
 	} else {
 		parsed, parseErr = x509.ParseECPrivateKey(der)

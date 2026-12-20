@@ -257,8 +257,8 @@ func parsePKCS8(der []byte, encoding Encoding) (any, Encoding, error) {
 			return nil, "", ErrInvalidPrivateKey
 		}
 	}
-	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxRSAKeyBits {
-		return nil, "", ErrPrivateKeyResourceLimit
+	if err := CheckPKCS8Size(der); err != nil {
+		return nil, "", err
 	}
 	key, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
@@ -281,8 +281,8 @@ func parsePKCS1(der []byte, encoding Encoding) (any, Encoding, error) {
 	if err := validatePKCS1Structure(der); err != nil {
 		return nil, "", err
 	}
-	if rsaBits, ok := rsaModulusBits(der); ok && rsaBits > limits.MaxRSAKeyBits {
-		return nil, "", ErrPrivateKeyResourceLimit
+	if err := CheckPKCS1Size(der); err != nil {
+		return nil, "", err
 	}
 	key, err := x509.ParsePKCS1PrivateKey(der)
 	if err != nil {
@@ -469,87 +469,6 @@ func validatePKCS8Algorithm(input []byte) (asn1.ObjectIdentifier, error) {
 		return nil, ErrUnsupportedPrivateKey
 	}
 	return identifier, nil
-}
-
-// rsaModulusBits performs a shallow PKCS#1/PKCS#8 size preflight before the
-// standard library does private-key arithmetic. It is not a validity parser;
-// the x509 package remains authoritative for the complete key structure.
-func rsaModulusBits(der []byte) (int, bool) {
-	var sequence asn1.RawValue
-	rest, err := asn1.Unmarshal(der, &sequence)
-	if err != nil || len(rest) != 0 || sequence.Class != asn1.ClassUniversal || sequence.Tag != asn1.TagSequence || !sequence.IsCompound {
-		return 0, false
-	}
-
-	contents := sequence.Bytes
-	var version asn1.RawValue
-	contents, err = unmarshalRaw(contents, &version)
-	if err != nil || version.Class != asn1.ClassUniversal || version.Tag != asn1.TagInteger {
-		return 0, false
-	}
-	var second asn1.RawValue
-	contents, err = unmarshalRaw(contents, &second)
-	if err != nil || second.Class != asn1.ClassUniversal {
-		return 0, false
-	}
-	if second.Tag == asn1.TagInteger {
-		return positiveIntegerBits(second.Bytes), true
-	}
-	if second.Tag != asn1.TagSequence || !second.IsCompound || !algorithmIsRSA(second.Bytes) {
-		return 0, false
-	}
-
-	var privateKey asn1.RawValue
-	_, err = unmarshalRaw(contents, &privateKey)
-	if err != nil || privateKey.Class != asn1.ClassUniversal || privateKey.Tag != asn1.TagOctetString {
-		return 0, false
-	}
-	return rsaPKCS1ModulusBits(privateKey.Bytes)
-}
-
-func rsaPKCS1ModulusBits(der []byte) (int, bool) {
-	var sequence asn1.RawValue
-	rest, err := asn1.Unmarshal(der, &sequence)
-	if err != nil || len(rest) != 0 || sequence.Class != asn1.ClassUniversal || sequence.Tag != asn1.TagSequence || !sequence.IsCompound {
-		return 0, false
-	}
-	contents := sequence.Bytes
-	var version asn1.RawValue
-	contents, err = unmarshalRaw(contents, &version)
-	if err != nil || version.Class != asn1.ClassUniversal || version.Tag != asn1.TagInteger {
-		return 0, false
-	}
-	var modulus asn1.RawValue
-	_, err = unmarshalRaw(contents, &modulus)
-	if err != nil || modulus.Class != asn1.ClassUniversal || modulus.Tag != asn1.TagInteger {
-		return 0, false
-	}
-	return positiveIntegerBits(modulus.Bytes), true
-}
-
-func unmarshalRaw(input []byte, destination *asn1.RawValue) ([]byte, error) {
-	rest, err := asn1.Unmarshal(input, destination)
-	return rest, err
-}
-
-func algorithmIsRSA(input []byte) bool {
-	var identifier asn1.ObjectIdentifier
-	_, err := asn1.Unmarshal(input, &identifier)
-	return err == nil && identifier.Equal(rsaEncryptionOID)
-}
-
-func positiveIntegerBits(encoded []byte) int {
-	for len(encoded) > 1 && encoded[0] == 0 {
-		encoded = encoded[1:]
-	}
-	if len(encoded) == 0 {
-		return 0
-	}
-	leading := 0
-	for mask := byte(0x80); mask != 0 && encoded[0]&mask == 0; mask >>= 1 {
-		leading++
-	}
-	return len(encoded)*8 - leading
 }
 
 func validatePrivateKey(key any) error {

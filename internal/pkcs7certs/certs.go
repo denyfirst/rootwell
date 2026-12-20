@@ -133,8 +133,8 @@ func Parse(input []byte) ([][]byte, error) {
 			return nil, ErrUnsupported
 		}
 		der := bytes.Clone(item.FullBytes)
-		if _, _, err := certinspect.Parse(der); errors.Is(err, certinspect.ErrKeyTooLarge) {
-			return nil, certinspect.ErrKeyTooLarge
+		if _, _, err := certinspect.Parse(der); errors.Is(err, certinspect.ErrKeyTooLarge) || errors.Is(err, certinspect.ErrResourceLimit) {
+			return nil, err
 		} else if err != nil {
 			return nil, ErrUnsupported
 		}

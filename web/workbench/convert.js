@@ -120,19 +120,22 @@
 
   // ── What a dropped file is ─────────────────────────────────────────────
 
-  // A private key, plain or locked, or null when the bytes are not one.
+  // A private key, plain or locked, or null when the bytes are not one. A key
+  // refused for its size is named: it is a key, and no password helps.
   async function keyInfo(bytes, password, signal) {
     if (bytes.byteLength > keyLimit) return null;
+    let answer = null;
     try {
-      const answer = JSON.parse(await globalThis.rootwellPrivateWorker.run(engine.module, "inspect", bytes, password || none(), "", "", none(), signal));
-      if (answer && answer.error === "input-password-required") return { locked: true };
-      if (answer && answer.error === "wrong-password") return { locked: true, wrong: true };
-      if (!answer || answer.ok !== true || !answer.result || typeof answer.result.public_fingerprint !== "string") return null;
-      return { locked: false, info: answer.result };
+      answer = JSON.parse(await globalThis.rootwellPrivateWorker.run(engine.module, "inspect", bytes, password || none(), "", "", none(), signal));
     } catch {
       if (signal.aborted) throw new Error("stopped");
       return null;
     }
+    if (answer && answer.error === "input-password-required") return { locked: true };
+    if (answer && answer.error === "wrong-password") return { locked: true, wrong: true };
+    if (answer && answer.error === "private-key-too-large") throw new Plain("This key is too large. " + ui.keyTooLarge);
+    if (!answer || answer.ok !== true || !answer.result || typeof answer.result.public_fingerprint !== "string") return null;
+    return { locked: false, info: answer.result };
   }
 
   function certificateSet(parts) {
@@ -142,7 +145,7 @@
     if (where.size !== list.length) throw new Plain("The same certificate appears twice. Choose each file once.");
     const bytes = parts.map((part) => part.bytes);
     const analysis = JSON.parse(engine.analyze(bytes));
-    if (!analysis.result || analysis.result.certificates.length !== list.length) throw new Plain("These certificates do not belong together. Convert them one at a time.");
+    if (!analysis.result || analysis.result.certificates.length !== list.length) throw new Plain(ui.chainProblem(analysis.error));
     const order = ui.chainOrder(list, analysis.result);
     const leaf = list[order[0]];
     const intermediates = order.slice(1).filter((i) => !analysis.result.certificates[i].self_signed).map((i) => list[i].sha256);

@@ -523,7 +523,7 @@ func TestIsPFXRecognisesContentNotName(t *testing.T) {
 }
 
 func TestCodeNamesEachRefusal(t *testing.T) {
-	for err, code := range map[error]string{nil: "", ErrWrongPassword: "wrong-password", ErrNotPFX: "not-pfx", ErrNoIntegrity: "no-integrity", ErrUnsupported: "unsupported", ErrInvalid: "contents"} {
+	for err, code := range map[error]string{nil: "", ErrWrongPassword: "wrong-password", ErrNotPFX: "not-pfx", ErrNoIntegrity: "no-integrity", ErrKeyTooLarge: "key-too-large", ErrUnsupported: "unsupported", ErrInvalid: "contents"} {
 		if Code(err) != code {
 			t.Fatalf("Code(%v) = %q, want %q", err, Code(err), code)
 		}

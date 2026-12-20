@@ -35,10 +35,14 @@ var (
 
 // ParseDER reads one DER certificate. Rootwell's code reads every certificate
 // here, and nowhere else (an architecture test holds that), so none whose RSA
-// key is larger than limits.MaxRSAKeyBits reaches a signature check. A TLS
-// handshake reads a server's certificates itself, and Go's TLS refuses an RSA
-// key over the same 8,192 bits.
+// key is larger than limits.MaxRSAKeyBits reaches a signature check, and none
+// that lists more than limits.MaxMetadataValues names, uses and extensions is
+// kept. A TLS handshake reads a server's certificates itself: Go's TLS
+// refuses an RSA key over the same 8,192 bits, and reads at most 256 KiB.
 func ParseDER(der []byte) (*x509.Certificate, error) {
+	if !elementsFit(der) {
+		return nil, ErrResourceLimit
+	}
 	certificate, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, err
@@ -46,12 +50,18 @@ func ParseDER(der []byte) (*x509.Certificate, error) {
 	if !keyFits(certificate.PublicKey) {
 		return nil, ErrKeyTooLarge
 	}
+	if valueCount(certificate) > limits.MaxMetadataValues {
+		return nil, ErrResourceLimit
+	}
 	return certificate, nil
 }
 
 // ParseRequestDER reads one DER certificate request with the same key limit,
-// before its signature is checked.
+// before its signature is checked, and the same limit on what it is made of.
 func ParseRequestDER(der []byte) (*x509.CertificateRequest, error) {
+	if !elementsFit(der) {
+		return nil, ErrResourceLimit
+	}
 	request, err := x509.ParseCertificateRequest(der)
 	if err != nil {
 		return nil, err
@@ -151,8 +161,8 @@ func Parse(input []byte) (*x509.Certificate, Encoding, error) {
 	}
 
 	certificate, err := ParseDER(der)
-	if errors.Is(err, ErrKeyTooLarge) {
-		return nil, "", ErrKeyTooLarge
+	if errors.Is(err, ErrKeyTooLarge) || errors.Is(err, ErrResourceLimit) {
+		return nil, "", err
 	}
 	if err != nil {
 		return nil, "", ErrInvalidCertificate
@@ -208,9 +218,7 @@ func resultFromCertificate(certificate *x509.Certificate, encoding Encoding) (Re
 		maxPathLength := certificate.MaxPathLen
 		result.MaxPathLength = &maxPathLength
 	}
-	valueCount := len(certificate.DNSNames) + len(certificate.EmailAddresses) + len(certificate.IPAddresses) + len(certificate.URIs) +
-		len(certificate.ExtKeyUsage) + len(certificate.UnknownExtKeyUsage) + len(certificate.Extensions) + len(certificate.UnhandledCriticalExtensions)
-	if valueCount > limits.MaxMetadataValues {
+	if valueCount(certificate) > limits.MaxMetadataValues {
 		return Result{}, ErrResourceLimit
 	}
 	if certificate.SerialNumber != nil && len(certificate.SerialNumber.Bytes()) > limits.MaxMetadataTextBytes/2 {

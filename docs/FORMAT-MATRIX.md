@@ -41,7 +41,7 @@ still accepts one file.
 | RSA private key | unencrypted PKCS#1 PEM/DER | browser format summary | implemented | n/a | same compatible private targets | plaintext requires explicit warning |
 | ECDSA private key | unencrypted SEC1 PEM/DER | browser format summary | implemented | n/a | same compatible private targets | plaintext requires explicit warning |
 | RSA/ECDSA/Ed25519 private key | encrypted PKCS#8 PEM/DER, bounded PBES2/PBKDF2-SHA256/AES-256-CBC | browser password-gated public summary | n/a | n/a | same compatible private targets | input password distinct from output password; unsupported profiles refused |
-| Certificate and key bundle | PKCS#12/PFX | offline CLI and browser public summary for the bounded profile of ADR 0089 | matching cert/key checked, not a separate Match command | no trust verification | offline Linux CLI and browser create, public certificate extraction, and encrypted PKCS#8 matching-key extraction | at most 1 MiB, recognised by content; SHA-1/256/512 MAC; 3DES, RC2 or PBES2 AES-128/192/256 with an HMAC-SHA-1/256/512 PRF; empty password allowed; no MAC, SHA-384, PBMAC1 and other layouts refused before the password; browser creation is AES-256 by default, 3DES/SHA-1 for older Windows on request; no plaintext PFX-key export, vault, or trust claim |
+| Certificate and key bundle | PKCS#12/PFX | offline CLI and browser public summary for the bounded profile of ADR 0089 | matching cert/key checked, not a separate Match command | no trust verification | offline Linux CLI and browser create, public certificate extraction, and encrypted PKCS#8 matching-key extraction | at most 1 MiB, recognised by content; SHA-1/256/512 MAC; 3DES, RC2 or PBES2 AES-128/192/256 with an HMAC-SHA-1/256/512 PRF; empty password allowed; no MAC, SHA-384, PBMAC1, a key bag over 8 KiB and other layouts refused before the password; browser creation is AES-256 by default, 3DES/SHA-1 for older Windows on request; no plaintext PFX-key export, vault, or trust claim |
 | Certificate chain | PKCS#7 certs-only (.p7b/.p7c), DER or PEM `PKCS7` | browser Add, Inspect, Convert (ADR 0089) | n/a | n/a | read only; certificates go on as PEM | version 1, no signers, content or revocation lists, 1–64 distinct certificates; BER refused |
 | Certificates with their key | one PEM file (HAProxy, `openssl pkcs12 -nodes` output) | browser Add, Inspect, Convert split it (ADR 0089) | the key part is checked against the certificates | n/a | read only | printable text between blocks allowed; one key; unknown blocks refused; a UTF-8 byte order mark and CRLF accepted on any PEM input |
 | RSA/EC private key | old OpenSSL `Proc-Type: 4,ENCRYPTED` PEM (DES-EDE3-CBC, AES-128/192/256-CBC) | browser, with its password (ADR 0089) | after opening | n/a | read only; never written | the standard library's reader; 64 KiB and a 256-byte password |
@@ -64,7 +64,10 @@ tests when parsing begins:
 
 - maximum public-object input per command: 16 MiB;
 - maximum private-key input for matching: 64 KiB;
-- maximum accepted RSA key size, private or in a certificate or request: 8,192 bits (ADR 0098);
+- maximum accepted RSA key size, private or in a certificate or request: 8,192 bits (ADR 0098), for every number of a private key (ADR 0113);
+- maximum key bag in a PFX: 8 KiB (ADR 0113);
+- maximum names, uses and extensions in one certificate: 4,096, counted before it is read (ADR 0113);
+- maximum signature checking for one set of certificates: about two seconds in the pages' engine (ADR 0113);
 - maximum decoded PEM blocks: 64 for verification and public exploration bundles; single-certificate inspection accepts exactly one;
 - browser Explore collection: at most 8 files, 16 MiB total, 64 distinct certificates, and 1 MiB aggregate subject/issuer text;
 - maximum certificates in one chain operation: 64;

@@ -45,7 +45,7 @@ func certificateKeyMatch(_ js.Value, args []js.Value) (response any) {
 		}
 	}
 	switch code := fileCode(err); code {
-	case "input-password-required", "wrong-password":
+	case "input-password-required", "wrong-password", "private-key-too-large":
 		return `{"schema_version":"rootwell.browser.key-match.v1","ok":false,"error":"` + code + `","records":null}`
 	}
 	return response

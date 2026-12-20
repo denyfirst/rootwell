@@ -22,6 +22,7 @@ import (
 	"github.com/denyfirst/rootwell/internal/pfxcreate"
 	"github.com/denyfirst/rootwell/internal/pfxfixture"
 	"github.com/denyfirst/rootwell/internal/pfxinspect"
+	"github.com/denyfirst/rootwell/internal/signaturecost"
 	"github.com/youmark/pkcs8"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
@@ -336,6 +337,68 @@ func TestCreateOlderWindowsProfileReadsBack(t *testing.T) {
 // another key. Who signed whom comes from the signatures, so the page never
 // puts the copy in a chain; each certificate says which ones in the same PFX
 // signed it, and whether it signed itself.
+// Authorities of one name on the curve that costs the most to check, each
+// signed by the next, with a certificate the first one issued.
+func tangled(t *testing.T, n int) (crypto.Signer, *x509.Certificate, []*x509.Certificate) {
+	t.Helper()
+	now := time.Now().Add(-time.Hour)
+	keys := make([]*ecdsa.PrivateKey, n)
+	for i := range keys {
+		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = key
+	}
+	issue := func(template, parent *x509.Certificate, public, signer any) *x509.Certificate {
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, public, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	authority := &x509.Certificate{Subject: pkix.Name{CommonName: "Synthetic Tangled CA"}, NotBefore: now, NotAfter: now.Add(48 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	chain := make([]*x509.Certificate, n)
+	for i := range chain {
+		authority.SerialNumber = big.NewInt(int64(70 + i))
+		chain[i] = issue(authority, authority, keys[i].Public(), keys[min(i+1, n-1)])
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := issue(&x509.Certificate{SerialNumber: big.NewInt(69), Subject: pkix.Name{CommonName: "tangled.synthetic.test"}, NotBefore: now, NotAfter: now.Add(24 * time.Hour),
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}, authority, key.Public(), keys[0])
+	return key, leaf, chain
+}
+
+// A PFX whose certificates ask for too much checking is refused by name, with
+// nothing shown; a short one of the same kind opens.
+func TestInspectNamesTooMuchChecking(t *testing.T) {
+	for n, want := range map[int]error{3: nil, 9: signaturecost.ErrTooMuch} {
+		key, leaf, chain := tangled(t, n)
+		input, err := pkcs12.Modern2023.Encode(key, leaf, chain, syntheticPassword)
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, err := Inspect(input, []byte(syntheticPassword))
+		if want == nil {
+			if err != nil || len(summary.Certificates) != n+1 {
+				t.Fatalf("%d authorities: %v", n, err)
+			}
+			continue
+		}
+		if !errors.Is(err, want) || !errors.Is(err, ErrInvalid) || len(summary.Certificates) != 0 {
+			t.Fatalf("%d authorities: %v %+v", n, err, summary)
+		}
+	}
+}
+
 func TestInspectLinksIssuersBySignatureNotName(t *testing.T) {
 	now := time.Now().Add(-time.Hour)
 	authority := func(serial int64, name string, parent *x509.Certificate, parentKey crypto.Signer) (*x509.Certificate, crypto.Signer) {

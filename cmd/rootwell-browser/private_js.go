@@ -5,7 +5,6 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"syscall/js"
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
@@ -59,7 +58,7 @@ func inspectPrivateKey(_ js.Value, arguments []js.Value) (response any) {
 	}
 	summary, err := browserprivateconvert.InspectWithPassword(key, keyPassword)
 	if err != nil {
-		if errors.Is(err, browserprivateconvert.ErrInputPasswordRequired) || errors.Is(err, browserprivateconvert.ErrInputPasswordWrong) {
+		if browserprivateconvert.InputRefusal(err) {
 			return privateInspectFailure(fileCode(err))
 		}
 		return response

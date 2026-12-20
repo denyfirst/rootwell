@@ -8,8 +8,11 @@
 // password-free and PBMAC1 PFX files, a P7B, one PEM with the certificate,
 // key and chain, openssl pkcs12 -nodes output, a certificate after a byte
 // order mark, an EC key after its EC PARAMETERS, and an old-style encrypted
-// key. Besides, a certificate whose RSA key is one bit larger than Rootwell
-// reads. Printed as JSON; nothing is written to disk.
+// key. Besides, what Rootwell refuses for its size: a certificate whose RSA
+// key is one bit too large, a private key that is too large (plain, locked,
+// old-style and in two PFX files), a certificate with too many names, and
+// authorities that take too long to check together, as a file and in a PFX.
+// Printed as JSON; nothing is written to disk.
 package main
 
 import (
@@ -64,6 +67,18 @@ func encode(kind string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der})
 }
 
+// largePrivateKey is a whole RSA key, made at once from two Mersenne primes.
+func largePrivateKey(first, second uint) *rsa.PrivateKey {
+	one := big.NewInt(1)
+	prime := func(exponent uint) *big.Int { return new(big.Int).Sub(new(big.Int).Lsh(one, exponent), one) }
+	p, q := prime(first), prime(second)
+	totient := new(big.Int).Mul(new(big.Int).Sub(p, one), new(big.Int).Sub(q, one))
+	key := &rsa.PrivateKey{PublicKey: rsa.PublicKey{N: new(big.Int).Mul(p, q), E: 65537}, Primes: []*big.Int{p, q}}
+	key.D = new(big.Int).ModInverse(big.NewInt(65537), totient)
+	key.Precompute()
+	return key
+}
+
 // p7b is a certs-only PKCS#7 SignedData, as Windows and openssl crl2pkcs7
 // write it.
 func p7b(certificates ...[]byte) []byte {
@@ -80,6 +95,13 @@ func p7b(certificates ...[]byte) []byte {
 	signed := raw(0, asn1.TagSequence, marshal(1), raw(0, asn1.TagSet), raw(0, asn1.TagSequence, marshal(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1})),
 		raw(2, 0, certificates...), raw(0, asn1.TagSet))
 	return raw(0, asn1.TagSequence, marshal(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}), raw(2, 0, signed))
+}
+
+// manyEmptyNames is a subject alternative name extension of n empty names.
+func manyEmptyNames(n int) []byte {
+	out, err := asn1.Marshal(asn1.RawValue{Tag: asn1.TagSequence, IsCompound: true, Bytes: bytes.Repeat([]byte{0x82, 0}, n)})
+	check(err)
+	return out
 }
 
 func main() {
@@ -149,6 +171,45 @@ func main() {
 	//lint:ignore SA1019 Fixture only: the old format older OpenSSL wrote, which Rootwell reads and never writes.
 	oldKey, err := x509.EncryptPEMBlock(rand.Reader, "EC PRIVATE KEY", sec1, []byte(keyPassword), x509.PEMCipherAES256)
 	check(err)
+	// Private keys of 8,676 and 32,914 bits: the second does not fit the key
+	// bag of a PFX, so it is refused before the password.
+	tooLarge, farTooLarge := largePrivateKey(4253, 4423), largePrivateKey(11213, 21701)
+	tooLargePKCS8, err := x509.MarshalPKCS8PrivateKey(tooLarge)
+	check(err)
+	tooLargeLocked, err := pkcs8.MarshalPrivateKey(tooLarge, []byte(keyPassword), &pkcs8.Opts{Cipher: pkcs8.AES256CBC,
+		KDFOpts: pkcs8.PBKDF2Opts{SaltSize: 16, IterationCount: 600_000, HMACHash: crypto.SHA256}})
+	check(err)
+	//lint:ignore SA1019 Fixture only: the old format older OpenSSL wrote, which Rootwell reads and never writes.
+	tooLargeOld, err := x509.EncryptPEMBlock(rand.Reader, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(tooLarge), []byte(keyPassword), x509.PEMCipherAES256)
+	check(err)
+	tooLargePFX, err := pkcs12.Modern2023.Encode(tooLarge, leaf, nil, pfxPassword)
+	check(err)
+	farTooLargePFX, err := pkcs12.Modern2023.Encode(farTooLarge, leaf, nil, pfxPassword)
+	check(err)
+	manyNames, _ := issue(&x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "names.shop.test"},
+		NotBefore: start, NotAfter: start.AddDate(0, 0, 90),
+		ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: manyEmptyNames(20_000)}}}, issuer, &leafKey.PublicKey, issuerKey)
+	// Nine authorities of one name on the curve that costs the most to check,
+	// each signed by the next: every one could have signed every other.
+	tangledKeys := make([]*ecdsa.PrivateKey, 9)
+	for i := range tangledKeys {
+		tangledKeys[i], err = ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		check(err)
+	}
+	var tangled []byte
+	var tangledCertificates []*x509.Certificate
+	tangledTemplate := &x509.Certificate{Subject: pkix.Name{CommonName: "Synthetic Tangled CA"},
+		NotBefore: start, NotAfter: start.AddDate(5, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	for i, key := range tangledKeys {
+		tangledTemplate.SerialNumber = big.NewInt(int64(100 + i))
+		der, parsed := issue(tangledTemplate, tangledTemplate, &key.PublicKey, tangledKeys[min(i+1, len(tangledKeys)-1)])
+		tangled = append(tangled, encode("CERTIFICATE", der)...)
+		tangledCertificates = append(tangledCertificates, parsed)
+	}
+	_, tangledLeaf := issue(&x509.Certificate{SerialNumber: big.NewInt(8), Subject: pkix.Name{CommonName: "tangled.shop.test"},
+		NotBefore: start, NotAfter: start.AddDate(0, 0, 90)}, tangledTemplate, &leafKey.PublicKey, tangledKeys[0])
+	tangledPFX, err := pkcs12.Modern2023.Encode(leafKey, tangledLeaf, tangledCertificates, pfxPassword)
+	check(err)
 	nodes := bytes.Join([][]byte{[]byte("Bag Attributes\n    localKeyID: 01 00 00 00\n    friendlyName: shop.test\nsubject=CN=shop.test\nissuer=CN=Synthetic Convert Issuing CA\n"), leafPEM,
 		[]byte("Bag Attributes: <No Attributes>\nsubject=CN=Synthetic Convert Issuing CA\nissuer=CN=Synthetic Convert Root\n"), issuerPEM,
 		[]byte("Bag Attributes\n    localKeyID: 01 00 00 00\nKey Attributes: <No Attributes>\n"), keyPEM}, nil)
@@ -176,6 +237,14 @@ func main() {
 		"pfx":             b64(pfx),
 		"pfx_decoy":       b64(decoyPFX),
 		"future":          b64(encode("CERTIFICATE", futureDER)),
+		"many_names":      b64(encode("CERTIFICATE", manyNames)),
+		"tangled":         b64(tangled),
+		"private_large":   b64(encode("PRIVATE KEY", tooLargePKCS8)),
+		"locked_large":    b64(encode("ENCRYPTED PRIVATE KEY", tooLargeLocked)),
+		"old_large":       b64(pem.EncodeToMemory(tooLargeOld)),
+		"pfx_large":       b64(tooLargePFX),
+		"pfx_far_large":   b64(farTooLargePFX),
+		"pfx_tangled":     b64(tangledPFX),
 		"pfx_password":    pfxPassword,
 		"key_password":    keyPassword,
 	}))

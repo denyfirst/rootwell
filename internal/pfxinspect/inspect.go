@@ -46,6 +46,8 @@ func Code(err error) string {
 		return "not-pfx"
 	case errors.Is(err, ErrNoIntegrity):
 		return "no-integrity"
+	case errors.Is(err, ErrKeyTooLarge):
+		return "key-too-large"
 	case errors.Is(err, ErrUnsupported):
 		return "unsupported"
 	default:
@@ -179,9 +181,16 @@ func fromBlocks(blocks []*pem.Block) (crypto.Signer, []*x509.Certificate, error)
 				return fail()
 			}
 			// Despite the label these are raw PKCS#1 or SEC 1 bytes.
-			if parsed, parseErr := x509.ParsePKCS1PrivateKey(block.Bytes); parseErr == nil {
+			switch sizeErr := keymatch.CheckPKCS1Size(block.Bytes); {
+			case errors.Is(sizeErr, keymatch.ErrPrivateKeyResourceLimit):
+				return nil, nil, ErrKeyTooLarge
+			case sizeErr == nil:
+				parsed, parseErr := x509.ParsePKCS1PrivateKey(block.Bytes)
+				if parseErr != nil {
+					return fail()
+				}
 				key = parsed
-				break
+				continue
 			}
 			parsed, parseErr := x509.ParseECPrivateKey(block.Bytes)
 			if parseErr != nil {
@@ -220,6 +229,10 @@ func fromChain(input []byte, password string) (crypto.Signer, []*x509.Certificat
 	var key crypto.Signer
 	switch value := parsed.(type) {
 	case *rsa.PrivateKey:
+		if value.N.BitLen() > limits.MaxRSAKeyBits {
+			keymatch.ClearParsedKey(value)
+			return nil, nil, ErrKeyTooLarge
+		}
 		key = value
 	case *ecdsa.PrivateKey:
 		key = value

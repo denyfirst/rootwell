@@ -2,14 +2,18 @@ package browserprivateconvert
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/limits"
-	"github.com/youmark/pkcs8"
 )
 
 var (
@@ -19,37 +23,68 @@ var (
 	oidAES256CBC = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 42}
 )
 
-// encryptedDER accepts one bounded PBES2/PBKDF2-SHA256/AES-256-CBC
-// EncryptedPrivateKeyInfo. The preflight runs before the third-party parser,
-// which otherwise accepts attacker-controlled KDF work without a cap.
-func encryptedDER(input []byte) ([]byte, keymatch.Encoding, bool, error) {
+// encryptedKey is one EncryptedPrivateKeyInfo of the only profile read:
+// PBES2 with PBKDF2-HMAC-SHA256 and AES-256-CBC, its KDF work capped.
+type encryptedKey struct {
+	ciphertext, salt, iv []byte
+	iterations           int
+}
+
+// open decrypts the key with the standard library and returns its PKCS#8
+// DER, which the caller must clear. It parses nothing: the size of what came
+// out is checked before any key parser sees it. A padding that does not fit
+// means the password is wrong.
+func (k encryptedKey) open(password []byte) ([]byte, error) {
+	derived, err := pbkdf2.Key(sha256.New, string(password), k.salt, k.iterations, 32)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	defer clear(derived)
+	block, err := aes.NewCipher(derived)
+	if err != nil || len(k.iv) != aes.BlockSize || len(k.ciphertext) == 0 || len(k.ciphertext)%aes.BlockSize != 0 {
+		return nil, ErrInvalid
+	}
+	plain := make([]byte, len(k.ciphertext))
+	cipher.NewCBCDecrypter(block, k.iv).CryptBlocks(plain, k.ciphertext)
+	padding := int(plain[len(plain)-1])
+	if padding == 0 || padding > aes.BlockSize ||
+		!bytes.Equal(plain[len(plain)-padding:], bytes.Repeat([]byte{byte(padding)}, padding)) {
+		clear(plain)
+		return nil, ErrInputPasswordWrong
+	}
+	return plain[:len(plain)-padding], nil
+}
+
+// encryptedDER recognises one encrypted PKCS#8 key, PEM or DER, of the
+// bounded profile. Its KDF work is capped before any password is tried.
+func encryptedDER(input []byte) (encryptedKey, keymatch.Encoding, bool, error) {
 	if len(input) == 0 || int64(len(input)) > limits.MaxPrivateKeyBytes {
-		return nil, "", false, ErrInvalid
+		return encryptedKey{}, "", false, ErrInvalid
 	}
 	trimmed := bytes.TrimSpace(input)
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
 		block, rest := pem.Decode(trimmed)
 		if block == nil {
-			return nil, "", false, ErrInvalid
+			return encryptedKey{}, "", false, ErrInvalid
 		}
+		defer clear(block.Bytes)
 		if block.Type != "ENCRYPTED PRIVATE KEY" {
-			clear(block.Bytes)
-			return nil, "", false, nil
+			return encryptedKey{}, "", false, nil
 		}
 		if len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
-			clear(block.Bytes)
-			return nil, "", false, ErrInvalid
+			return encryptedKey{}, "", false, ErrInvalid
 		}
-		if !validEncryptedProfile(block.Bytes) {
-			clear(block.Bytes)
-			return nil, "", false, ErrInvalid
+		key, ok := encryptedProfile(block.Bytes)
+		if !ok {
+			return encryptedKey{}, "", false, ErrInvalid
 		}
-		return block.Bytes, keymatch.Encoding("encrypted-pkcs8-pem"), true, nil
+		return key, keymatch.Encoding("encrypted-pkcs8-pem"), true, nil
 	}
-	if !validEncryptedProfile(input) {
-		return nil, "", false, nil
+	key, ok := encryptedProfile(input)
+	if !ok {
+		return encryptedKey{}, "", false, nil
 	}
-	return input, keymatch.Encoding("encrypted-pkcs8-der"), true, nil
+	return key, keymatch.Encoding("encrypted-pkcs8-der"), true, nil
 }
 
 func sequenceFields(input []byte, count int) ([][]byte, bool) {
@@ -83,57 +118,59 @@ func algorithm(input []byte) (pkix.AlgorithmIdentifier, bool) {
 	return result, err == nil && len(rest) == 0 && len(fields) == 2
 }
 
-func validEncryptedProfile(input []byte) bool {
+// encryptedProfile reads the one accepted profile and nothing near it. The
+// values it returns are copies of the input's.
+func encryptedProfile(input []byte) (encryptedKey, bool) {
+	var key encryptedKey
 	outer, ok := sequenceFields(input, 2)
 	if !ok {
-		return false
+		return encryptedKey{}, false
 	}
 	encAlg, ok := algorithm(outer[0])
 	if !ok || !encAlg.Algorithm.Equal(oidPBES2) {
-		return false
+		return encryptedKey{}, false
 	}
-	var ciphertext []byte
-	rest, err := asn1.Unmarshal(outer[1], &ciphertext)
-	if err != nil || len(rest) != 0 || len(ciphertext) < 16 || len(ciphertext) > int(limits.MaxPrivateKeyBytes) || len(ciphertext)%16 != 0 {
-		return false
+	rest, err := asn1.Unmarshal(outer[1], &key.ciphertext)
+	if err != nil || len(rest) != 0 || len(key.ciphertext) < 16 || len(key.ciphertext) > int(limits.MaxPrivateKeyBytes) || len(key.ciphertext)%16 != 0 {
+		return encryptedKey{}, false
 	}
 	params, ok := sequenceFields(encAlg.Parameters.FullBytes, 2)
 	if !ok {
-		return false
+		return encryptedKey{}, false
 	}
 	kdf, ok := algorithm(params[0])
 	if !ok || !kdf.Algorithm.Equal(oidPBKDF2) {
-		return false
+		return encryptedKey{}, false
 	}
 	kdfParams, ok := sequenceFields(kdf.Parameters.FullBytes, 3)
 	if !ok {
-		return false
+		return encryptedKey{}, false
 	}
-	var salt []byte
-	rest, err = asn1.Unmarshal(kdfParams[0], &salt)
-	if err != nil || len(rest) != 0 || len(salt) < 8 || len(salt) > 32 {
-		return false
+	rest, err = asn1.Unmarshal(kdfParams[0], &key.salt)
+	if err != nil || len(rest) != 0 || len(key.salt) < 8 || len(key.salt) > 32 {
+		return encryptedKey{}, false
 	}
-	var iterations int
-	rest, err = asn1.Unmarshal(kdfParams[1], &iterations)
-	if err != nil || len(rest) != 0 || iterations < 1 || iterations > 1_000_000 {
-		return false
+	rest, err = asn1.Unmarshal(kdfParams[1], &key.iterations)
+	if err != nil || len(rest) != 0 || key.iterations < 1 || key.iterations > 1_000_000 {
+		return encryptedKey{}, false
 	}
 	prf, ok := algorithm(kdfParams[2])
 	if !ok || !prf.Algorithm.Equal(oidSHA256) || !bytes.Equal(prf.Parameters.FullBytes, []byte{0x05, 0x00}) {
-		return false
+		return encryptedKey{}, false
 	}
-	cipher, ok := algorithm(params[1])
-	if !ok || !cipher.Algorithm.Equal(oidAES256CBC) {
-		return false
+	encryption, ok := algorithm(params[1])
+	if !ok || !encryption.Algorithm.Equal(oidAES256CBC) {
+		return encryptedKey{}, false
 	}
-	var iv []byte
-	rest, err = asn1.Unmarshal(cipher.Parameters.FullBytes, &iv)
-	return err == nil && len(rest) == 0 && len(iv) == 16
+	rest, err = asn1.Unmarshal(encryption.Parameters.FullBytes, &key.iv)
+	if err != nil || len(rest) != 0 || len(key.iv) != 16 {
+		return encryptedKey{}, false
+	}
+	return key, true
 }
 
 func withInputKey(input, password []byte, use func(any, keymatch.Encoding) error) error {
-	der, encoding, encrypted, err := encryptedDER(input)
+	locked, encoding, encrypted, err := encryptedDER(input)
 	if err != nil {
 		return ErrInvalid
 	}
@@ -141,10 +178,7 @@ func withInputKey(input, password []byte, use func(any, keymatch.Encoding) error
 		if len(password) != 0 {
 			return ErrInvalid
 		}
-		return keymatch.WithPrivateKey(input, use)
-	}
-	if der != nil && &der[0] != &input[0] {
-		defer clear(der)
+		return sized(keymatch.WithPrivateKey(input, use))
 	}
 	if len(password) == 0 {
 		return ErrInputPasswordRequired
@@ -152,10 +186,21 @@ func withInputKey(input, password []byte, use func(any, keymatch.Encoding) error
 	if len(password) > 256 {
 		return ErrInvalid
 	}
-	key, err := pkcs8.ParsePKCS8PrivateKey(der, password)
+	der, err := locked.open(password)
 	if err != nil {
-		// validEncryptedProfile accepted the protection above, so what is
-		// left to fail is the password.
+		return err
+	}
+	defer clear(der)
+	// With a wrong password the padding is still right about once in 256
+	// tries, so contents that are no key mean a wrong password too.
+	switch err := keymatch.CheckPKCS8Size(der); {
+	case errors.Is(err, keymatch.ErrPrivateKeyResourceLimit):
+		return ErrInputKeyTooLarge
+	case err != nil:
+		return ErrInputPasswordWrong
+	}
+	key, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
 		return ErrInputPasswordWrong
 	}
 	defer keymatch.ClearParsedKey(key)
@@ -165,7 +210,15 @@ func withInputKey(input, password []byte, use func(any, keymatch.Encoding) error
 		return ErrInvalid
 	}
 	defer clear(plain)
-	return keymatch.WithPrivateKey(plain, func(validated any, _ keymatch.Encoding) error { return use(validated, encoding) })
+	return sized(keymatch.WithPrivateKey(plain, func(validated any, _ keymatch.Encoding) error { return use(validated, encoding) }))
+}
+
+// sized names a key refused for its size in this package's words.
+func sized(err error) error {
+	if errors.Is(err, keymatch.ErrPrivateKeyResourceLimit) {
+		return ErrInputKeyTooLarge
+	}
+	return err
 }
 
 // WithInputKey lends one strictly validated private key to an internal

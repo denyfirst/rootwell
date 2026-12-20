@@ -6,10 +6,12 @@ import (
 	"errors"
 	"syscall/js"
 
+	"github.com/denyfirst/rootwell/internal/browserchain"
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
 	"github.com/denyfirst/rootwell/internal/fileformat"
 	"github.com/denyfirst/rootwell/internal/limits"
 	"github.com/denyfirst/rootwell/internal/pfxinspect"
+	"github.com/denyfirst/rootwell/internal/signaturecost"
 )
 
 const fileSchema = "rootwell.browser.file.v1"
@@ -31,6 +33,12 @@ func fileCode(err error) string {
 		return "damaged-certificate"
 	case errors.Is(err, fileformat.ErrKeyTooLarge):
 		return "key-too-large"
+	case errors.Is(err, fileformat.ErrTooManyValues):
+		return "certificate-value-limit"
+	case errors.Is(err, fileformat.ErrPrivateKeyTooLarge), errors.Is(err, browserprivateconvert.ErrInputKeyTooLarge):
+		return "private-key-too-large"
+	case errors.Is(err, signaturecost.ErrTooMuch):
+		return browserchain.ErrorTooMuch
 	case errors.Is(err, fileformat.ErrSeveralKeys):
 		return "several-keys"
 	case errors.Is(err, fileformat.ErrTooManyCertificates):
@@ -147,6 +155,9 @@ func unlockKey(_ js.Value, arguments []js.Value) (response any) {
 
 // pfxCode names a PFX refusal for the pages.
 func pfxCode(err error, fallback string) string {
+	if errors.Is(err, signaturecost.ErrTooMuch) {
+		return "pfx-" + browserchain.ErrorTooMuch
+	}
 	switch pfxinspect.Code(err) {
 	case "wrong-password":
 		return "pfx-wrong-password"
@@ -154,6 +165,8 @@ func pfxCode(err error, fallback string) string {
 		return "pfx-not-pfx"
 	case "no-integrity":
 		return "pfx-no-integrity"
+	case "key-too-large":
+		return "pfx-key-too-large"
 	case "unsupported":
 		return "pfx-unsupported"
 	case "contents":

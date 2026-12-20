@@ -334,7 +334,12 @@
     return box;
   }
 
-  function keptRow(report, records) {
+  // Browsers refuse a certificate before it starts and after it ends, so one
+  // kept here is never recommended for the server outside its dates.
+  function keptRow(report, records, now) {
+    const waits = (record) => Date.parse(record.not_before) > now;
+    const ended = (record) => Date.parse(record.not_after) <= now;
+    const last = (list) => list.sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
     const leaf = report.presented.find((c) => c.role === "leaf");
     if (!leaf) return null;
     const sent = plainFingerprint(leaf.fingerprint);
@@ -342,12 +347,27 @@
     if (same && !same.replaced_by) return keptNotice("good", "This is the certificate you keep in Rootwell.", keptLink(same, "See it in Certificates"));
     if (same) {
       const newer = records.find((r) => plainFingerprint(r.fingerprint) === plainFingerprint(same.replaced_by));
+      if (newer && waits(newer)) {
+        return keptNotice("info", `The site still sends a certificate you have replaced. Browsers accept the newer one from ${shortDate(newer.not_before)}: put it on the server then.`, keptLink(newer, "See the newer one"));
+      }
+      if (newer && ended(newer)) {
+        return keptNotice("weak", "The site still sends a certificate you have replaced, and the newer one has ended too. Renew it, then put it on the server.", keptLink(newer, "See the newer one"));
+      }
       return keptNotice("weak", "The site still sends a certificate you have replaced. Put the newer one on the server.", keptLink(newer || same, newer ? "See the newer one" : "See it in Certificates"));
     }
-    const kept = records.filter((r) => !r.replaced_by && covers(r, report.hostname))
-      .sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
+    const named = records.filter((r) => !r.replaced_by && covers(r, report.hostname));
+    const later = named.filter((r) => Date.parse(r.not_after) > Date.parse(leaf.not_after));
+    const usable = last(later.filter((r) => !waits(r) && !ended(r)));
+    const waiting = last(later.filter(waits));
+    const kept = usable || waiting || last(named);
     if (!kept) return el("p", "meta", "You keep no certificate for this name in Rootwell.");
-    if (Date.parse(kept.not_after) > Date.parse(leaf.not_after)) {
+    if (kept === waiting) {
+      return keptNotice("info", `The site does not send the certificate you keep for this name. Browsers accept yours from ${shortDate(kept.not_before)}: put it on the server then.`, keptLink(kept, "See yours"));
+    }
+    if (later.includes(kept) && ended(kept)) {
+      return keptNotice("weak", "The site sends a different certificate from the one you keep for this name, and both have ended. Renew yours, then put it on the server.", keptLink(kept, "See yours"));
+    }
+    if (later.includes(kept)) {
       return keptNotice("weak", `The site does not send the certificate you keep for this name. Yours ends ${shortDate(kept.not_after)}, later than the one the site sends: put yours on the server.`, keptLink(kept, "See yours"));
     }
     return keptNotice("info", `The site sends a different certificate from the one you keep for this name, and it ends later than yours (${shortDate(kept.not_after)}). If it is yours, add it in Certificates so Rootwell watches it.`, keptLink(kept, "See the one you keep"));
@@ -376,7 +396,7 @@
     result.hidden = false;
     result.classList.add("result-enter");
     void loadKept().then((records) => {
-      const row = records && turn === shown ? keptRow(report, records) : null;
+      const row = records && turn === shown ? keptRow(report, records, now) : null;
       if (!row) return;
       kept.replaceChildren(row);
       kept.hidden = false;

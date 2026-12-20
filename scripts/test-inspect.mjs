@@ -307,6 +307,25 @@ assert.match((await checkKey(file("old.key", "old_key"))).text(), /This key is p
 assert.match((await checkKey(file("old.key", "old_key"), "not-the-key-password")).text(), /That password does not open the key\./);
 assert.match((await checkKey(file("old.key", "old_key"), fixture.key_password)).text(), /This key belongs to the certificate\./);
 assert.match((await checkKey(file("locked.key", "locked_key"), "not-the-key-password")).text(), /That password does not open the key\./);
+// A key too large is named, however it is locked, so nobody looks for another
+// password.
+for (const [name, password] of [["private_large", ""], ["locked_large", fixture.key_password], ["old_large", fixture.key_password]]) {
+  assert.equal((await checkKey(file("big.key", name), password)).text(), "This key is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.", name);
+}
+
+// A certificate with too many names, and certificates that take too long to
+// check together, are named as that, and nothing is shown.
+for (const [name, message] of [
+  ["many_names", "big.pem holds a certificate that lists more than 4,096 names and other entries, the most Rootwell reads."],
+  ["large_key", "big.pem holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads."],
+  ["tangled", "These certificates take too long to check together. Choose fewer of them at a time."],
+]) {
+  again();
+  await drop(file("big.pem", name));
+  assert.equal($("inspect-error").textContent, message);
+  assert.equal($("inspect-result").hidden, true);
+  assert.equal($("key-card").hidden, true);
+}
 
 // Dropping files again while some are read stops the first read, and its end
 // shows no error over the new files (ADR 0106).

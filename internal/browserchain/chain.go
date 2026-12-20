@@ -11,12 +11,16 @@ import (
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/limits"
 	"github.com/denyfirst/rootwell/internal/publicbundle"
+	"github.com/denyfirst/rootwell/internal/signaturecost"
 )
 
 const SchemaVersion = "rootwell.browser.chain.v1"
 const maxFiles = 8
 const maxResponseBytes = 64 << 10
-const maxSignatureChecks = 256
+
+// ErrorTooMuch is the code for certificates that ask for more signature
+// checking than one set may; pages word it.
+const ErrorTooMuch = "too-much-checking"
 
 type Certificate struct {
 	SHA256     string `json:"sha256"`
@@ -86,9 +90,9 @@ func Process(inputs [][]byte) string {
 		}
 	}
 	result := Result{Verification: "not-performed", TrustAnchor: "not-selected"}
-	links, ok := Links(parsed)
-	if !ok {
-		return failure("invalid-public-collection")
+	links, err := Links(parsed)
+	if err != nil {
+		return failure(ErrorTooMuch)
 	}
 	for index, link := range links {
 		result.Certificates = append(result.Certificates, Certificate{SHA256: fingerprints[index], Parents: link.Parents, SelfSigned: link.SelfSigned})
@@ -109,20 +113,19 @@ type Link struct {
 
 // Links finds every signed issuer relationship among certificates. A name
 // that matches is not enough: the issuer must be a certificate authority
-// whose key verifies the signature. It checks at most 256 signatures, and
-// refuses a collection that needs more.
-func Links(certificates []*x509.Certificate) ([]Link, bool) {
+// whose key verifies the signature. A collection that asks for more checking
+// than signaturecost.Limit is refused with signaturecost.ErrTooMuch.
+func Links(certificates []*x509.Certificate) ([]Link, error) {
 	links := make([]Link, len(certificates))
-	signatureChecks := 0
+	var budget signaturecost.Budget
 	for childIndex, child := range certificates {
 		links[childIndex].Parents = []int{}
 		for parentIndex, parent := range certificates {
 			if !parent.BasicConstraintsValid || !parent.IsCA || !bytes.Equal(child.RawIssuer, parent.RawSubject) {
 				continue
 			}
-			signatureChecks++
-			if signatureChecks > maxSignatureChecks {
-				return nil, false
+			if !budget.Spend(child, parent) {
+				return nil, signaturecost.ErrTooMuch
 			}
 			if err := child.CheckSignatureFrom(parent); err != nil {
 				continue
@@ -134,7 +137,7 @@ func Links(certificates []*x509.Certificate) ([]Link, bool) {
 			}
 		}
 	}
-	return links, true
+	return links, nil
 }
 
 // FailureResponse covers rejected bridge arguments without reflecting input.

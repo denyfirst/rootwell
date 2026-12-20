@@ -532,7 +532,8 @@ func TestPFXImportPreparationHasNoNetworkOrCustodyAuthority(t *testing.T) {
 		if !ok {
 			return true
 		}
-		if id.Name == "certificatepair" && s.Sel.Name != "PrepareBundle" && s.Sel.Name != "PublicPEM" {
+		// ErrTooMuch only names a refusal.
+		if id.Name == "certificatepair" && s.Sel.Name != "PrepareBundle" && s.Sel.Name != "PublicPEM" && s.Sel.Name != "ErrTooMuch" {
 			t.Error("PFX preparation gained extra material authority", s.Sel.Name)
 		}
 		if id.Name == "pfxkeyexport" && s.Sel.Name != "Export" {

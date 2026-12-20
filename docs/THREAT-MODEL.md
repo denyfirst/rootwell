@@ -252,8 +252,11 @@ headers, trailing bytes or fields, unsupported algorithms, malformed keys, and
 encrypted keys fail closed.
 
 Certificate reads retain the 16 MiB public-object limit. Private-key reads are
-limited to 64 KiB and accepted RSA arithmetic is capped at 8,192 bits, the
-limit on every RSA key Rootwell reads, a certificate's included (ADR 0098). The
+limited to 64 KiB. Every number of an RSA private key is measured before
+anything calculates with it, and one over 8,192 bits refuses the key: the limit
+on every RSA key Rootwell reads, a certificate's included (ADR 0098, ADR 0113).
+The names, uses and extensions of a certificate are limited to 4,096, counted
+before it is read. The
 comparison canonicalizes both public keys as SubjectPublicKeyInfo and uses a
 constant-time comparison. A mismatch is a completed negative verdict: it is
 printed as `match: false` and returns exit code 1. A match proves only that the

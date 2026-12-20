@@ -49,7 +49,7 @@ func Prepare(certificate, keyInput, password []byte, owner, location string) (pu
 	})
 	if err != nil {
 		clear(canonical)
-		if errors.Is(err, browserprivateconvert.ErrInputPasswordRequired) || errors.Is(err, browserprivateconvert.ErrInputPasswordWrong) {
+		if browserprivateconvert.InputRefusal(err) {
 			return publicinventory.Record{}, nil, err
 		}
 		return publicinventory.Record{}, nil, ErrInvalid
