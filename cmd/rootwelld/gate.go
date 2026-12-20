@@ -61,7 +61,7 @@ type gate struct {
 	alertSite    func(string) string
 	// notify tells a watched change through the alert channels: the alert
 	// service's Notify, which tests replace.
-	notify func(ctx context.Context, subject, text string) error
+	notify func(ctx context.Context, subject, text string) (told bool, err error)
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -106,11 +107,13 @@ func dayOf(value string) string {
 	return t.UTC().Format("2 Jan 2006")
 }
 
-// watchMessage says what changed on a watched website, with a link to check
-// it again. It holds only the target the person entered, dates, and sentences
-// of Rootwell's own: nothing the server wrote (ADR 0100).
+// watchMessage says what changed on a watched website, every problem not told
+// yet, and a link to check it again. It holds only the target the person
+// entered, dates, and sentences of Rootwell's own: nothing the server wrote
+// (ADR 0100).
 func watchMessage(c watchstore.Change, link func(string) string) (string, string) {
 	site := c.Site
+	problems := strings.Join(c.Problems, " ")
 	var subject string
 	var b strings.Builder
 	switch {
@@ -125,16 +128,16 @@ func watchMessage(c watchstore.Change, link func(string) string) (string, string
 			b.WriteString(" The one it served before ended " + before + ".")
 		}
 		b.WriteString("\n")
-		if c.NewProblem && site.Problem != "" {
-			b.WriteString("It also has a problem: " + site.Problem + "\n")
+		switch len(c.Problems) {
+		case 0:
+		case 1:
+			b.WriteString("It also has a problem: " + problems + "\n")
+		default:
+			fmt.Fprintf(&b, "It also has %d problems: %s\n", len(c.Problems), problems)
 		}
 	default:
 		subject = "Rootwell: " + site.Target + " has a problem"
-		problem := site.Problem
-		if problem == "" {
-			problem = "The check did not pass."
-		}
-		b.WriteString(problem + "\n")
+		b.WriteString(problems + "\n")
 	}
 	if to := link(site.Target); to != "" {
 		b.WriteString(to + "\n")

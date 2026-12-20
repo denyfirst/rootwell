@@ -39,7 +39,10 @@ checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
   With every message within Telegram's limit, a 400 answer is about the chat,
   as the page says.
 - A subject is cut at 250 characters. When it is encoded, it is folded
-  between its encoded words, so no line is longer than 78 octets.
+  between its encoded words, so no line of it is longer than 76 octets
+  (corrected by
+  [ADR 0114](0114-an-alert-names-each-problem-once-and-means-what-it-shows.md);
+  the first line was up to 81).
 - While a watched check waits for the slot, a person does not take two turns
   in a row: people and watched checks take turns, and neither starves the
   other. With nobody waiting, a person's checks are only five seconds apart,

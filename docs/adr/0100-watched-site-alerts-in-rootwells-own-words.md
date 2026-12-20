@@ -6,6 +6,10 @@ Accepted on 17 December 2026, for three findings of the independent review of
 16 December. It amends what a watched website keeps and how a change is told
 ([ADR 0093](0093-watched-websites.md)), and how Website check reads a
 handshake that does not finish ([ADR 0084](0084-website-chain-diagnostics.md)).
+Amended on 20 December 2026 by
+[ADR 0114](0114-an-alert-names-each-problem-once-and-means-what-it-shows.md):
+every problem is told, not only a change of the verdict, and the two
+sentences on a change that does not last and on TLS 1.2 are corrected here.
 
 ## Context
 
@@ -27,25 +31,28 @@ handshake that does not finish ([ADR 0084](0084-website-chain-diagnostics.md)).
 ## Decision
 
 - A watched site keeps the verdict, the first problem as a sentence of
-  Rootwell's own chosen by the finding's code, and the served certificate's
-  fingerprint and end. No name is kept. A record an older version wrote with
-  one still opens, and the name is dropped when it is next written. A test
-  lists every finding that changes a verdict, in the chain report and in the
-  probe, and requires a sentence for each.
+  Rootwell's own chosen by the finding's code, the code of every problem, and
+  the served certificate's fingerprint and end. No name is kept. A record an
+  older version wrote with one still opens, and the name is dropped when it is
+  next written. A test lists every finding that changes a verdict, in the
+  chain report and in the probe, and requires a sentence for each.
 - An alert about a watched site holds the target the person entered, dates,
   Rootwell's sentences and the link to Website check. It says the site "now
   serves another certificate" and when the one before ended.
 - A change counts as told only when a channel delivered it, or when no
   channel is set up. `Notify` says when channels are set up and none
   delivered; the change is then said again at the site's next check, six
-  hours later, until one delivers it.
+  hours later, until one delivers it. A change that is gone by the next check
+  is not said again: only the alert log has it.
 - A line of a message holds no control, format, line or paragraph separator
   character.
 - A handshake that did not finish is never verified. Its finding needs
-  attention and says the server stopped before it proved it holds the
-  certificate's key. A server that asks for a client certificate over
-  TLS 1.2 stops at the same point, so it is shown the same way; over TLS 1.3
-  the server proves its key before it asks, and stays verified.
+  attention and says Rootwell could not confirm that the server holds the
+  certificate's key. A server that requires a client certificate over TLS 1.2
+  has proved its key when it refuses Rootwell, but it refuses before the
+  handshake is done, and Rootwell sees only that, so it is shown the same way.
+  Over TLS 1.3 the handshake is done before the server can refuse, and it
+  stays verified.
 
 ## Consequences
 
@@ -53,8 +60,8 @@ handshake that does not finish ([ADR 0084](0084-website-chain-diagnostics.md)).
   Website check, one link away, shows the chain.
 - While every channel is down, a change is said once per check, every six
   hours, and each try is in the alert log.
-- A website that asks visitors for a client certificate over TLS 1.2 needs
-  attention, since Rootwell cannot see it prove its key.
+- A website that requires a client certificate over TLS 1.2 needs attention,
+  since Rootwell cannot see that it proved its key.
 
 ## Rejected alternatives
 

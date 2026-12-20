@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/accountstore"
+	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/loglimit"
 	"github.com/denyfirst/rootwell/internal/servingstore"
 	"github.com/denyfirst/rootwell/internal/vault"
@@ -430,18 +431,30 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 			// Watched websites first, so their news goes out this hour.
 			watch, stop := context.WithTimeout(context.Background(), 30*time.Minute)
 			if err := gate.checkWatched(watch); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-				fmt.Fprintln(os.Stderr, "the watched websites could not be checked; Rootwell tries again in an hour")
+				fmt.Fprintln(os.Stderr, alertTrouble(err, "a watched website could not be checked, or an alert about it not sent"))
 			}
 			stop()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			if err := gate.alerts.Run(ctx); err != nil {
-				fmt.Fprintln(os.Stderr, "the alert settings could not be read; Rootwell tries again in an hour")
+				fmt.Fprintln(os.Stderr, alertTrouble(err, "the alerts could not be prepared"))
 			}
 			cancel()
 			time.Sleep(time.Hour)
 		}
 	}()
 	return serveUntil(server, listeners, stop, os.Stdout)
+}
+
+// alertTrouble says on the daemon's log what kept a run of watched checks or
+// alerts from ending well; otherwise is for what it does not know.
+func alertTrouble(err error, otherwise string) string {
+	switch {
+	case errors.Is(err, alerts.ErrNotRecorded):
+		return "an alert was sent, but the vault could not record it; check that its disk is not full"
+	case errors.Is(err, alerts.ErrUnavailable):
+		return "the alert settings could not be read; Rootwell tries again in an hour"
+	}
+	return otherwise + "; Rootwell tries again in an hour"
 }
 
 // stopGrace is how long requests under way may finish once a stop signal

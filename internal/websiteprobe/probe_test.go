@@ -412,9 +412,10 @@ func TestIncompleteHandshakeStillShowsCertificatesAndRepeatsAreNamed(t *testing.
 		code   string
 		state  string
 	}{
-		// In TLS 1.2 the server asks for a client certificate before the
-		// handshake finishes, so Rootwell cannot tell this from a server
-		// without the key: attention, never verified (ADR 0100).
+		// In TLS 1.2 a server refuses a missing client certificate before
+		// the handshake finishes. It has proved its key by then, but Rootwell
+		// sees only a handshake that failed, as from a server without the
+		// key: attention, never verified (ADR 0100).
 		{"client certificate required", &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAnyClientCert}, "handshake-incomplete", "attention"},
 		{"certificate sent twice", &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{repeated}}, "repeated", "attention"},
 	} {
@@ -432,9 +433,9 @@ func TestIncompleteHandshakeStillShowsCertificatesAndRepeatsAreNamed(t *testing.
 }
 
 // A server that sends a copy of someone's public chain, but not with its key,
-// stops before the handshake finishes. It is never verified, whatever chain it
-// sent; a server that proves its key and then asks for a client certificate,
-// as TLS 1.3 does, still is.
+// cannot finish the handshake. It is never verified, whatever chain it sent;
+// a server that refuses a missing client certificate only once the handshake
+// is done, as over TLS 1.3, still is.
 func TestAServerThatCannotProveItsKeyIsNeverVerified(t *testing.T) {
 	certificate, roots := tlsFixture(t)
 	_, otherKey, err := ed25519.GenerateKey(rand.Reader)

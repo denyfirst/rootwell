@@ -46,9 +46,10 @@ type Site struct {
 	// State is the last verdict: "verified", "attention", "failed" (the
 	// chain or the name is wrong) or "unreachable"; "" before the first check.
 	State string `json:"state,omitempty"`
-	// Problem says, in one sentence of Rootwell's own, what is wrong; ""
-	// when nothing is.
-	Problem string `json:"problem,omitempty"`
+	// Problem says, in one sentence of Rootwell's own, what is wrong first;
+	// "" when nothing is. Codes name every problem the last check found.
+	Problem string   `json:"problem,omitempty"`
+	Codes   []string `json:"codes,omitempty"`
 	// Leaf is the fingerprint of the certificate the site served and its
 	// end; Since is when the site began to serve it, and PreviousEnd is the
 	// end of the one it served before. Nothing the server wrote, such as a
@@ -57,8 +58,9 @@ type Site struct {
 	NotAfter    string `json:"not_after,omitempty"`
 	Since       string `json:"since,omitempty"`
 	PreviousEnd string `json:"previous_end,omitempty"`
-	// Told is what the last alert that was delivered was about, so one
-	// change is told once, and told again until it arrives.
+	// Told is what the person was last told of, or had nothing new to hear
+	// of, so one change is told once, and again while it lasts until it
+	// arrives.
 	Told string `json:"told,omitempty"`
 }
 
@@ -69,11 +71,18 @@ type record struct {
 	ServedName string `json:"leaf_name,omitempty"`
 }
 
-// Result is what one check found. A site that could not be reached has an
-// empty Leaf.
+// Problem is one thing wrong with a site: its code, which says whether it was
+// told before, and a sentence of Rootwell's own.
+type Problem struct {
+	Code string
+	Text string
+}
+
+// Result is what one check found, its problems the most important first. A
+// site that could not be reached has an empty Leaf.
 type Result struct {
 	State    string
-	Problem  string
+	Problems []Problem
 	Leaf     string
 	NotAfter string
 }
@@ -85,8 +94,9 @@ type Change struct {
 	// one last told; PreviousEnd names the end of the one it served before.
 	NewCertificate bool
 	PreviousEnd    string
-	// NewProblem says the site has a problem not told yet.
-	NewProblem bool
+	// Problems are the sentences of the problems not told yet, the most
+	// important first.
+	Problems []string
 	// Key is what Told marks once the change was delivered.
 	Key string
 }
@@ -222,11 +232,12 @@ func (s *Store) Due(now time.Time) ([]Site, error) {
 }
 
 // Record keeps what one check found and says what changed since the last
-// change that was told: another certificate, or a problem. A change stays
-// untold until Told marks it, so a change no channel delivered is said again
-// at the next check; once told, a site that stays broken, or keeps serving
-// the new certificate, says nothing more. A site removed meanwhile is left
-// removed.
+// change that was told: another certificate, or a problem not told yet, even
+// on a site that had another one before (ADR 0114). A change stays untold
+// until Told marks it, so a change no channel delivered is said again at the
+// next check that still finds it; one that is gone by then is not said. Once
+// told, a site that stays broken, or keeps serving the new certificate, says
+// nothing more. A site removed meanwhile is left removed.
 func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) {
 	var change *Change
 	err := s.v.Update(func(t *vault.Tx) error {
@@ -243,7 +254,18 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 		first := site.CheckedAt == ""
 		at := now.UTC().Format(time.RFC3339)
 		next := site
-		next.CheckedAt, next.State, next.Problem = at, r.State, r.Problem
+		problems := r.Problems
+		if len(problems) == 0 && r.State != "verified" {
+			// A check that did not pass is never silent, whatever it named.
+			problems = []Problem{{Code: r.State, Text: "The check did not pass."}}
+		}
+		next.CheckedAt, next.State, next.Problem, next.Codes = at, r.State, "", nil
+		for _, p := range problems {
+			if next.Problem == "" {
+				next.Problem = p.Text
+			}
+			next.Codes = append(next.Codes, p.Code)
+		}
 		if r.Leaf != "" {
 			if r.Leaf != site.Leaf {
 				next.Since, next.PreviousEnd = at, site.NotAfter
@@ -256,14 +278,20 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 			next.Told = key
 			return s.put(t, next)
 		}
-		toldLeaf, _, _ := strings.Cut(site.Told, "|")
+		toldLeaf, toldCodes := toldBefore(site.Told)
 		c := Change{Key: key, PreviousEnd: next.PreviousEnd}
 		c.NewCertificate = toldLeaf != "" && next.Leaf != toldLeaf
-		c.NewProblem = r.State != "verified" && key != site.Told
-		if c.NewCertificate || c.NewProblem {
+		for _, p := range problems {
+			if c.NewCertificate || !slices.Contains(toldCodes, p.Code) {
+				c.Problems = append(c.Problems, p.Text)
+			}
+		}
+		if c.NewCertificate || len(c.Problems) > 0 {
 			c.Site = next
 			change = &c
-		} else if r.State == "verified" {
+		} else {
+			// Nothing new. A problem that is gone is forgotten here, so it is
+			// told again if it comes back.
 			next.Told = key
 		}
 		return s.put(t, next)
@@ -296,5 +324,16 @@ func (s *Store) Told(target, key string) error {
 }
 
 // told is what an alert about a site's last check is about: the certificate
-// it served and its verdict.
-func told(site Site) string { return site.Leaf + "|" + site.State }
+// it served, its verdict and every problem it had.
+func told(site Site) string {
+	return site.Leaf + "|" + site.State + "|" + strings.Join(site.Codes, ",")
+}
+
+// toldBefore reads the certificate and the problems back from told. A value
+// an older version kept has no problems, so a site that has one is told once
+// more.
+func toldBefore(value string) (leaf string, codes []string) {
+	leaf, rest, _ := strings.Cut(value, "|")
+	_, named, _ := strings.Cut(rest, "|")
+	return leaf, strings.Split(named, ",")
+}

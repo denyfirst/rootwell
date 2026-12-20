@@ -14,9 +14,10 @@ import (
 // ErrNoChannel says no channel is set up, or not the one asked for.
 var ErrNoChannel = errors.New("no alert channel is set up")
 
-// ErrNotDelivered says channels are set up but none delivered a message; the
-// log says why. The caller says it again later (ADR 0100).
-var ErrNotDelivered = errors.New("no alert channel delivered the message")
+// ErrNotRecorded says a message went out, but the vault could not keep that it
+// did: its disk is full, or what it kept about past alerts is damaged. The
+// message is not sent again for that (ADR 0114).
+var ErrNotRecorded = errors.New("the alert was sent, but could not be recorded")
 
 // Service decides what is due and sends it on every channel set up. One send
 // runs at a time.
@@ -34,6 +35,10 @@ type Service struct {
 	email    emailSender
 	telegram telegramSender
 	mu       sync.Mutex
+	// unsaved is what Run delivered but could not record, so a vault that
+	// takes no writes does not repeat an alert every hour. It is nil once the
+	// vault has it.
+	unsaved Sent
 }
 
 // NewService sends through the real networks.
@@ -44,7 +49,9 @@ func NewService(store *Store, certificates func() ([]Certificate, error), roots 
 
 // Run sends what is due now. It records a step as sent when at least one
 // channel delivered it, so a channel that is down does not repeat the other
-// one's messages; when none delivered, the next run tries again.
+// one's messages; when none delivered, the next run tries again. A step that
+// was delivered but could not be recorded is remembered here, and recorded by
+// a later run.
 func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,47 +72,56 @@ func (s *Service) Run(ctx context.Context) error {
 		return err
 	}
 	now := s.now()
-	due := Due(listed, state.Sent, now)
-	if len(due) == 0 {
-		return s.store.record(Remember(state.Sent, nil, listed), nil)
+	sent := state.Sent
+	if s.unsaved != nil {
+		sent = s.unsaved
 	}
-	subject, text := s.compose(due)
-	entry := s.deliver(ctx, email, telegram, subject, text, now)
-	delivered := false
-	for _, result := range entry.Results {
-		delivered = delivered || result == ""
+	due := Due(listed, sent, now)
+	var entry *Entry
+	if len(due) > 0 {
+		subject, text := s.compose(due)
+		tried := s.deliver(ctx, email, telegram, subject, text, now)
+		entry = &tried
+		if !tried.delivered() {
+			due = nil
+		}
 	}
-	if !delivered {
-		return s.store.record(nil, &entry)
+	sent = Remember(sent, due, listed)
+	if err := s.store.record(sent, entry); err != nil {
+		if len(due) == 0 {
+			return err
+		}
+		s.unsaved = sent
+		return ErrNotRecorded
 	}
-	return s.store.record(Remember(state.Sent, due, listed), &entry)
+	s.unsaved = nil
+	return nil
 }
 
 // Notify sends one message about something other than a certificate's end,
-// such as a watched website, on every channel set up, and logs it. With no
-// channel set up it sends nothing. When channels are set up and none
-// delivered, it says ErrNotDelivered.
-func (s *Service) Notify(ctx context.Context, subject, text string) error {
+// such as a watched website, on every channel set up, and logs it. told says
+// nobody is left to tell: a channel delivered it, or none is set up. When it
+// is false, the caller says it again later (ADR 0100). An error never takes
+// back what was told: a message that went out but could not be logged is told,
+// with ErrNotRecorded.
+func (s *Service) Notify(ctx context.Context, subject, text string) (told bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	email, telegram, err := s.store.channels()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if email == nil && telegram == nil {
-		return nil
+		return true, nil
 	}
 	defer forget(email, telegram)
 	entry := s.deliver(ctx, email, telegram, plain(subject), text, s.now())
-	if err := s.store.record(nil, &entry); err != nil {
-		return err
+	told = entry.delivered()
+	err = s.store.record(nil, &entry)
+	if err != nil && told {
+		err = ErrNotRecorded
 	}
-	for _, result := range entry.Results {
-		if result == "" {
-			return nil
-		}
-	}
-	return ErrNotDelivered
+	return told, err
 }
 
 // Test sends a short message on one channel now, and says how it went.
@@ -133,11 +149,12 @@ func (s *Service) Test(ctx context.Context, channel string) error {
 	text := "This is a test from Rootwell. Alerts about certificates come here, 30, 14 and 7 days before one ends, and on the day it ends."
 	entry := s.deliver(ctx, email, telegram, subject, text, now)
 	entry.Test = true
-	if err := s.store.record(nil, &entry); err != nil {
-		return err
-	}
+	recorded := s.store.record(nil, &entry)
 	if result := entry.Results[channel]; result != "" {
 		return errors.New(result)
+	}
+	if recorded != nil {
+		return errors.New(Explain(ErrNotRecorded))
 	}
 	return nil
 }
@@ -187,8 +204,11 @@ func what(a Alert) string {
 }
 
 // plain makes text from a certificate safe for one line of a message: no
-// control, format, line or paragraph separator characters, and at most 200
-// characters.
+// control, format, line or paragraph separator characters, no "=?", and at
+// most 200 characters. "=?" starts an encoded word (RFC 2047): a mail reader
+// shows what such a word decodes to, not what the certificate says.
+// subjectLine encodes it, but a mail filter that decodes a subject and writes
+// it again, as one that adds "[External]" does, could leave it bare.
 func plain(text string) string {
 	out := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
@@ -196,6 +216,7 @@ func plain(text string) string {
 		}
 		return r
 	}, text)
+	out = strings.ReplaceAll(out, "=?", "= ?")
 	if runes := []rune(out); len(runes) > 200 {
 		out = string(runes[:200]) + "…"
 	}

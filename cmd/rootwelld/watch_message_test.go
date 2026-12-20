@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"os"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 	"github.com/denyfirst/rootwell/internal/websitechain"
 )
@@ -55,18 +57,71 @@ func TestAWatchedSiteAlertHoldsOnlyRootwellsOwnWords(t *testing.T) {
 		t.Fatalf("the fixture no longer quotes the server's names: %+v", report.Findings)
 	}
 	result := watchResult(report)
-	if !slices.Contains(watchProblemSentences(), result.Problem) {
-		t.Fatalf("the problem is not Rootwell's own: %q", result.Problem)
+	var problems []string
+	for _, problem := range result.Problems {
+		if !slices.Contains(watchProblemSentences(), problem.Text) {
+			t.Fatalf("the problem is not Rootwell's own: %q", problem.Text)
+		}
+		problems = append(problems, problem.Text)
 	}
-	site := watchstore.Site{Target: "shop.example.com", State: result.State, Problem: result.Problem, Leaf: result.Leaf, NotAfter: result.NotAfter}
-	subject, text := watchMessage(watchstore.Change{Site: site, NewCertificate: true, NewProblem: true}, siteLink("rootwell.example.com"))
+	// The name, the root and the end: each problem is kept once.
+	if len(problems) != 3 {
+		t.Fatalf("the problems: %q", problems)
+	}
+	site := watchstore.Site{Target: "shop.example.com", State: result.State, Problem: problems[0], Leaf: result.Leaf, NotAfter: result.NotAfter}
+	subject, text := watchMessage(watchstore.Change{Site: site, NewCertificate: true, Problems: problems}, siteLink("rootwell.example.com"))
 	for _, part := range []string{subject, text} {
 		if strings.Contains(part, "rootwell-login.example") || strings.Contains(part, "alerts stop") || strings.ContainsRune(part, 0x2028) {
 			t.Fatalf("the server's words reached the alert:\n%s\n%s", subject, text)
 		}
 	}
-	if !strings.Contains(text, "shop.example.com now serves another certificate, until ") || !strings.Contains(text, "It also has a problem: "+result.Problem) {
+	if !strings.Contains(text, "shop.example.com now serves another certificate, until ") || !strings.Contains(text, "It also has 3 problems: "+strings.Join(problems, " ")+"\n") {
 		t.Fatalf("the alert:\n%s\n%s", subject, text)
+	}
+}
+
+// A copy of a site's chain, sent by a server without its key, is named before
+// what is wrong with the chain itself, and after what failed; each problem is
+// kept once (ADR 0114).
+func TestTheMostImportantProblemOfAWatchedSiteComesFirst(t *testing.T) {
+	finding := func(code, level string) websitechain.Finding {
+		return websitechain.Finding{Code: code, Level: level}
+	}
+	for _, tc := range []struct {
+		findings []websitechain.Finding
+		want     string
+	}{
+		{nil, ""},
+		{[]websitechain.Finding{finding("sent-root", "note")}, ""},
+		{[]websitechain.Finding{finding("expires-soon", "attention"), finding("sent-root", "note"), finding("order", "attention"), finding("handshake-incomplete", "attention")}, "handshake-incomplete expires-soon order"},
+		{[]websitechain.Finding{finding("expires-soon", "attention"), finding("expires-soon", "attention"), finding("hostname", "failed"), finding("handshake-incomplete", "attention"), finding("sha1", "failed")}, "hostname sha1 handshake-incomplete expires-soon"},
+	} {
+		var codes []string
+		for _, problem := range watchResult(websitechain.Report{Findings: tc.findings}).Problems {
+			codes = append(codes, problem.Code)
+			if problem.Text == "" || problem.Text != watchProblems[problem.Code] {
+				t.Errorf("%s says %q", problem.Code, problem.Text)
+			}
+		}
+		if got := strings.Join(codes, " "); got != tc.want {
+			t.Errorf("the problems are %q, want %q", got, tc.want)
+		}
+	}
+}
+
+// What the daemon's log says is what happened.
+func TestAlertTroubleIsNamed(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{alerts.ErrNotRecorded, "an alert was sent, but the vault could not record it; check that its disk is not full"},
+		{alerts.ErrUnavailable, "the alert settings could not be read; Rootwell tries again in an hour"},
+		{errors.New("write /data/rootwell.db: secret detail"), "it stopped; Rootwell tries again in an hour"},
+	} {
+		if got := alertTrouble(tc.err, "it stopped"); got != tc.want {
+			t.Errorf("%v: %q", tc.err, got)
+		}
 	}
 }
 
@@ -83,8 +138,8 @@ func watchProblemSentences() []string {
 func TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence(t *testing.T) {
 	found := map[string]bool{}
 	for file, pattern := range map[string]*regexp.Regexp{
-		"../../internal/websitechain/report.go": regexp.MustCompile(`add\("([a-z-]+)", "(?:failed|attention)"`),
-		"../../internal/websiteprobe/probe.go":  regexp.MustCompile(`Code: "([a-z-]+)", Level: "(?:failed|attention)"`),
+		"../../internal/websitechain/report.go": regexp.MustCompile(`add\("([a-z0-9-]+)", "(?:failed|attention)"`),
+		"../../internal/websiteprobe/probe.go":  regexp.MustCompile(`Code: "([a-z0-9-]+)", Level: "(?:failed|attention)"`),
 	} {
 		source, err := os.ReadFile(file)
 		if err != nil {
@@ -94,7 +149,24 @@ func TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence(t *testing.T) {
 			found[match[1]] = true
 		}
 	}
-	if len(found) < 15 {
+	// Every finding in the two files is counted, whatever its code looks like.
+	for file, mark := range map[string]string{"../../internal/websitechain/report.go": `add("`, "../../internal/websiteprobe/probe.go": `Code: "`} {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(source), "\n") {
+			if !strings.Contains(line, mark) || strings.Contains(line, `"note"`) {
+				continue
+			}
+			_, rest, _ := strings.Cut(line, mark)
+			code, _, _ := strings.Cut(rest, `"`)
+			if !found[code] {
+				t.Errorf("%s: the finding %q was not read", file, code)
+			}
+		}
+	}
+	if len(found) < 19 {
 		t.Fatalf("only %d finding codes were found: %v", len(found), found)
 	}
 	for code := range found {

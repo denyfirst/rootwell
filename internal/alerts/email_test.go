@@ -245,7 +245,7 @@ func TestEmailGoesOnlyOverVerifiedTLS(t *testing.T) {
 		data, commands := f.data, strings.Join(f.commands, "\n")
 		f.mu.Unlock()
 		if !strings.Contains(data, "Subject: =?utf-8?q?Rootwell:_bak=C4=B1.test_ends_in_7_days?=\r\n") ||
-			!strings.Contains(data, "To: ops@rootwell.test, web@rootwell.test\r\n") || !strings.Contains(data, "Auto-Submitted: auto-generated\r\n") ||
+			!strings.Contains(data, "To: ops@rootwell.test,\r\n web@rootwell.test\r\n") || !strings.Contains(data, "Auto-Submitted: auto-generated\r\n") ||
 			!strings.Contains(data, "bak=C4=B1.test ends on 4 Dec 2026.\r\nUsed on: web-1") {
 			t.Fatalf("%s: the message reads\n%s", tc.name, data)
 		}
