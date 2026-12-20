@@ -39,7 +39,7 @@
     return answer;
   }
 
-  const tooMany = "Too many wrong tries. Wait a little, then try again.";
+  const tooMany = "Too many tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
 
   // A code from the phone goes in six boxes (codes.js). Should that script be

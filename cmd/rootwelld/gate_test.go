@@ -444,9 +444,14 @@ func signInFrom(g *gate, source, name, password string) *httptest.ResponseRecord
 
 func TestOnlyFailuresCountPerNameAndPerSource(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
-	// Successes cost nothing.
-	for range 8 {
-		e.passwordStep(t, testPassword)
+	// Complete sign-ins cost nothing.
+	for range nameFailures + 1 {
+		e.signIn(t)
+	}
+	for kind, table := range e.g.limits {
+		if len(table.counts) != 0 || table.rest.count != 0 {
+			t.Fatalf("table %d still counts %d after complete sign-ins", kind, len(table.counts))
+		}
 	}
 	for i := range nameFailures {
 		if w := signInFrom(e.g, "192.0.2.1:1", testName, "not the password at all"); w.Code != http.StatusUnauthorized {
@@ -483,18 +488,49 @@ func TestOnlyFailuresCountPerNameAndPerSource(t *testing.T) {
 	}
 }
 
-func TestAFullFailureTableHoldsNewNamesRatherThanForgetALock(t *testing.T) {
-	e := newTestEnv(t)
-	now := e.clock.now()
-	names := e.g.limits[byName].counts
-	for i := range maxLimitKeys {
-		names[fmt.Sprintf("name:n%d", i)] = &failures{count: nameFailures, last: now, until: now.Add(time.Hour)}
+// A full table forgets no name's count, and counts the names it has no room
+// for together, so none goes uncounted.
+func TestAFullNameTableCountsTheRestTogether(t *testing.T) {
+	clock := &testClock{at: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+	g := bareGate(clock)
+	fillTable(g, byName, failures{count: 1, last: clock.now()})
+	for i := range nameFailures {
+		if _, wait := g.try(nameLimit(fmt.Sprintf("fresh%d", i))); wait != 0 {
+			t.Fatalf("failure %d among the rest waits %v", i, wait)
+		}
 	}
-	if wait := e.g.try(nameLimit("fresh")); wait != 0 {
-		t.Fatalf("the first failure waits %v", wait)
+	for _, name := range []string{"fresh0", "never-tried"} {
+		if wait := waitFor(g, nameLimit(name)); wait != time.Minute {
+			t.Fatalf("%s waits %v", name, wait)
+		}
 	}
-	if len(names) != maxLimitKeys || waitFor(e.g, nameLimit("fresh")) != time.Minute || waitFor(e.g, nameLimit("n1")) <= time.Minute {
-		t.Fatalf("full table: %d entries, wait %v", len(names), waitFor(e.g, nameLimit("fresh")))
+	if wait := waitFor(g, nameLimit("filler1")); wait != 0 || len(g.limits[byName].counts) != maxLimitKeys {
+		t.Fatalf("a name the table holds waits %v; it holds %d", wait, len(g.limits[byName].counts))
+	}
+	// Once the fillers are forgotten there is room. A name that was counted
+	// with the rest keeps their count; an hour after its last failure that is
+	// forgotten too.
+	clock.add(30 * time.Minute)
+	if _, wait := g.try(nameLimit("fresh0")); wait != 0 {
+		t.Fatalf("after the wait: %v", wait)
+	}
+	clock.add(31 * time.Minute)
+	g.try(nameLimit("fresh0"))
+	if f := g.limits[byName].counts[nameLimit("fresh0").key]; f == nil || f.count != nameFailures+2 {
+		t.Fatalf("a name that left the rest starts at %+v", f)
+	}
+	clock.add(forgetFailures + maxWait)
+	g.try(nameLimit("fresh1"))
+	g.try(nameLimit("fresh0"))
+	for _, name := range []string{"fresh0", "fresh1"} {
+		if f := g.limits[byName].counts[nameLimit(name).key]; f == nil || f.count != 1 {
+			t.Fatalf("an hour later %s starts at %+v", name, f)
+		}
+	}
+	fillTable(g, byName, failures{count: 1, last: clock.now()})
+	g.try(nameLimit("late"))
+	if rest := g.limits[byName].rest; rest.count != 1 {
+		t.Fatalf("an hour later the rest start at %+v", rest)
 	}
 }
 

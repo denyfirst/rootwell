@@ -46,7 +46,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func tooMany(w http.ResponseWriter, wait time.Duration) {
 	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-	http.Error(w, "Too many wrong tries. Wait a little, then try again.", http.StatusTooManyRequests)
+	http.Error(w, "Too many tries. Wait a little, then try again.", http.StatusTooManyRequests)
 }
 
 func needFresh(w http.ResponseWriter) {
@@ -157,8 +157,8 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, valid := accountstore.Name(in.Name)
-	keys := g.limitsFor(r, name, valid)
-	if wait := g.try(keys...); wait > 0 {
+	a, wait := g.try(g.limitsFor(r, name, valid)...)
+	if wait > 0 {
 		tooMany(w, wait)
 		return
 	}
@@ -167,23 +167,25 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !g.slot(r) {
-		g.refund(keys...)
+		g.refund(a)
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	defer g.release()
-	a, err := g.accounts.CheckPassword(name, in.Password)
+	found, err := g.accounts.CheckPassword(name, in.Password)
 	if errors.Is(err, accountstore.ErrRefused) {
 		http.Error(w, "That name and password do not match.", http.StatusUnauthorized)
 		return
 	}
-	g.refund(keys...)
 	if err != nil {
+		g.refund(a)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	// A right password stays counted until a code follows it: someone who has
+	// the password alone gets no more tries with it than without (ADR 0112).
 	old, _ := sessionID(r)
-	if err := g.issue(w, old, session{stage: stageCode, name: name, revision: a.Revision}); err != nil {
+	if err := g.issue(w, old, session{stage: stageCode, name: name, revision: found.Revision, held: a}); err != nil {
 		http.Error(w, "Too many sign-ins are open. Try again in a few minutes.", http.StatusServiceUnavailable)
 		return
 	}
@@ -204,8 +206,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := g.limitsFor(r, s.name, true)
-	wait, live := g.tryCode(id, keys...)
+	tried, wait, live := g.tryCode(id, g.limitsFor(r, s.name, true)...)
 	if !live {
 		http.Error(w, "Too many wrong codes. Sign in again.", http.StatusUnauthorized)
 		return
@@ -228,7 +229,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
 	case err != nil:
-		g.refundCode(id, keys...)
+		g.putBack(id, tried)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -238,7 +239,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in again.", http.StatusUnauthorized)
 		return
 	}
-	g.refund(keys...)
+	g.refund(tried)
 	g.succeed(s.name)
 	g.signedIn(w, r, s.name, a.Revision)
 	codeAccepted(w, in.value(), a)
@@ -269,9 +270,10 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	// The setup code is 120 random bits: wrong guesses count against their
-	// source alone, never against the whole installation, so nobody can keep
-	// the owner from setting up or recovering.
+	// The setup code is 120 random bits and is checked before any costly
+	// work, so wrong ones are not limited. A limit would stop no guesser; it
+	// would only let others, such as any process on the server, keep the owner
+	// from setting up or recovering (ADR 0112).
 	name, valid := accountstore.Name(in.Name)
 	if !valid {
 		http.Error(w, "Choose a name of letters and digits; dots, dashes and underscores may follow. Up to 64.", http.StatusBadRequest)
@@ -281,22 +283,15 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose a password of at least 15 characters that is not a common one.", http.StatusBadRequest)
 		return
 	}
-	keys := leniently([]limitKey{sourceLimit(r)})
-	if wait := g.try(keys...); wait > 0 {
-		tooMany(w, wait)
-		return
-	}
 	code := strings.TrimSpace(in.Code)
 	switch err := g.accounts.CheckSetup(code, name); {
 	case errors.Is(err, accountstore.ErrRefused):
 		http.Error(w, "That setup code does not work, or it has run out. Make a new setup link on the server.", http.StatusUnauthorized)
 		return
 	case err != nil:
-		g.refund(keys...)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	g.refund(keys...)
 	if !g.slot(r) {
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
@@ -353,14 +348,8 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := leniently([]limitKey{sourceLimit(r)})
-	wait, live := g.tryCode(id, keys...)
-	if !live {
+	if _, _, live := g.tryCode(id); !live {
 		http.Error(w, "Too many wrong codes. Start the setup again.", http.StatusUnauthorized)
-		return
-	}
-	if wait > 0 {
-		tooMany(w, wait)
 		return
 	}
 	step, matched := account.CheckCode(s.seed, in.value(), g.now(), -1)
@@ -372,7 +361,6 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That code does not match. Check the phone's clock, then enter the code it shows now.", http.StatusUnauthorized)
 		return
 	}
-	g.refund(keys...)
 	codes, a, err := g.accounts.FinishSetup(s.setupCode, s.name, s.password, s.seed, step)
 	switch {
 	case errors.Is(err, accountstore.ErrRefused):
@@ -408,14 +396,12 @@ func (g *gate) freshEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := leniently(g.limitsFor(r, s.name, true))
-	wait, live := g.tryCode(id, keys...)
+	// Five wrong codes end the session, and only a complete sign-in makes
+	// another, so nothing else limits them: failures elsewhere never keep a
+	// signed-in person from a fresh code.
+	tried, _, live := g.tryCode(id)
 	if !live {
 		http.Error(w, "Signed out after five wrong codes.", http.StatusUnauthorized)
-		return
-	}
-	if wait > 0 {
-		tooMany(w, wait)
 		return
 	}
 	a, err := g.accounts.UseCode(s.name, s.revision, in.value())
@@ -432,7 +418,7 @@ func (g *gate) freshEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
 	case err != nil:
-		g.refundCode(id, keys...)
+		g.putBack(id, tried)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -440,7 +426,6 @@ func (g *gate) freshEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in again.", http.StatusUnauthorized)
 		return
 	}
-	g.refund(keys...)
 	g.succeed(s.name)
 	codeAccepted(w, in.value(), a)
 }
@@ -474,8 +459,8 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := g.limitsFor(r, s.name, true)
-	if wait := g.try(keys...); wait > 0 {
+	a, wait := g.try(g.limitsFor(r, s.name, true)...)
+	if wait > 0 {
 		tooMany(w, wait)
 		return
 	}
@@ -484,7 +469,7 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !g.slot(r) {
-		g.refund(keys...)
+		g.refund(a)
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
 	}
@@ -494,20 +479,20 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The current password does not match.", http.StatusUnauthorized)
 		return
 	case errors.Is(err, accountstore.ErrWeak):
-		g.refund(keys...)
+		g.refund(a)
 		http.Error(w, "Choose a different password: at least 15 characters, not a common one, and not the one you have now.", http.StatusBadRequest)
 		return
 	case errors.Is(err, accountstore.ErrChanged):
-		g.refund(keys...)
+		g.refund(a)
 		g.end(w, id)
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
 	case err != nil:
-		g.refund(keys...)
+		g.refund(a)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	g.refund(keys...)
+	g.refund(a)
 	g.endAccount(s.name)
 	clearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
@@ -554,7 +539,7 @@ func (g *gate) phoneConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if _, live := g.tryCode(id); !live {
+	if _, _, live := g.tryCode(id); !live {
 		http.Error(w, "Signed out after five wrong codes.", http.StatusUnauthorized)
 		return
 	}

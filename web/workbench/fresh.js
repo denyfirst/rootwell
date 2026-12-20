@@ -165,7 +165,7 @@
         return;
       }
       parts.codes.clear();
-      parts.error.textContent = response.status === 429 ? "Too many wrong tries. Wait a little, then try again." :
+      parts.error.textContent = response.status === 429 ? "Too many tries. Wait a little, then try again." :
         response.status === 401 ? "That code does not match." : "Rootwell could not check the code. Try again.";
       parts.input.focus();
     } catch {
@@ -209,7 +209,7 @@
         window.location.assign("/login");
         return;
       }
-      parts.error.textContent = response.status === 429 ? "Too many wrong tries. Wait a little, then try again." :
+      parts.error.textContent = response.status === 429 ? "Too many tries. Wait a little, then try again." :
         response.status === 401 ? "That passkey was not accepted." : "Ask the passkey once more.";
     } catch {
       parts.error.textContent = "Rootwell could not ask the passkey. Try again.";

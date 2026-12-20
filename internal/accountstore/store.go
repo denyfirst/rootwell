@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/account"
@@ -120,10 +119,8 @@ type setupRecord struct {
 
 // Store reads and changes accounts. It is safe for concurrent use.
 type Store struct {
-	v     *vault.Store
-	now   func() time.Time
-	once  sync.Once
-	dummy account.PasswordHash
+	v   *vault.Store
+	now func() time.Time
 }
 
 // New uses an open vault and a clock: code checks and setup codes read it.
@@ -164,13 +161,21 @@ func (s *Store) accountID(name string) string { return s.v.Index(kindAccount, na
 func (s *Store) setupID() string              { return s.v.Index(kindSetup, "setup") }
 
 func (s *Store) readAccount(t *vault.Tx, name string) (accountRecord, error) {
-	plain, _, err := t.Get(kindAccount, s.accountID(name))
+	r, err := s.readAccountID(t, s.accountID(name))
+	if err == nil && r.Name != name {
+		return accountRecord{}, ErrUnavailable
+	}
+	return r, err
+}
+
+func (s *Store) readAccountID(t *vault.Tx, id string) (accountRecord, error) {
+	plain, _, err := t.Get(kindAccount, id)
 	defer clear(plain)
 	if errors.Is(err, vault.ErrMissing) {
 		return accountRecord{}, ErrRefused
 	}
 	var r accountRecord
-	if err != nil || decode(plain, &r) != nil || r.Name != name || r.Revision == 0 {
+	if err != nil || decode(plain, &r) != nil || r.Revision == 0 {
 		return accountRecord{}, ErrUnavailable
 	}
 	return r, nil
@@ -335,14 +340,11 @@ func (s *Store) FinishSetup(code, name string, password account.PasswordHash, se
 	return codes, out, nil
 }
 
-// dummyHash is checked against when a name is unknown, so a wrong name costs
-// the same work as a wrong password and says nothing about which names exist.
-func (s *Store) dummyHash() account.PasswordHash {
-	s.once.Do(func() {
-		s.dummy, _ = account.HashPassword("rootwell unknown account placeholder")
-	})
-	return s.dummy
-}
+// noAccount is checked against when a name is unknown, so a wrong name costs
+// the same work as a wrong password, the first one after a start too, and
+// says nothing about which names exist. No password is known to match it, and
+// the answer is not used.
+var noAccount = account.PasswordHash{Version: 1, Salt: make([]byte, 16), Sum: make([]byte, 32)}
 
 // CheckPassword checks a name and its password.
 func (s *Store) CheckPassword(name, password string) (Account, error) {
@@ -353,7 +355,7 @@ func (s *Store) CheckPassword(name, password string) (Account, error) {
 		return err
 	})
 	if errors.Is(err, ErrRefused) {
-		s.dummyHash().Verify(password)
+		noAccount.Verify(password)
 		return Account{}, ErrRefused
 	}
 	if err != nil {
@@ -467,18 +469,28 @@ func (s *Store) ChangePassword(name string, revision uint64, current, next strin
 
 // KnownDevice says whether digest is a device the account signed in from
 // completely within DeviceLife. Any error is a no.
+//
+// It reads every account, whichever was named, and compares the name only
+// once it found the device. So the time it takes tells a stranger nothing
+// about whether the name has an account (C108).
 func (s *Store) KnownDevice(name string, digest [32]byte) bool {
 	known := false
 	_ = s.v.View(func(t *vault.Tx) error {
-		r, err := s.readAccount(t, name)
+		ids, err := t.IDs(kindAccount)
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		for _, d := range r.Devices {
-			until, err := time.Parse(timeLayout, d.Until)
-			if err == nil && now.Before(until) && subtle.ConstantTimeCompare(d.Digest, digest[:]) == 1 {
-				known = true
+		for _, id := range ids {
+			r, err := s.readAccountID(t, id)
+			if err != nil {
+				continue
+			}
+			for _, d := range r.Devices {
+				until, err := time.Parse(timeLayout, d.Until)
+				if err == nil && now.Before(until) && subtle.ConstantTimeCompare(d.Digest, digest[:]) == 1 {
+					known = known || r.Name == name
+				}
 			}
 		}
 		return nil

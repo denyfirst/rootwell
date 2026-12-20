@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,23 +198,233 @@ func TestAKnownDeviceIsNotLockedOutByOthers(t *testing.T) {
 	}
 }
 
-// Wrong setup codes count against their source alone: nobody can keep the
-// owner from setting up or recovering by guessing from elsewhere.
-func TestSetupGuessesCountOnlyAgainstTheirSource(t *testing.T) {
+// Wrong setup codes are refused and count nowhere, so nobody can keep the
+// owner from setting up or recovering, not even from the owner's address.
+func TestWrongSetupCodesHoldNobodyBack(t *testing.T) {
 	e := newTestEnv(t)
 	code, _, err := e.g.accounts.NewSetupCode("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrong := `{"code":"aaaaaa-bbbbbb-cccccc-dddddd","name":"ada","password":"` + testPassword + `"}`
-	for range sourceFailures {
-		callFrom(e.g, "198.51.100.7:1", "POST", "/api/setup", wrong)
+	for range 2 * sourceFailures {
+		if w := callFrom(e.g, "127.0.0.1:1", "POST", "/api/setup", wrong); w.Code != http.StatusUnauthorized {
+			t.Fatalf("a wrong setup code: %d", w.Code)
+		}
 	}
-	if w := callFrom(e.g, "198.51.100.7:1", "POST", "/api/setup", wrong); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("the guessing address: %d", w.Code)
+	if n := len(e.g.limits[bySource].counts) + len(e.g.limits[byName].counts) + len(e.g.sessions); n != 0 {
+		t.Fatalf("wrong setup codes left %d counts and sessions", n)
 	}
-	if w := callFrom(e.g, "192.0.2.1:1", "POST", "/api/setup", `{"code":"`+code+`","name":"ada","password":"`+testPassword+`"}`); w.Code != http.StatusOK {
-		t.Fatalf("the owner from another address: %d %s", w.Code, w.Body)
+	if w := callFrom(e.g, "127.0.0.1:1", "POST", "/api/setup", `{"code":"`+code+`","name":"ada","password":"`+testPassword+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("the owner from the same address: %d %s", w.Code, w.Body)
+	}
+}
+
+// bareGate is a gate's limits and sessions alone, on clock.
+func bareGate(clock *testClock) *gate {
+	g := &gate{now: clock.now, sessions: make(map[[32]byte]*session)}
+	for kind := range g.limits {
+		g.limits[kind].counts = make(map[string]*failures)
+	}
+	return g
+}
+
+// fillTable fills a table with fillers that have all failed as f did.
+func fillTable(g *gate, kind limitKind, f failures) {
+	for i := range maxLimitKeys {
+		filler := f
+		g.limits[kind].counts[fmt.Sprintf("name:filler%d", i)] = &filler
+	}
+}
+
+// However a flood fills the table and drains from it, a name never gets a
+// try it would not have got alone. The same random tries run against a table
+// kept full and against an empty one.
+func TestAFloodNeverGivesANameMoreTries(t *testing.T) {
+	passed, withRest := 0, 0
+	for seed := range uint64(6) {
+		random := rand.New(rand.NewPCG(seed, 112)) // #nosec G404 -- repeatable test input.
+		clock := &testClock{at: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+		flooded, alone := bareGate(clock), bareGate(clock)
+		table := &flooded.limits[byName]
+		filler := 0
+		var held [][2]attempt
+		for step := range 1000 {
+			jump := []time.Duration{0, time.Second, 30 * time.Second, time.Minute, 4 * time.Minute, 16 * time.Minute, 61 * time.Minute}[min(random.IntN(9), random.IntN(8), 6)]
+			if jump > codeLife {
+				// A half-finished sign-in lasts five minutes: it is over.
+				held = nil
+			}
+			clock.add(jump)
+			// Now and then the flood comes again, at once or spread over the
+			// hour, and it always fills what room there is, or all but one.
+			if spread := []int{1, 59, 62}[random.IntN(3)]; step%10 == 0 {
+				for key := range table.counts {
+					if strings.HasPrefix(key, "name:filler") {
+						table.counts[key].last = clock.now().Add(-time.Duration(random.IntN(spread)) * time.Minute)
+					}
+				}
+			}
+			for room := max(0, random.IntN(9)-7); len(table.counts) < maxLimitKeys-room; filler++ {
+				table.counts[fmt.Sprintf("name:filler%d", filler)] = &failures{count: 1, last: clock.now()}
+			}
+			name := nameLimit([]string{"ada", "bob", "eve"}[random.IntN(3)])
+			f, wait := flooded.try(name)
+			if wait > 0 {
+				continue
+			}
+			a, wait := alone.try(name)
+			if wait > 0 {
+				t.Fatalf("seed %d, step %d: a full table let %s try, which alone waits %v", seed, step, name.key, wait)
+			}
+			passed++
+			if len(f.counts) != 1 {
+				t.Fatalf("seed %d, step %d: a try went uncounted", seed, step)
+			}
+			if f.counts[0].in == &table.rest {
+				withRest++
+			}
+			switch random.IntN(4) {
+			case 0:
+				flooded.refund(f)
+				alone.refund(a)
+			case 1:
+				held = append(held, [2]attempt{f, a})
+			case 2:
+				if len(held) > 0 {
+					i := random.IntN(len(held))
+					flooded.refund(held[i][0])
+					alone.refund(held[i][1])
+					held = append(held[:i], held[i+1:]...)
+				}
+			}
+		}
+	}
+	if passed < 1000 || withRest < 100 || withRest > passed-100 {
+		t.Fatalf("the tries prove too little: %d passed, %d with the rest", passed, withRest)
+	}
+}
+
+// A try given back takes its own wait with it, never the wait a later failure
+// started, and never changes a count made after its own was dropped.
+func TestATryGivenBackLeavesWhatLaterOnesCounted(t *testing.T) {
+	clock := &testClock{at: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+	g := bareGate(clock)
+	ada := nameLimit("ada")
+	for range nameFailures {
+		g.try(ada)
+	}
+	clock.add(time.Minute)
+	first, wait := g.try(ada)
+	if wait != 0 || waitFor(g, ada) != 2*time.Minute {
+		t.Fatalf("the sixth try: %v, then %v", wait, waitFor(g, ada))
+	}
+	clock.add(2 * time.Minute)
+	second, _ := g.try(ada)
+	g.refund(first)
+	if waitFor(g, ada) != 4*time.Minute {
+		t.Fatalf("giving back an earlier try left a wait of %v", waitFor(g, ada))
+	}
+	g.refund(second)
+	if f := g.limits[byName].counts[ada.key]; waitFor(g, ada) != 0 || f == nil || f.count != nameFailures {
+		t.Fatalf("giving back the last try: wait %v, %+v", waitFor(g, ada), f)
+	}
+	bob := nameLimit("bob")
+	old, _ := g.try(bob)
+	g.succeed("bob")
+	g.try(bob)
+	g.refund(old)
+	if f := g.limits[byName].counts[bob.key]; f == nil || f.count != 1 {
+		t.Fatalf("a try given back after its count was dropped changed another: %+v", f)
+	}
+}
+
+// requestWith is a request that carries c.
+func requestWith(c *http.Cookie) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(c)
+	return r
+}
+
+// tables says how many failures each table counts, and the rest.
+func tables(g *gate) (out [limitKinds]int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for kind := range g.limits {
+		out[kind] = g.limits[kind].rest.count
+		for _, f := range g.limits[kind].counts {
+			out[kind] += f.count
+		}
+	}
+	return out
+}
+
+// A right password stays counted until a code follows it. So someone who has
+// the password alone gets as few tries as someone who guesses, and cannot
+// push the owner's half-finished sign-in out.
+func TestARightPasswordCountsUntilACodeFollows(t *testing.T) {
+	e := newTestEnv(t).withAccount(t)
+	const owner = "192.0.2.50:1"
+	device, _ := ownerDevice(t, e, owner)
+	if got := tables(e.g); got != [limitKinds]int{} {
+		t.Fatalf("a complete sign-in left counts: %v", got)
+	}
+	w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("the owner's password: %d", w.Code)
+	}
+	half := sessionCookie(t, w)
+	var theirs []*http.Cookie
+	for i := range 3 * maxSessions {
+		switch w := signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", i), testName, testPassword); w.Code {
+		case http.StatusNoContent:
+			theirs = append(theirs, sessionCookie(t, w))
+		case http.StatusTooManyRequests:
+		default:
+			t.Fatalf("right password %d: %d", i, w.Code)
+		}
+	}
+	if len(theirs) != nameFailures {
+		t.Fatalf("%d right passwords went on without a code", len(theirs))
+	}
+	// The password paid for one code each, though the name waits; a second
+	// one waits too.
+	for i, c := range theirs {
+		if w := callFrom(e.g, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusUnauthorized {
+			t.Fatalf("the first code of sign-in %d: %d", i, w.Code)
+		}
+		if w := callFrom(e.g, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("the second code of sign-in %d: %d", i, w.Code)
+		}
+	}
+	if got := tables(e.g); got != [limitKinds]int{bySource: nameFailures, byName: nameFailures, byDevice: 1} {
+		t.Fatalf("counts after five right passwords and five wrong codes: %v", got)
+	}
+	if w := callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, half, device); w.Code != http.StatusNoContent {
+		t.Fatalf("the owner's code: %d %s", w.Code, w.Body)
+	}
+}
+
+// A code or passkey answer that was not checked is not a wrong one, and the
+// password still pays for the next.
+func TestACodeThatWasNotCheckedCostsNothingMore(t *testing.T) {
+	e := newTestEnv(t).withAccount(t)
+	c := e.passwordStep(t, testPassword)
+	want := [limitKinds]int{bySource: 1, byName: 1}
+	for range 2 * wrongCodesEnd {
+		// Nothing asked for a passkey, so there is nothing to check.
+		if w := call(e.g, "POST", "/api/passkey", `{"id":"AA","client_data":"AA","authenticator_data":"AA","signature":"AA"}`, c); w.Code != http.StatusConflict {
+			t.Fatalf("an answer to no challenge: %d %s", w.Code, w.Body)
+		}
+		if got := tables(e.g); got != want {
+			t.Fatalf("counts %v, want %v", got, want)
+		}
+	}
+	if w := call(e.g, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, c); w.Code != http.StatusNoContent {
+		t.Fatalf("the right code: %d %s", w.Code, w.Body)
+	}
+	if got := tables(e.g); got != [limitKinds]int{} {
+		t.Fatalf("a complete sign-in left counts: %v", got)
 	}
 }
 

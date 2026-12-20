@@ -126,12 +126,12 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	keys := g.limitsFor(r, s.name, true)
-	if s.stage == stageReady {
-		// A passkey here stands for a fresh code.
-		keys = leniently(keys)
+	var keys []limitKey
+	if s.stage == stageCode {
+		keys = g.limitsFor(r, s.name, true)
 	}
-	wait, live := g.tryCode(id, keys...)
+	// When signed in it stands for a fresh code: the session alone limits it.
+	tried, wait, live := g.tryCode(id, keys...)
 	if !live {
 		http.Error(w, "Too many wrong answers. Sign in again.", http.StatusUnauthorized)
 		return
@@ -151,7 +151,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 	authenticatorData, okAD := unb64(in.AuthenticatorData, 1024)
 	signature, okSig := unb64(in.Signature, 1024)
 	if challenge == nil || !rpOK {
-		g.refundCode(id, keys...)
+		g.putBack(id, tried)
 		http.Error(w, "Start again: ask the passkey once more.", http.StatusConflict)
 		return
 	}
@@ -175,7 +175,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
 	case err != nil:
-		g.refundCode(id, keys...)
+		g.putBack(id, tried)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -187,7 +187,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in again.", http.StatusUnauthorized)
 		return
 	}
-	g.refund(keys...)
+	g.refund(tried)
 	g.succeed(s.name)
 	if s.stage == stageCode {
 		g.signedIn(w, r, s.name, a.Revision)

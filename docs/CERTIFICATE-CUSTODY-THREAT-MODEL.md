@@ -95,11 +95,11 @@ encryption or multi-user RBAC.
 - Signed-in sessions only. The one account is made with a setup code printed
   on the server, and signs in with its password and then a phone code or a
   recovery code; sessions live in memory, end after 15 minutes idle and
-  8 hours at most, and only failures count against the name and the address
-  (invariants C108–C110). HTTPS with TLS 1.3 only, an exact covered Host and
-  `https://` Origin (C112), same-origin custom header, POST-only operation,
-  no query fields, no-store responses and the existing CSP apply. `rootwelld`
-  runs only on Linux.
+  8 hours at most, and every try without a complete sign-in counts against the
+  name and the address, or against a known device (invariants C108–C110).
+  HTTPS with TLS 1.3 only, an exact covered Host and `https://` Origin (C112),
+  same-origin custom header, POST-only operation, no query fields, no-store
+  responses and the existing CSP apply. `rootwelld` runs only on Linux.
 - Optional passkeys (WebAuthn, C113) stand in for the phone code, at sign-in
   and as a fresh code. A passkey signs only for the name it was made on, so a
   look-alike site cannot reuse its answer; it needs the person verified by a
@@ -119,9 +119,8 @@ encryption or multi-user RBAC.
 - One slot for expensive work: password checks and file parsing. Private
   export needs a fresh code: a phone code, a recovery code or a passkey from
   the last ten minutes (C111); wrong codes and refused passkey answers count
-  against the account's and the address's failure limits, and five end the
-  session. Authenticated Check/Save have bounded inputs and concurrency
-  but no separate per-operation rate budget yet.
+  against the session, and five end it. Authenticated Check/Save have bounded
+  inputs and concurrency but no separate per-operation rate budget yet.
   Listing opens no key, and there is no background monitor. The list holds at
   most 500 certificates; authenticated operator resource exhaustion remains a
   release-review item.

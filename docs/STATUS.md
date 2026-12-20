@@ -32,7 +32,10 @@ forwarding for one account, a restore that opens every record and the
 recovery guides, then a page engine with no key function, then start dates
 and PFX chains on the pages, then the recovery guide's lines for a release
 server and a weekly check of the latest release, then every module at its
-latest version, and all come before any release. Renewal through ACME and delivery to servers come after
+latest version. A second review of those fixes ran on 18 December; what it
+found is being fixed the same way: the release chain and the installer, then
+the vault file, then the sign-in limits (ADR 0112). All of it comes before any
+release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists
@@ -231,10 +234,12 @@ the first one.
   8 hours from the sign-in at most, whatever changes meanwhile, and when the
   service restarts. Sign-ins that stop at the password never end a signed-in
   session.
-- Only wrong tries count, per account name and per address, or per browser
-  that signed in before, with a wait that grows from one minute to fifteen.
-  Every address on the server itself counts as one, and a flood of failures
-  from many addresses never starts a name's count again.
+- Every try that does not end in a complete sign-in counts, a right password
+  without a code too, per account name and per address, or per browser that
+  signed in before, with a wait that grows from one minute to fifteen. Every
+  address on the server itself counts as one. A flood of failures from many
+  addresses never starts a name's count again and never lets a name go
+  uncounted, and nothing holds back a setup code from the server (ADR 0112).
 - The Account page changes the password, moves to a new phone, makes new
   recovery codes, and adds or removes passkeys, up to ten. Beside those
   cards, How you sign in sums up the password, the phone code, the passkeys

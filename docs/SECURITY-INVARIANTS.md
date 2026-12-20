@@ -685,9 +685,9 @@ Nothing else asks: a public download, notes, adding a key to a saved
 certificate and deleting a certificate without a key need only a signed-in
 session. No request asks for the account password again, except a password
 change, which also needs the current one; the certificate API refuses a
-password field. A wrong code in the dialog counts as a failure (C110), five
-end the session, and a recovery code used there is spent; the dialog then
-says how many are left before the page goes on. A fresh code moves
+password field. A wrong code in the dialog counts against its session only
+(C110): five end the session, and a recovery code used there is spent; the
+dialog then says how many are left before the page goes on. A fresh code moves
 the session to a new token, so a copy of the old token, taken earlier, gains
 nothing from it.
 
@@ -704,22 +704,23 @@ Guarded by `TestAFreshCodeGuardsChangesToHowTheAccountSignsIn`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `scripts/test-certificates.mjs` and `scripts/test-rootwelld-auth.mjs`.
 
-## C110 — Only failures count, per known device or per name and source (ADR 0088)
+## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112)
 
 A wrong password, phone code, recovery code or passkey answer counts against
 the account name, which allows 5, and against the source address, which
 allows 20; an IPv6 address counts by its /64, and every loopback address
 (`127.0.0.0/8`, `::1`) counts as one, since any process on the server can
-send from any of them. A wrong setup code counts
-against its source address only: the code is 120 random bits, and nobody
-guessing from elsewhere can keep the owner from setting up or recovering.
-Each failure past the allowed ones makes the next try wait: one minute, then
-twice as long each time, up to fifteen. A waiting name, address or device
-gets 429 with `Retry-After`, and nothing is checked.
+send from any of them. Each failure past the allowed ones makes the next try
+wait: one minute, then twice as long each time, up to fifteen. A waiting name,
+address or device gets 429 with `Retry-After`, and nothing is checked.
 
 Each try counts as a failure before it is checked, under one lock, and is
-given back when it succeeds, or fails for a reason that is not the guess,
-such as a busy server. Tries sent together therefore cannot all pass before
+given back when it fails for a reason that is not the guess, such as a busy
+server. A right password stays counted until a code follows it: the password
+step's try then pays for the first code, which goes on without a wait and
+without a second count, and a complete sign-in gives it back. So someone who
+has only the password gets no more tries than someone who guesses it (review
+of 18 December 2026). Tries sent together therefore cannot all pass before
 one is counted: a session takes at most five wrong codes however they
 arrive, and a right code cannot bring back a session that wrong codes ended
 meanwhile.
@@ -737,8 +738,15 @@ the server itself shares `127.0.0.1`), cannot lock the owner out of a browser
 that signed in before. Two device cookies count as none. The device cookie
 opens nothing; it only chooses which limit counts.
 
-A success costs nothing (audit RW-07): a complete sign-in or a fresh code
-forgets the name's failures, and failures are forgotten an hour after the
+**What no limit holds back.** A setup code counts nowhere: it is 120 random
+bits and is checked before any costly work, so nothing is won by guessing,
+and no process on the server or elsewhere can keep the owner from setting up
+or recovering. The new phone's code in a setup, and a fresh code or passkey
+in a signed-in session, are held back only by their session, which five wrong
+ones end.
+
+A complete sign-in costs nothing (audit RW-07): it forgets the name's
+failures, and so does a fresh code. Failures are forgotten an hour after the
 last. One password check (Argon2id, 64 MiB) runs at a time; a request waits
 up to five seconds for it, and a busy answer is not a failure.
 
@@ -751,28 +759,37 @@ tables never drop a count before its hour is up: no flood of other names or
 addresses can start a name's or a device's count again. Every valid name is
 treated alike, whether an account has it or not, so the limits never tell
 which names exist. Only complete sign-ins make known devices, so nobody else
-can fill their table. When a full table can drop nothing, a name or address
-not yet counted waits a minute rather than any count being forgotten. A
-setup code, and a fresh code or passkey in a signed-in session, go on
-uncounted instead: they need what no guesser has, a code of 120 random bits
-from the server or a session that five wrong codes end. So a flood keeps the
-owner out only of a browser that never signed in, and only while it lasts; a
-known device, a fresh code, a setup code and a restart all still work.
+can fill their table.
+
+No name and no device ever goes uncounted. Those a full table has no room for
+are counted together, as one: 5 failures among all of them, then the same
+growing wait. A name that gets a count of its own later starts from that
+shared count until it is forgotten, so its own is never lower than what was
+tried at it. Only an address goes uncounted, when every address in a full
+table waits: whoever filled it has more addresses than it holds, and the
+names still count. So a flood keeps the owner out only of a browser that
+never signed in, and only while it lasts; a known device, a fresh code, a
+setup code and a restart all still work.
 
 Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
-`TestAFullFailureTableHoldsNewNamesRatherThanForgetALock`,
+`TestAFullNameTableCountsTheRestTogether`,
+`TestAFullNameTableStillCountsTheOwnersName`,
+`TestAFloodNeverGivesANameMoreTries`,
+`TestATryGivenBackLeavesWhatLaterOnesCounted`,
+`TestARightPasswordCountsUntilACodeFollows`,
+`TestACodeThatWasNotCheckedCostsNothingMore`,
 `TestCodeGuessesSentTogetherAreCountedOneByOne`,
 `TestARightCodeDoesNotReviveAnEndedSession`,
 `TestTheOwnerSignsInAsSoonAsAWaitEnds`,
 `TestAKnownDeviceIsNotLockedOutByOthers`,
-`TestSetupGuessesCountOnlyAgainstTheirSource`,
+`TestWrongSetupCodesHoldNobodyBack`,
 `TestFiveWrongNewPhoneCodesEndTheSession`,
 `TestDevicesAreKnownForAWhileAndForgottenWithThePassword`,
 `TestACompleteSignInForgetsTheNamesFailures`,
 `TestEveryLoopbackAddressIsOneSource`,
 `TestAFloodNeverStartsANameOrDeviceCountAgain`,
 `TestAFullTableKeepsTheOwnerInAndTellsNoName`,
-`TestAFullTableTakesAPasskeyInPlaceOfAFreshCode` and
+`TestNothingHoldsBackASetupOrAFreshCode` and
 `scripts/test-rootwelld-auth.mjs`.
 
 ## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088)
@@ -802,10 +819,12 @@ after 15 minutes without use and 8 hours at most; a page asking for its
 status (`GET /api/session`) is not use. Five wrong codes end a session. At
 most 64 sessions are kept. When the table is full, one of the same
 account's sessions that has shown no more than the new one makes room: the
-one that has shown least first (the password alone, then a setup code, then a
-complete sign-in), then the oldest. So sign-ins that stop at the password
-never end a signed-in session or a setup, and no other account's session is
-ever ended for it.
+one that has shown least first (the password alone, then a complete sign-in,
+then a setup code), then the oldest. So sign-ins that stop at the password
+never end a signed-in session or a setup, a setup code always finds room,
+since it is the way back when someone else holds the account, and no other
+account's session is ever ended for it. The limits (C110) keep sign-ins that
+stop at the password too few to push out one that waits for its code.
 
 Sign-out ends only its own session. A password change ends every session of
 the account, this one too. Moving to a new phone, making new recovery codes,
@@ -820,6 +839,7 @@ Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestTheSessionCookieIsHostOnlySecureAndStrict`,
 `TestTheSessionTableIsBoundedWithoutEndingOtherAccounts`,
 `TestSignInsThatStopAtThePasswordEndNoSignedInSession`,
+`TestASetupFindsRoomAmongSignedInSessions`,
 `TestAChangeKeepsTheEightHoursFromTheSignIn`,
 `TestAPasswordChangeEndsEverySession`,
 `TestANewPhoneKeepsThisSessionAndEndsTheOthers`,
@@ -845,7 +865,9 @@ A name is 1 to 64 letters and digits, with `.`, `-` and `_` allowed after the
 first, and is compared without case. A password is at least 15 characters,
 not a common one or a short pattern repeated, and at most 1,024 bytes: one
 limit everywhere (audit RW-09). A wrong name gets the same answer, after the
-same work, as a wrong password.
+same work, as a wrong password, from the first one after a start. A device
+cookie (C110) is looked up with the same work whatever name comes with it, so
+how long an answer takes, also a refused one, does not tell which names exist.
 
 There is no default password and no open sign-up. `rootwelld init` prints a
 setup code once the key's recovery code is saved, and `rootwelld setup-code`
@@ -877,7 +899,8 @@ Guarded by `TestASetupCodeMakesTheFirstAccountOnce`,
 `TestPasskeysAreAddedUsedAndRemovedWithTheirRevisions`,
 `TestTheAccountIsSealedAndReadStrictly`,
 `TestAnAccountRecordWithAnUnknownFieldIsRefused`,
-`TestNamesAreComparedWithoutCase`, `TestPasswordsHashAndVerifyWithOneLimit`,
+`TestNamesAreComparedWithoutCase`, `TestAnUnknownNameTakesTheSameWork`,
+`TestPasswordsHashAndVerifyWithOneLimit`,
 `TestTheCommonPasswordListIsThePinnedOne`,
 `TestBootstrapCodesAreLongAndKeyed`, `TestRecoveryCodesWorkOnceInAnyCase`,
 `TestNewSeedsDrawAsAuthenticatorQRCodes`,
