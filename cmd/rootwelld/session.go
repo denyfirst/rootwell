@@ -54,6 +54,10 @@ type session struct {
 	seen     time.Time
 	fresh    time.Time
 	wrong    int
+	// held is the password step's attempt, still counted as a failure: it
+	// pays for the first code, and a complete sign-in gives it back. So a
+	// right password costs as much as a wrong one until a code follows it.
+	held attempt
 	// Setup and a phone replacement keep their pieces here, in memory only,
 	// for the few minutes they last.
 	setupCode string
@@ -188,8 +192,9 @@ func (g *gate) issueFrom(w http.ResponseWriter, old [32]byte, s session, mustHav
 		// Full: one of the same account's sessions that has shown no more
 		// than this one makes room, the one that has shown least first, then
 		// the oldest. So sign-ins that got no further than the password never
-		// end a signed-in session or a setup. Nobody else's session is ever
-		// ended to make room.
+		// end a signed-in session or a setup, and a setup always finds room:
+		// it is the way back when others hold the account. Nobody else's
+		// session is ever ended to make room.
 		var oldest [32]byte
 		found := false
 		for key, value := range g.sessions {
@@ -230,15 +235,15 @@ func (g *gate) update(id [32]byte, change func(*session)) bool {
 	return true
 }
 
-// shown orders what a session has shown: the password alone, then a setup
-// code, then a complete sign-in.
+// shown orders what a session has shown: the password alone, then a complete
+// sign-in, then a setup code, which only the server gives out.
 func (s *session) shown() int {
 	switch s.stage {
 	case stageCode:
 		return 1
-	case stageSetup:
-		return 2
 	case stageReady:
+		return 2
+	case stageSetup:
 		return 3
 	}
 	return 0
@@ -275,9 +280,9 @@ func clearCookie(w http.ResponseWriter) {
 }
 
 // Sign-in limits count failures only, per account name and per source
-// address, or per known device; a success costs nothing (audit RW-07). After
-// the allowed failures each further one doubles the wait, from one minute up
-// to fifteen. Each kind is counted in a table of its own.
+// address, or per known device; a complete sign-in costs nothing (audit
+// RW-07). After the allowed failures each further one doubles the wait, from
+// one minute up to fifteen. Each kind is counted in a table of its own.
 const (
 	nameFailures   = 5
 	sourceFailures = 20
@@ -297,7 +302,9 @@ type limitKind uint8
 
 const (
 	// bySource is an address. A full table forgets the address whose last
-	// failure is oldest among those not waiting, to make room.
+	// failure is oldest among those not waiting, to make room. When every one
+	// waits, a further address goes uncounted: whoever filled the table has
+	// more addresses than it holds, and the names still count.
 	bySource limitKind = iota
 	// byName is an account name, whether or not the account exists, so that
 	// the limits never tell which names do. A name's count is never forgotten
@@ -311,33 +318,19 @@ const (
 
 type limitTable struct {
 	counts map[string]*failures
-	// crowded: until then, a key the table has not counted yet waits. It is
-	// set when the table was full and nothing in it could be forgotten.
-	crowded time.Time
+	// rest counts every name or device a full table has no room for, all of
+	// them together: none ever goes uncounted (ADR 0112).
+	rest failures
 }
 
 type limitKey struct {
 	key     string
 	allowed int
 	kind    limitKind
-	// lenient: when its table is full, the attempt goes on uncounted rather
-	// than waiting. Only attempts that need something no guesser has are: a
-	// setup code, 120 random bits checked before any costly work, and a fresh
-	// code in a signed-in session, which five wrong ones end. A flood of
-	// failures from elsewhere never keeps the owner from them.
-	lenient bool
 }
 
 func nameLimit(name string) limitKey {
 	return limitKey{key: "name:" + name, allowed: nameFailures, kind: byName}
-}
-
-// leniently marks keys lenient, as limitKey says.
-func leniently(keys []limitKey) []limitKey {
-	for i := range keys {
-		keys[i].lenient = true
-	}
-	return keys
 }
 
 // sourceLimit is the request's address; an IPv6 address counts by its /64,
@@ -363,6 +356,18 @@ func sourceLimit(r *http.Request) limitKey {
 	return limitKey{key: "source:" + addr.String(), allowed: sourceFailures}
 }
 
+// attempt is one try that was counted: when, and where. The zero attempt was
+// counted nowhere.
+type attempt struct {
+	at     time.Time
+	counts []counted
+}
+
+type counted struct {
+	limitKey
+	in *failures
+}
+
 // forgotten says whether f's failures no longer count: its last was an hour
 // ago, and it is not waiting.
 func forgotten(now time.Time, f *failures) bool {
@@ -370,113 +375,119 @@ func forgotten(now time.Time, f *failures) bool {
 }
 
 // waitLocked is how long the longest of keys must still wait; zero lets it
-// through.
+// through. A name or device the table does not hold waits with the rest.
 func (g *gate) waitLocked(now time.Time, keys []limitKey) time.Duration {
 	var longest time.Duration
 	for _, k := range keys {
 		t := &g.limits[k.kind]
 		f, ok := t.counts[k.key]
-		switch {
-		case ok && now.Before(f.until):
-			longest = max(longest, f.until.Sub(now))
-		case !ok && !k.lenient && now.Before(t.crowded):
-			longest = max(longest, t.crowded.Sub(now))
+		if !ok {
+			f = &t.rest
 		}
+		longest = max(longest, f.until.Sub(now))
 	}
 	return longest
 }
 
-// failLocked counts one failure against each key.
-func (g *gate) failLocked(now time.Time, keys []limitKey) {
+// countLocked counts one failure against each key.
+func (g *gate) countLocked(now time.Time, keys []limitKey) attempt {
+	a := attempt{at: now}
 	for _, k := range keys {
 		t := &g.limits[k.kind]
 		f, ok := t.counts[k.key]
-		if ok && forgotten(now, f) {
-			f.count = 0
-		}
-		if !ok {
-			if len(t.counts) >= maxLimitKeys && !t.makeRoom(now, k.kind == bySource) {
-				// Nothing in the full table may be forgotten yet. Rather than
-				// forget a count, this attempt goes uncounted, and keys the
-				// table has not counted wait a minute from now on.
-				t.crowded = now.Add(time.Minute)
-				continue
-			}
+		switch {
+		case ok:
+		case len(t.counts) < maxLimitKeys || t.makeRoom(now, k.kind == bySource):
 			f = &failures{}
+			if !forgotten(now, &t.rest) {
+				// Its own failures may be among the rest's, so it starts from
+				// theirs: a count of its own is never lower than what was tried.
+				*f = t.rest
+			}
 			t.counts[k.key] = f
+		case k.kind == bySource:
+			continue
+		default:
+			f = &t.rest
+		}
+		if forgotten(now, f) {
+			f.count = 0
 		}
 		f.count++
 		f.last = now
 		if f.count >= k.allowed {
 			f.until = now.Add(min(maxWait, time.Minute<<min(f.count-k.allowed, 4)))
 		}
+		a.counts = append(a.counts, counted{k, f})
 	}
+	return a
 }
 
 // try takes one attempt against keys. It refuses while any key waits, and
 // otherwise counts the attempt as a failure at once, under the same lock, so
 // requests sent together cannot all pass before one is counted. A success
 // gives the attempt back with refund.
-func (g *gate) try(keys ...limitKey) time.Duration {
+func (g *gate) try(keys ...limitKey) (attempt, time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
 	if wait := g.waitLocked(now, keys); wait > 0 {
-		return wait
+		return attempt{}, wait
 	}
-	g.failLocked(now, keys)
-	return 0
+	return g.countLocked(now, keys), 0
 }
 
 // tryCode is try for a code in session id. It also refuses a session that
 // ended or has had wrongCodesEnd wrong codes, and counts this one among them
 // before it is checked. ok is false when the session cannot try.
-func (g *gate) tryCode(id [32]byte, keys ...limitKey) (wait time.Duration, ok bool) {
+//
+// The password step's attempt, which the session still holds, pays for the
+// first code: it goes on without a wait and without counting again.
+func (g *gate) tryCode(id [32]byte, keys ...limitKey) (a attempt, wait time.Duration, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
 	s, live := g.sessions[id]
 	if !live || !s.live(now) || s.wrong >= wrongCodesEnd {
-		return 0, false
+		return attempt{}, 0, false
 	}
-	if wait := g.waitLocked(now, keys); wait > 0 {
-		return wait, true
+	if len(s.held.counts) > 0 {
+		a, s.held = s.held, attempt{}
+	} else {
+		if wait := g.waitLocked(now, keys); wait > 0 {
+			return attempt{}, wait, true
+		}
+		a = g.countLocked(now, keys)
 	}
 	s.wrong++
-	g.failLocked(now, keys)
-	return 0, true
+	return a, 0, true
 }
 
-// refund gives back an attempt try counted, once it succeeded or failed for a
-// reason that was not the person's guess, and ends the wait, if one runs. try
-// let the attempt through, so any earlier wait had ended. A wait running now
-// was started by this attempt, and then nothing was counted after it; or by
-// a later failure, and without this attempt that failure stays below the
-// allowed ones.
-func (g *gate) refund(keys ...limitKey) {
+// refund gives back a counted attempt, once it succeeded or failed for a
+// reason that was not the person's guess. The wait it started ends with it;
+// one that a later failure started stays while the failures left call for it.
+func (g *gate) refund(a attempt) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, k := range keys {
-		t := &g.limits[k.kind]
-		f, ok := t.counts[k.key]
-		if !ok {
-			continue
+	for _, c := range a.counts {
+		// The count may have left its table meanwhile. Then this changes
+		// nothing, and whatever counts the key now keeps its own.
+		c.in.count = max(0, c.in.count-1)
+		if c.in.count < c.allowed || c.in.last.Equal(a.at) {
+			c.in.until = time.Time{}
 		}
-		f.count--
-		f.until = time.Time{}
-		if f.count <= 0 {
-			delete(t.counts, k.key)
+		if t := &g.limits[c.kind]; c.in.count == 0 && t.counts[c.key] == c.in {
+			delete(t.counts, c.key)
 		}
 	}
 }
 
-// refundCode is refund for tryCode: the session gets its wrong code back.
-func (g *gate) refundCode(id [32]byte, keys ...limitKey) {
-	g.refund(keys...)
+// putBack is refund for tryCode, when the code was not checked: the session
+// gets its wrong code back, and keeps the attempt to pay for its next one.
+func (g *gate) putBack(id [32]byte, a attempt) {
 	g.update(id, func(live *session) {
-		if live.wrong > 0 {
-			live.wrong--
-		}
+		live.wrong = max(0, live.wrong-1)
+		live.held = a
 	})
 }
 

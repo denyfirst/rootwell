@@ -30,7 +30,7 @@
     401: "Your session has ended. Sign in again.",
     409: "The list changed in the meantime. It is up to date now; try again.",
     422: "This key is protected. Enter its password.",
-    429: "Too many wrong tries. Wait a little, then try again.",
+    429: "Too many tries. Wait a little, then try again.",
     503: "Rootwell is busy. Try again in a moment.",
   };
   const wrongKeyPassword = "That password does not open the key.";

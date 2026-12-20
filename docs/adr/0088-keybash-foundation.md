@@ -21,6 +21,11 @@ rebuilds a lost key file, with the service stopped, once the code opens the
 vault in that data directory. The access-file commands stay until part 3; they
 concern only the sign-in password.
 
+**Note, 20 December 2026.** [ADR 0112](0112-no-try-goes-uncounted.md) changes
+the sign-in limits below: a right password stays counted until a code
+follows, setup codes and fresh codes are not held back by any limit but their
+session's, and names a full table has no room for are counted together.
+
 **Note, 24 November 2026 (Phase 3a, part 3).** Accounts, phone codes,
 sessions, limits and fresh codes landed as decided below, and
 `internal/instanceaccess`, the access file and its offline commands were

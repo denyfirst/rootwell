@@ -405,6 +405,39 @@ func TestPasskeysAreAddedUsedAndRemovedWithTheirRevisions(t *testing.T) {
 	}
 }
 
+// What a stranger can time says nothing about which names have an account: a
+// device cookie the account does not know is looked up with the same work
+// whatever the name, and a wrong password costs one password hash, also for
+// the first unknown name after a start.
+func TestAnUnknownNameTakesTheSameWork(t *testing.T) {
+	s, v, c, _ := newStore(t)
+	setUp(t, s, c, "ada")
+	for n := range byte(MaxDevices) {
+		if err := s.RememberDevice("ada", 1, device(n), [32]byte{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := func(name string) float64 {
+		return testing.AllocsPerRun(50, func() { s.KnownDevice(name, device(99)) })
+	}
+	if ada, bob := work("ada"), work("bob"); ada < 20 || ada-bob > 2 || bob-ada > 2 {
+		t.Fatalf("looking up a device allocates %v times for an account's name, %v for another", ada, bob)
+	}
+	restarted := New(v, c.now)
+	hashed := func(name string) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := restarted.CheckPassword(name, "not the password at all"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		runtime.ReadMemStats(&after)
+		return (after.TotalAlloc - before.TotalAlloc) >> 20
+	}
+	if bob, ada := hashed("bob"), hashed("ada"); bob != ada || ada < 64 || ada > 100 {
+		t.Fatalf("a wrong password takes %d MiB for the first unknown name, %d for an account's", bob, ada)
+	}
+}
+
 func device(n byte) [32]byte { return [32]byte{0: n, 31: 0xd0} }
 
 // A device that signed in is known for thirty days, ten at most, and a new

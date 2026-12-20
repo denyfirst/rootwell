@@ -96,82 +96,149 @@ func TestAFloodNeverStartsANameOrDeviceCountAgain(t *testing.T) {
 	}
 }
 
-// When every address and name counted is waiting out a lock, someone new
-// waits, whatever the name, so the answer tells no name from another. The
-// owner still gets in on a known device, shows fresh codes, and sets up.
-func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
-	e := newTestEnv(t).withAccount(t)
-	const owner = "192.0.2.50:1"
-	device, _ := ownerDevice(t, e, owner)
-	e.clock.add(freshLife)
+// holdBack makes every count elsewhere refuse: the address and name tables
+// are full of entries that wait, and so do the server's own address and the
+// account's name.
+func holdBack(e *testEnv) {
 	now := e.clock.now()
+	waiting := failures{count: 99, last: now, until: now.Add(maxWait)}
+	e.g.mu.Lock()
+	defer e.g.mu.Unlock()
 	for _, kind := range []limitKind{bySource, byName} {
-		for i := range maxLimitKeys {
-			e.g.limits[kind].counts[fmt.Sprintf("filler:%d", i)] = &failures{count: 99, last: now, until: now.Add(maxWait)}
+		fillTable(e.g, kind, waiting)
+		e.g.limits[kind].rest = waiting
+	}
+	for _, key := range []string{"source:loopback", nameLimit(testName).key} {
+		kind := byName
+		if key == "source:loopback" {
+			kind = bySource
 		}
+		own := waiting
+		delete(e.g.limits[kind].counts, "name:filler0")
+		e.g.limits[kind].counts[key] = &own
 	}
-	// Nothing may be forgotten: a newcomer goes uncounted, and the tables are
-	// crowded for a minute from then on. crowd starts that minute again, as a
-	// newcomer would while the tables stay full.
-	crowd := func() {
-		for kind := range e.g.limits {
-			e.g.limits[kind].crowded = e.clock.now().Add(time.Minute)
-		}
+}
+
+// Nothing counted elsewhere holds back a setup code, a fresh code or a
+// passkey in its place. A process on the server can keep the loopback address
+// waiting for good, and the owner's SSH tunnel comes from it too.
+func TestNothingHoldsBackASetupOrAFreshCode(t *testing.T) {
+	const tunnel = "127.0.0.1:2"
+	g, c, e := readyGate(t)
+	p := newSoftPasskey(t)
+	const origin = "https://" + localHost
+	o := options(t, g, "/api/passkeys/options", c)
+	w := call(g, "POST", "/api/passkeys", asJSON(p.register("localhost", origin, o["challenge"].(string))), c)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("add a passkey: %d %s", w.Code, w.Body)
 	}
-	if w := signInFrom(e.g, "203.0.113.1:1", "newcomer", ""); w.Code != http.StatusUnauthorized {
-		t.Fatalf("the first newcomer: %d", w.Code)
+	ready := sessionCookie(t, w)
+	e.clock.add(freshLife)
+	holdBack(e)
+	if w := callFrom(g, tunnel, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("a sign-in meanwhile: %d", w.Code)
 	}
-	for _, name := range []string{testName, "nobody"} {
-		if w := signInFrom(e.g, "203.0.113.2:1", name, testPassword); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" {
-			t.Fatalf("%s from a new address: %d %q", name, w.Code, w.Header().Get("Retry-After"))
-		}
-	}
-	// A counted address, at names with no count, gets the same answer too.
-	e.g.limits[bySource].counts[sourceLimit(httptest.NewRequest("GET", "/", nil)).key] = &failures{count: 1, last: now}
-	for _, name := range []string{testName, "nobody"} {
-		if w := call(e.g, "POST", "/api/session", `{"name":"`+name+`","password":"`+testPassword+`"}`, nil); w.Code != http.StatusTooManyRequests {
-			t.Fatalf("%s from a counted address: %d", name, w.Code)
-		}
-	}
-	// The known device signs in completely.
-	w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device)
+	w = callFrom(g, tunnel, "POST", "/api/fresh", `{"code":"`+e.code(t)+`"}`, ready)
 	if w.Code != http.StatusNoContent {
-		t.Fatalf("the known device's password: %d %s", w.Code, w.Body)
-	}
-	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), device)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("the known device's code: %d %s", w.Code, w.Body)
-	}
-	device, ready := deviceCookieOf(w), sessionCookie(t, w)
-	// A signed-in session shows a fresh code, with its device cookie and
-	// without it, from an address never counted.
-	w = callFrom(e.g, owner, "POST", "/api/fresh", `{"code":"`+e.code(t)+`"}`, ready, device)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("a fresh code on the known device: %d %s", w.Code, w.Body)
+		t.Fatalf("a fresh code: %d %s", w.Code, w.Body)
 	}
 	ready = sessionCookie(t, w)
-	fresh := `{"code":"` + e.code(t) + `"}`
-	crowd()
-	if w := callFrom(e.g, "203.0.113.3:1", "POST", "/api/fresh", fresh, ready); w.Code != http.StatusNoContent {
-		t.Fatalf("a fresh code without the device cookie: %d %s", w.Code, w.Body)
+	e.clock.add(freshLife)
+	holdBack(e)
+	o = options(t, g, "/api/passkey/options", ready)
+	w = callFrom(g, tunnel, "POST", "/api/passkey", asJSON(p.assert("localhost", origin, o["challenge"].(string))), ready)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("a passkey for a fresh code: %d %s", w.Code, w.Body)
 	}
-	// A setup code from the server works, and so does its phone code.
-	code, _, err := e.g.accounts.NewSetupCode(testName)
+	code, _, err := g.accounts.NewSetupCode(testName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	crowd()
-	w = callFrom(e.g, "203.0.113.4:1", "POST", "/api/setup", `{"code":"`+code+`","name":"`+testName+`","password":"`+nextTestPassword+`"}`)
+	holdBack(e)
+	w = callFrom(g, tunnel, "POST", "/api/setup", `{"code":"`+code+`","name":"`+testName+`","password":"`+nextTestPassword+`"}`)
 	var started struct {
 		Key string `json:"key"`
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &started) != nil {
 		t.Fatalf("the setup code: %d %s", w.Code, w.Body)
 	}
+	setup := sessionCookie(t, w)
+	if w := callFrom(g, tunnel, "POST", "/api/setup/confirm", `{"code":"000000"}`, setup); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a wrong code for the setup: %d", w.Code)
+	}
+	holdBack(e)
 	confirm := `{"code":"` + phoneCode(t, started.Key, e.clock.now()) + `"}`
-	crowd()
-	if w := callFrom(e.g, "203.0.113.4:1", "POST", "/api/setup/confirm", confirm, sessionCookie(t, w)); w.Code != http.StatusOK {
+	if w := callFrom(g, tunnel, "POST", "/api/setup/confirm", confirm, setup); w.Code != http.StatusOK {
 		t.Fatalf("the setup's phone code: %d %s", w.Code, w.Body)
+	}
+}
+
+// When the tables are full, a name they do not hold waits the same whether it
+// has an account or not, and the owner still gets in on a known device.
+func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
+	e := newTestEnv(t).withAccount(t)
+	const owner = "192.0.2.50:1"
+	device, _ := ownerDevice(t, e, owner)
+	now := e.clock.now()
+	for _, kind := range []limitKind{bySource, byName} {
+		fillTable(e.g, kind, failures{count: 99, last: now, until: now.Add(maxWait)})
+	}
+	for i := range nameFailures {
+		if w := signInFrom(e.g, fmt.Sprintf("203.0.113.%d:1", i), fmt.Sprintf("newcomer%d", i), ""); w.Code != http.StatusUnauthorized {
+			t.Fatalf("newcomer %d: %d", i, w.Code)
+		}
+	}
+	for _, name := range []string{testName, "nobody", "newcomer0"} {
+		if w := signInFrom(e.g, "203.0.113.99:1", name, testPassword); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" {
+			t.Fatalf("%s from a new address: %d %q", name, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+	// A new address is not what waits: the known device's is one too.
+	w := callFrom(e.g, "203.0.113.50:1", "POST", "/api/session", passwordBody(testPassword), device)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("the known device's password: %d %s", w.Code, w.Body)
+	}
+	w = callFrom(e.g, "203.0.113.50:1", "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), device)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("the known device's code: %d %s", w.Code, w.Body)
+	}
+	// Full address table, names with room: an address goes uncounted, and
+	// waits for nothing.
+	clear(e.g.limits[byName].counts)
+	e.g.limits[byName].rest = failures{}
+	for i := range sourceFailures + 1 {
+		if w := signInFrom(e.g, "203.0.113.60:1", fmt.Sprintf("other%d", i), ""); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d from an address a full table has no room for: %d", i, w.Code)
+		}
+	}
+}
+
+// With the name table kept full, the owner's name gets no more wrong tries
+// than without, one try a minute for three hours (review of 18 December 2026:
+// it got one a minute, without end).
+func TestAFullNameTableStillCountsTheOwnersName(t *testing.T) {
+	tries := func(full bool) (checked int) {
+		e := newTestEnv(t).withAccount(t)
+		for m := range 180 {
+			if full && m%30 == 0 {
+				for i := range maxLimitKeys {
+					signInFrom(e.g, fmt.Sprintf("10.%d.%d.%d:1", m/30, i/16>>8, i/16&0xff), fmt.Sprintf("filler%d", i), "")
+				}
+			}
+			switch w := signInFrom(e.g, fmt.Sprintf("192.0.2.%d:1", m), testName, ""); w.Code {
+			case http.StatusUnauthorized:
+				checked++
+			case http.StatusTooManyRequests:
+			default:
+				t.Fatalf("try %d: %d", m, w.Code)
+			}
+			e.clock.add(time.Minute)
+		}
+		return checked
+	}
+	alone, full := tries(false), tries(true)
+	if alone < nameFailures || alone > 30 || full > alone {
+		t.Fatalf("in three hours %d tries got through with a full table, %d without", full, alone)
 	}
 }
 
@@ -189,70 +256,32 @@ func TestACompleteSignInForgetsTheNamesFailures(t *testing.T) {
 	}
 }
 
-// A passkey stands in for a fresh code even while the tables are full.
-func TestAFullTableTakesAPasskeyInPlaceOfAFreshCode(t *testing.T) {
-	g, c, e := readyGate(t)
-	p := newSoftPasskey(t)
-	const origin = "https://" + localHost
-	o := options(t, g, "/api/passkeys/options", c)
-	w := call(g, "POST", "/api/passkeys", asJSON(p.register("localhost", origin, o["challenge"].(string))), c)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("add: %d %s", w.Code, w.Body)
-	}
-	ready := sessionCookie(t, w)
-	e.clock.add(freshLife)
-	now := e.clock.now()
-	for _, kind := range []limitKind{bySource, byName} {
-		for i := range maxLimitKeys {
-			g.limits[kind].counts[fmt.Sprintf("filler:%d", i)] = &failures{count: 99, last: now, until: now.Add(maxWait)}
-		}
-	}
-	signInFrom(g, "203.0.113.1:1", "newcomer", "")
-	o = options(t, g, "/api/passkey/options", ready)
-	if w := call(g, "POST", "/api/passkey", asJSON(p.assert("localhost", origin, o["challenge"].(string))), ready); w.Code != http.StatusNoContent {
-		t.Fatalf("a passkey for a fresh code: %d %s", w.Code, w.Body)
-	}
-}
-
-// Someone with the password alone cannot end a signed-in session or a setup
-// by opening sign-ins that stop at the password.
+// What a session has shown decides which one makes room in a full table: the
+// password alone ends nothing that has shown more, and a setup, which only
+// the server's code starts, always finds room.
 func TestSignInsThatStopAtThePasswordEndNoSignedInSession(t *testing.T) {
-	e := newTestEnv(t).withAccount(t)
-	owner := e.signIn(t)
-	code, _, err := e.g.accounts.NewSetupCode(testName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := callFrom(e.g, "192.0.2.60:1", "POST", "/api/setup", `{"code":"`+code+`","name":"`+testName+`","password":"`+nextTestPassword+`"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("the setup: %d %s", w.Code, w.Body)
-	}
-	setup := sessionCookie(t, w)
-	for i := range maxSessions + 2 {
-		e.clock.add(time.Second)
-		if w := signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", i), testName, testPassword); w.Code != http.StatusNoContent {
-			t.Fatalf("password step %d: %d", i, w.Code)
+	fill := func(stage stage) *gate {
+		g := newTestEnv(t).g
+		for range maxSessions {
+			if err := g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: stage, name: "n0"}); err != nil {
+				t.Fatal(err)
+			}
 		}
+		return g
 	}
-	if got := status(t, e.g, owner); got == nil || got["stage"] != "ready" {
-		t.Fatalf("the signed-in session: %v", got)
-	}
-	if got := status(t, e.g, setup); got == nil || got["stage"] != "setup" {
-		t.Fatalf("the setup: %v", got)
-	}
-	// A table full of signed-in sessions takes no sign-in that has only shown
-	// the password; a complete sign-in still takes the oldest one's place.
-	f := newTestEnv(t)
-	for range maxSessions {
-		if err := f.g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: stageReady, name: "n0"}); err != nil {
-			t.Fatal(err)
+	for _, c := range []struct {
+		held, next stage
+		room       bool
+	}{
+		{stageCode, stageCode, true}, {stageCode, stageReady, true}, {stageCode, stageSetup, true},
+		{stageReady, stageCode, false}, {stageReady, stageReady, true}, {stageReady, stageSetup, true},
+		{stageSetup, stageCode, false}, {stageSetup, stageReady, false}, {stageSetup, stageSetup, true},
+	} {
+		g := fill(c.held)
+		err := g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: c.next, name: "n0"})
+		if room := err == nil; room != c.room || !room && err != errTooManySessions || len(g.sessions) != maxSessions {
+			t.Errorf("a session of stage %d among those of stage %d: %v, %d sessions", c.next, c.held, err, len(g.sessions))
 		}
-	}
-	if err := f.g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: stageCode, name: "n0"}); err != errTooManySessions {
-		t.Fatalf("a password-only sign-in in a table of signed-in sessions: %v", err)
-	}
-	if err := f.g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: stageReady, name: "n0"}); err != nil {
-		t.Fatalf("a complete sign-in: %v", err)
 	}
 	// A complete sign-in takes the place of one that stopped at the password
 	// before that of an older signed-in session.
@@ -272,6 +301,53 @@ func TestSignInsThatStopAtThePasswordEndNoSignedInSession(t *testing.T) {
 	}
 	if _, kept := h.g.sessions[idOf(sessionCookie(t, first))]; !kept {
 		t.Fatal("a complete sign-in ended an older signed-in session, not a half-finished one")
+	}
+}
+
+// Someone who signed in completely and keeps every session busy cannot keep
+// the owner from the setup code, which ends them all.
+func TestASetupFindsRoomAmongSignedInSessions(t *testing.T) {
+	e := newTestEnv(t).withAccount(t)
+	var held []*http.Cookie
+	for range maxSessions {
+		w := httptest.NewRecorder()
+		if err := e.g.issue(w, [32]byte{}, session{stage: stageReady, name: testName, revision: 1}); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, sessionCookie(t, w))
+	}
+	if w := call(e.g, "POST", "/api/session", passwordBody(testPassword), nil); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the password among signed-in sessions: %d", w.Code)
+	}
+	code, _, err := e.g.accounts.NewSetupCode(testName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(e.g, "POST", "/api/setup", `{"code":"`+code+`","name":"`+testName+`","password":"`+nextTestPassword+`"}`, nil)
+	var started struct {
+		Key string `json:"key"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &started) != nil {
+		t.Fatalf("the setup code: %d %s", w.Code, w.Body)
+	}
+	setup := sessionCookie(t, w)
+	// More signed-in sessions do not push the setup out.
+	for range maxSessions {
+		if err := e.g.issue(httptest.NewRecorder(), [32]byte{}, session{stage: stageReady, name: testName, revision: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = call(e.g, "POST", "/api/setup/confirm", `{"code":"`+phoneCode(t, started.Key, e.clock.now())+`"}`, setup)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the setup's phone code: %d %s", w.Code, w.Body)
+	}
+	if got := status(t, e.g, sessionCookie(t, w)); got == nil || len(e.g.sessions) != 1 {
+		t.Fatalf("after the setup: %v, %d sessions", got, len(e.g.sessions))
+	}
+	for _, c := range held {
+		if status(t, e.g, c) != nil {
+			t.Fatal("a session from before the setup still works")
+		}
 	}
 }
 

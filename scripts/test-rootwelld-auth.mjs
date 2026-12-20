@@ -228,10 +228,10 @@ function noSecrets(page) {
   assert.equal(page.$("status").textContent, "That code does not match.");
   assert.equal(page.$("code").value, "");
   noSecrets(page);
-  codeAnswer = text(429, "Too many wrong tries.");
+  codeAnswer = text(429, "Too many tries.");
   page.$("code").value = "123456";
   await page.submit("code-form");
-  assert.match(page.$("status").textContent, /Too many wrong tries/);
+  assert.match(page.$("status").textContent, /Too many tries/);
   codeAnswer = text(401, "Too many wrong codes. Sign in again.");
   page.$("code").value = "123456";
   await page.submit("code-form");

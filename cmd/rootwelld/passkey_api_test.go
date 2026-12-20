@@ -159,10 +159,16 @@ func TestPasskeysSignInAndStandInForAFreshCode(t *testing.T) {
 	if got := status(t, g, ready); got["stage"] != "ready" || got["fresh"] != true {
 		t.Fatalf("after the passkey: %v", got)
 	}
+	if got := tables(g); got != [limitKinds]int{} {
+		t.Fatalf("a complete sign-in left counts: %v", got)
+	}
 	// The same answer again: its challenge is spent.
 	again := e.passwordStep(t, testPassword)
 	if w := call(g, "POST", "/api/passkey", asJSON(answer), again); w.Code != http.StatusConflict {
 		t.Fatalf("a replayed answer: %d", w.Code)
+	}
+	if got := tables(g); got != [limitKinds]int{bySource: 1, byName: 1} {
+		t.Fatalf("a password without a code counts %v", got)
 	}
 	// A challenge made to add a passkey cannot sign.
 	o = options(t, g, "/api/passkeys/options", ready)
@@ -185,8 +191,8 @@ func TestPasskeysSignInAndStandInForAFreshCode(t *testing.T) {
 	if w := call(g, "POST", "/api/passkey", asJSON(forged), ready); w.Code != http.StatusUnauthorized {
 		t.Fatalf("a forged signature: %d", w.Code)
 	}
-	if f := g.limits[byName].counts[nameLimit(testName).key]; f == nil || f.count < 1 {
-		t.Fatal("a refused passkey did not count as a failure")
+	if _, s, ok := g.currentSession(requestWith(ready), false); !ok || s.wrong != 1 {
+		t.Fatalf("a refused passkey did not count as a wrong code: %d", s.wrong)
 	}
 	// Each challenge takes one answer in its own session: the genuine answer
 	// after the forged one finds it spent.
