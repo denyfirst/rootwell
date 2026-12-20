@@ -11,6 +11,7 @@ import (
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
+	"github.com/denyfirst/rootwell/internal/signaturecost"
 )
 
 const MaxBundleBytes = 768 << 10
@@ -75,7 +76,7 @@ func analyze(input, key, password []byte, owner, location string) ([]publicinven
 	})
 	if err != nil {
 		clear(canonical)
-		if errors.Is(err, browserprivateconvert.ErrInputPasswordRequired) || errors.Is(err, browserprivateconvert.ErrInputPasswordWrong) {
+		if browserprivateconvert.InputRefusal(err) {
 			return nil, nil, err
 		}
 		return nil, nil, ErrInvalid
@@ -94,6 +95,11 @@ var ErrSeparate = fmt.Errorf("%w: the files hold separate certificates", ErrInva
 // can sign certificates for any name. The authority's certificate alone is
 // accepted. It is ErrInvalid to any caller that does not ask for it.
 var ErrAuthorityKey = fmt.Errorf("%w: a private key is never kept with a certificate authority", ErrInvalid)
+
+// ErrTooMuch refuses files whose certificates ask for more signature checking
+// than signaturecost.Limit. It is ErrInvalid to any caller that does not ask
+// for it.
+var ErrTooMuch = fmt.Errorf("%w: %w", ErrInvalid, signaturecost.ErrTooMuch)
 
 // PrepareBundle selects one primary record while preserving all supplied public
 // certificates. Issuer signatures are checked, but no included root is trusted.
@@ -155,6 +161,9 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 					continue
 				}
 				_, err := assemble(records, signed, i)
+				if signed.work.Over() {
+					return publicinventory.Record{}, nil, ErrTooMuch
+				}
 				if err == nil {
 					savable = append(savable, choice)
 				} else if !errors.Is(err, ErrSeparate) {
@@ -176,6 +185,9 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 		return publicinventory.Record{}, nil, ErrAuthorityKey
 	}
 	r, err := assemble(records, signed, index)
+	if signed.work.Over() {
+		return publicinventory.Record{}, nil, ErrTooMuch
+	}
 	if err != nil {
 		return publicinventory.Record{}, nil, err
 	}
@@ -184,13 +196,14 @@ func PrepareBundle(input, key, password []byte, owner, location, selected string
 }
 
 // signatures checks whether one certificate of a file signed another, each
-// pair once: offering every choice assembles the same pairs again, and a file
-// of MaxBundleCertificates costs at most that many squared checks, each
-// against a key of at most limits.MaxRSAKeyBits.
+// pair once: offering every choice assembles the same pairs again. Together
+// the checks may cost at most signaturecost.Limit; past it no signature is
+// checked, and whoever assembled must refuse the file.
 type signatures struct {
 	certs   []*x509.Certificate
 	answers map[[2]int]bool
 	checks  int
+	work    signaturecost.Budget
 }
 
 func newSignatures(certs []*x509.Certificate) *signatures {
@@ -202,6 +215,9 @@ func (s *signatures) by(child, parent int) bool {
 	pair := [2]int{child, parent}
 	if answer, done := s.answers[pair]; done {
 		return answer
+	}
+	if !s.work.Spend(s.certs[child], s.certs[parent]) {
+		return false
 	}
 	s.checks++
 	answer := s.certs[child].CheckSignatureFrom(s.certs[parent]) == nil

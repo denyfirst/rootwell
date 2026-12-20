@@ -401,6 +401,15 @@
     return concat([...locals, directory, new Uint8Array(end.buffer)]);
   }
 
+  // A private key refused for its size: another password would not help.
+  const keyTooLarge = "An RSA key can be up to 8,192 bits, the most Rootwell reads.";
+
+  // Why the engine did not say which certificate signed which.
+  function chainProblem(code) {
+    return code === "too-much-checking" ? "These certificates take too long to check together. Choose fewer of them at a time."
+      : "These certificates do not belong together. Choose them one at a time.";
+  }
+
   // What is wrong with one chosen file, in words that name the file. The
   // codes come from the engine's readFile.
   function fileProblem(name, code) {
@@ -410,6 +419,8 @@
       case "certificate-request": return name + " is a certificate request, not a certificate. Send it to your certificate provider.";
       case "damaged-certificate": return name + " holds a damaged certificate.";
       case "key-too-large": return name + " holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads.";
+      case "certificate-value-limit": return name + " holds a certificate that lists more than 4,096 names and other entries, the most Rootwell reads.";
+      case "private-key-too-large": return name + " holds a private key that is too large. " + keyTooLarge;
       case "several-keys": return name + " holds more than one private key. Keep one key per file.";
       case "certificate-count-limit": return name + " holds more than 64 certificates.";
       case "p7b-unsupported": return name + " is a P7B file that holds more than certificates. Rootwell reads P7B files that hold certificates only.";
@@ -428,13 +439,15 @@
       case "pfx-no-integrity": return "This PFX has no integrity check, so Rootwell cannot tell whether it was changed. Export it again with a password.";
       case "pfx-contents": return "This PFX opened, but it does not hold one private key with its certificate.";
       case "pfx-not-pfx": return "This file is not a PFX Rootwell can read.";
+      case "pfx-key-too-large": return "The private key in this PFX is too large. " + keyTooLarge;
+      case "pfx-too-much-checking": return "The certificates in this PFX take too long to check together.";
       default: return "This PFX could not be opened. Try again.";
     }
   }
 
   Object.defineProperty(globalThis, "rootwellUI", {
     value: Object.freeze({ icon, el, lifetime, pill, current, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
-      chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem }),
+      chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem, chainProblem, keyTooLarge }),
     writable: false, configurable: false, enumerable: false,
   });
 })();

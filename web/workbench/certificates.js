@@ -34,6 +34,11 @@
     503: "Rootwell is busy. Try again in a moment.",
   };
   const wrongKeyPassword = "That password does not open the key.";
+  const keyTooLarge = "This key is too large. " + ui.keyTooLarge;
+  // Why an old-style locked key did not open.
+  const unopened = (answer) => answer && answer.error === "wrong-password" ? wrongKeyPassword :
+    answer && answer.error === "private-key-too-large" ? keyTooLarge :
+      answer && answer.error === "input-password-required" ? "This key is locked. Enter its password." : "Rootwell could not open this key.";
   const separate = "These files hold separate certificates. Rootwell keeps one certificate, with its own chain, at a time: add each one from its own file.";
   const authorityKey = "This is a certificate authority (CA). Rootwell never keeps a CA's private key: it could sign a certificate for any website. Add the CA certificate alone, without its key.";
   // Refusals the server names, in the page's words.
@@ -62,6 +67,8 @@
       if (response.status === 422 && response.headers.get("X-Rootwell-Refusal") === "key-password-wrong") throw new Plain(wrongKeyPassword);
       if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "separate-certificates") throw new Plain(separate);
       if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "authority-key") throw new Plain(authorityKey);
+      if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "private-key-too-large") throw new Plain(keyTooLarge);
+      if (response.status === 400 && response.headers.get("X-Rootwell-Refusal") === "too-much-checking") throw new Plain(ui.chainProblem("too-much-checking"));
       const named = response.status === 409 && refusals[response.headers.get("X-Rootwell-Refusal")];
       if (named) throw new Plain(named);
       if (response.status === 409) void load();
@@ -897,7 +904,7 @@
           const opened = await globalThis.rootwellFileWorker.unlock(engine.module, parts.key, password, controller.signal).catch(() => null);
           if (!opened || opened.ok !== true || !(opened.result.key instanceof Uint8Array)) {
             keyFilePasswordField.hidden = false;
-            throw new Plain(opened && opened.error === "wrong-password" ? wrongKeyPassword : "Rootwell could not open this key.");
+            throw new Plain(unopened(opened));
           }
           key.fill(0);
           key = opened.result.key;
@@ -1268,7 +1275,7 @@
     if (parts.length === 1) return parts[0].bytes.slice();
     const list = parts.flatMap((p) => p.list);
     const analysis = JSON.parse(engine.analyze(parts.map((p) => p.bytes)));
-    if (!analysis.result || analysis.result.certificates.length !== list.length) throw new Plain("These certificates do not belong together. Add them one at a time.");
+    if (!analysis.result || analysis.result.certificates.length !== list.length) throw new Plain(ui.chainProblem(analysis.error));
     const order = ui.chainOrder(list, analysis.result);
     const rest = list.map((_, i) => i).filter((i) => !order.includes(i));
     const where = [];
@@ -1326,8 +1333,7 @@
         return;
       }
       if (!answer || answer.ok !== true || !(answer.result.key instanceof Uint8Array)) {
-        return say(addStatus, "bad", answer && answer.error === "wrong-password" ? wrongKeyPassword :
-          answer && answer.error === "input-password-required" ? "This key is locked. Enter its password." : "Rootwell could not open this key.");
+        return say(addStatus, "bad", unopened(answer));
       }
       add.key.fill(0);
       add.key = answer.result.key;

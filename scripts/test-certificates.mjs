@@ -77,7 +77,7 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // a save would do (finish a request, renew or replace a saved certificate).
 // alerts and sites: what /api/alerts and /api/watch answer; side, when set,
 // answers both instead (a refusal, another shape, or a reply held back).
-const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, fresh: true, freshAnswer: true, freshAsked: 0,
+const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, refuse: "", fresh: true, freshAnswer: true, freshAsked: 0,
   alerts: { email: null, telegram: null, log: [] }, sites: [], side: null };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
@@ -155,12 +155,14 @@ async function fetch(url, options) {
       return new Response(body.pair ? "zip-bytes" : body.pfx ? "pfx-bytes" : "-----BEGIN CERTIFICATE-----\n", { status: 200 });
     case "/api/certificates/key/check":
     case "/api/certificates/key/save": {
+      if (api.refuse) return reply(400, "refused", { "X-Rootwell-Refusal": api.refuse });
       assert.equal("password" in body, false, "no Rootwell password is sent");
       const status = Buffer.from(body.private_key, "base64").toString().includes("synthetic-mismatch") ? "mismatch" : "matched";
       if (url.endsWith("save")) { target.has_private_key = true; target.key_status = status; api.generation++; }
       return reply(200, listing([{ ...target, has_private_key: true, key_status: status }]));
     }
     default: {
+      if (api.refuse) return reply(400, "refused", { "X-Rootwell-Refusal": api.refuse });
       if (api.separate) return reply(400, "These files hold separate certificates.", { "X-Rootwell-Refusal": "separate-certificates" });
       if (api.authority) return reply(400, "This is a certificate authority.", { "X-Rootwell-Refusal": "authority-key" });
       const { chosen, certificates, toRecord } = parse(body);
@@ -560,6 +562,24 @@ assert.match(status(), /The key is saved/);
   await $("key-save").listeners.click();
   await settle();
   assert.ok(!keySent().includes("EC PARAMETERS") && keySent().includes("PRIVATE KEY"));
+  // A key too large is named, whether the server or this browser refuses it.
+  const tooLarge = "This key is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.";
+  const savesUntilNow = api.requests.filter((r) => r.url === "/api/certificates/key/save").length;
+  api.refuse = "private-key-too-large";
+  $("key-file").files = [new File([bytesOf("private_large")], "big.key")];
+  await $("key-save").listeners.click();
+  await settle();
+  assert.equal(status(), tooLarge);
+  api.refuse = "";
+  const sentUntilNow = api.requests.length;
+  $("key-password").value = fixture.key_password;
+  $("key-file").files = [new File([bytesOf("old_large")], "big-old.key")];
+  await $("key-save").listeners.click();
+  await settle();
+  assert.equal(status(), tooLarge);
+  assert.equal(api.requests.length, sentUntilNow, "an old-style key too large never reaches the server");
+  assert.equal(api.requests.filter((r) => r.url === "/api/certificates/key/save").length, savesUntilNow);
+  $("key-password").value = "";
   $("sheet-close").listeners.click();
 }
 assert.match($("sheet-facts").text(), /Private key Saved/);
@@ -693,6 +713,47 @@ assert.doesNotMatch($("add-status").text(), /could not read these files/);
 assert.equal($("add-save").disabled, true);
 api.authority = false;
 $("add-close").listeners.click();
+
+// What costs too much to read is named: a key or a set of certificates the
+// server refuses, and a certificate, an old-style key or a PFX this browser
+// refuses itself, before anything is sent.
+{
+  const said = () => $("add-status").text();
+  const tooLarge = "This key is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.";
+  for (const [refusal, words] of [["private-key-too-large", tooLarge], ["too-much-checking", "These certificates take too long to check together. Choose fewer of them at a time."]]) {
+    api.refuse = refusal;
+    await dropAdd(new File([bytesOf("leaf")], "cert.pem"), new File([bytesOf("key")], "shop.key"));
+    assert.equal(said(), words);
+    assert.equal($("add-save").disabled, true);
+    api.refuse = "";
+    $("add-close").listeners.click();
+  }
+  const sentUntilNow = api.requests.length;
+  await dropAdd(new File([bytesOf("many_names")], "names.pem"));
+  assert.equal(said(), "names.pem holds a certificate that lists more than 4,096 names and other entries, the most Rootwell reads.");
+  await dropAdd(new File([bytesOf("tangled")], "one.pem"), new File([bytesOf("issuer")], "two.pem"));
+  assert.equal(said(), "These certificates take too long to check together. Choose fewer of them at a time.");
+  await dropAdd(new File([bytesOf("leaf")], "cert.pem"), new File([bytesOf("old_large")], "old.key"));
+  $("add-password").value = fixture.key_password;
+  await $("add-unlock").listeners.click();
+  await settle();
+  assert.equal(said(), tooLarge);
+  $("add-close").listeners.click();
+  for (const [name, words] of [
+    ["pfx_large", "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads."],
+    ["pfx_far_large", "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads."],
+    ["pfx_tangled", "The certificates in this PFX take too long to check together."],
+  ]) {
+    await dropAdd(new File([bytesOf(name)], "big.pfx"));
+    $("add-password").value = fixture.pfx_password;
+    await $("add-unlock").listeners.click();
+    await settle();
+    assert.equal(said(), words, name);
+    assert.equal($("add-save").disabled, true);
+    $("add-close").listeners.click();
+  }
+  assert.equal(api.requests.length, sentUntilNow, "nothing this browser refuses is sent");
+}
 
 // A PFX opens with its password; its key travels locked.
 const pfxFrom = signals.length;

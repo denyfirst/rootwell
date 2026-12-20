@@ -21,7 +21,9 @@ variables.
   DER; maximum 64 KiB;
 - PKCS#8 algorithms: RSA, ECDSA, and Ed25519;
 - maximum RSA key size, in the key and in the certificate: 8,192 bits
-  (ADR 0098).
+  (ADR 0098). Every number of the private key is held to it, before anything
+  calculates with them (ADR 0113);
+- maximum names, uses and extensions in the certificate: 4,096 (ADR 0113).
 
 Extensions do not choose the parser. Extra blocks, trailing bytes or fields,
 PEM headers, malformed keys, unknown algorithms, and encrypted keys are rejected.

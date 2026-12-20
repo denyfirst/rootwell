@@ -93,33 +93,66 @@ Guarded by `TestEmailStopsReadingAServerThatNeverStops`,
 `TestEveryHTTPServerBoundsItsMessages`, `scripts/test-container-config.mjs`
 and `scripts/test-container-volume.sh`.
 
-## C120 — No signature is checked against an RSA key larger than Rootwell reads, and a file is counted as it is read (ADR 0098)
+## C120 — What a certificate or key file costs is measured before it is paid (ADR 0098, ADR 0113)
 
 Every RSA key Rootwell reads is at most `limits.MaxRSAKeyBits`, 8,192 bits: a
 private key, and the public key of a certificate or a request. Every
 certificate and request is read by `certinspect.ParseDER` or
 `certinspect.ParseRequestDER`, which refuse a larger RSA key before anything
 else sees it, so no signature is ever checked against one, on a page or on
-the server; nothing else in `cmd/` or `internal/` calls crypto/x509's
-readers. A TLS handshake reads a server's certificates itself, and Go's TLS
+the server; nothing in `cmd/` or `internal/` calls another function that reads
+a certificate or a key, for itself or for its caller, outside the places that
+bound its size. A TLS handshake reads a server's certificates itself, and Go's TLS
 refuses an RSA key over the same 8,192 bits. The pages, Inspect and
 `rootwell inspect` name the refusal.
 Saving a file of certificates checks each pair once, however many choices it
-offers, so a file of at most 16 costs at most 256 checks. A P7B is counted
+offers, so a file of at most 16 asks for at most 256 checks. A P7B is counted
 while it is read: one element more than a level may hold stops the reading,
 before the rest are decoded.
+
+An RSA private key is measured before anything calculates with it, and every
+number of it counts, not the modulus alone: a plain key, an encrypted PKCS#8
+key and an old-style key after they are opened. What cannot be measured is
+refused. The key in a PFX is refused before a password is tried when its bag
+is longer than 8 KiB. What a certificate or request is made of is counted
+before it is read, at most 16,384 DER elements, and it lists at most 4,096
+names, uses and extensions. The signatures checked among one set of
+certificates may cost at most `signaturecost.Limit`, about two seconds in the
+pages' engine; past it the set is refused and no part of an answer is given.
+The pages and the server name each refusal, and never call a key that is too
+large a wrong password. One cost stays without a limit and is accepted: a
+second key, or a certificate with too many names, hidden inside a PFX's
+encrypted safe, opened only in a page worker stopped at its deadline or in the
+one-shot command line, never on the server.
 
 Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateIsRead`,
 `TestARequestWhoseRSAKeyIsTooLargeIsRefusedBeforeItsSignature`,
 `TestOnlyRSAKeysHaveASizeToLimit`,
-`TestEveryCertificateIsReadWhereItsKeyIsBounded`,
+`TestEveryCertificateAndKeyIsReadWhereItsSizeIsBounded`,
 `TestSplitNamesACertificateWhoseRSAKeyIsTooLarge`,
 `TestProcessNamesAnRSAKeyTooLargeToRead`,
 `TestInspectNamesAnRSAKeyTooLargeToRead`,
 `TestEachPairOfCertificatesIsCheckedOnce`,
 `TestTheBundleReaderChecksSignaturesInOnePlace`,
-`TestABundleOfManyElementsIsRefusedBeforeTheyAreRead` and
-`scripts/test-browser-wasm.mjs`.
+`TestABundleOfManyElementsIsRefusedBeforeTheyAreRead`,
+`TestEveryNumberOfAnRSAKeyIsMeasured`, `TestNothingUnmeasuredPasses`,
+`FuzzWhatCryptoX509ReadsIsMeasured`,
+`TestAKeyTooLargeIsNamedAndNeverCalledAWrongPassword`,
+`TestAKeyTooLargeIsNamed`, `TestAPrivateKeyTooLargeIsNamed`,
+`TestAKeyBagTooLongIsRefusedBeforeThePassword`,
+`TestAKeyJustTooLargeIsNamedAfterThePassword`,
+`TestACheckIsNeverCountedBelowWhatItTook`,
+`TestABudgetStopsAtItsLimitAndStaysStopped`, `TestALargeHonestFileFits`,
+`TestProcessBoundsSignatureWork`, `TestInspectNamesTooMuchChecking`,
+`TestPrepareNamesTooMuchChecking`, `TestTooMuchCheckingIsRefusedByName`,
+`TestNothingIsCheckedPastTheLimit`,
+`TestWhatACertificateIsMadeOfIsCountedBeforeItIsRead`,
+`TestACertificateListsAsManyValuesAsTheLimit`,
+`FuzzEveryListedValueWasCounted`,
+`TestSplitNamesACertificateWithTooManyValues`,
+`TestLinuxWhatIsTooLargeIsRefusedByName`, `scripts/test-browser-wasm.mjs`,
+`scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
+`scripts/test-certificates.mjs`.
 
 ## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109)
 
@@ -1051,7 +1084,9 @@ check the page reads the kept certificates with the signed-in list request
 Certificates makes, and calls one the certificate the site sends only by its
 whole SHA-256 fingerprint; a name only finds the kept certificate the site
 should send, and an unreadable or late list leaves the result as it is
-(ADR 0097).
+(ADR 0097). It recommends putting a kept certificate on the server only while
+browsers accept it: for one that has not started it says from when, and for
+one that has ended it says to renew it (ADR 0113).
 
 Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestSameIssuerNameCannotForgeSignatureLinkOrTrust`,
@@ -1277,8 +1312,8 @@ Guarded by `TestProcessCertificate`,
 ## C18 — Private-key matching is strict, bounded, and secret-free
 
 Matching accepts exactly one certificate and one unencrypted PKCS#8, PKCS#1,
-or SEC1 private key. Private-key files are bounded to 64 KiB, large RSA work is
-capped, encrypted/unsupported/malformed/mixed/trailing objects and extra DER
+or SEC1 private key. Private-key files are bounded to 64 KiB, every number of
+an RSA key is measured before it is used (C120), encrypted/unsupported/malformed/mixed/trailing objects and extra DER
 fields fail closed, and input paths or bytes never appear in output. Only
 canonical public-key
 material is compared; result models contain no private values. Clearing a
@@ -1376,7 +1411,7 @@ It checks raw issuer/subject name equality, CA constraints, and the certificate
 signature before listing a possible issuer. Ambiguous parents remain separate
 candidates; a self-signed CA is not a trust anchor. There is no hostname, time,
 complete path, algorithm-policy, revocation, or private-key verdict. Signature
-work is capped at 256 checks. Malformed, changed, duplicate, excessive, or
+work is capped by what it costs, and past the cap nothing is listed (C120). Malformed, changed, duplicate, excessive, or
 secret-bearing input hides the entire Inspect result. Inspect and Convert use
 these links only to order and label the chain, drawn as text; Inspect calls a
 chain complete when it ends at a self-signed certificate, which describes the
@@ -1862,7 +1897,8 @@ not prove hostname, trust, revocation, or a live deployment. Runtime memory
 erasure is best effort, not guaranteed. An unbounded KDF hidden in an
 encrypted safe is not detected before decode; the CLI deadline limits the
 operator-facing wait, but this decoder must not be reused in a long-lived
-process. With Windows attributes, a CRL, secret or nested bag inside an
+process. A visible key bag longer than 8 KiB is refused before the password,
+and a key over the size limit that fits is named after it (C120). With Windows attributes, a CRL, secret or nested bag inside an
 encrypted safe would be skipped, not stored.
 
 Guarded by `TestInspectModernPFXPublicOnly`,
@@ -1939,7 +1975,8 @@ PKCS#8 PEM/DER key. Since ADR 0089 the engine's key entry points first read
 the key as C115 does: a byte order mark, text around the block or an
 `EC PARAMETERS` block for the key's own curve may come with it, and an old
 OpenSSL `Proc-Type` encrypted key is opened with its password (never
-written in that form). Inspection returns public metadata only. An encrypted key
+written in that form). An encrypted PKCS#8 key is opened with the standard
+library and measured before it is parsed (C120). Inspection returns public metadata only. An encrypted key
 needs its current password before any format is offered, and again on export;
 a wrong password publishes nothing and is named as wrong. Export binds the full displayed public
 fingerprint. The PEM choice is encrypted PKCS#8 when the person types or

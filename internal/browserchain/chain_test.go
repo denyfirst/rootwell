@@ -2,12 +2,15 @@ package browserchain
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -107,15 +110,67 @@ func TestProcessRejectsUnsafeCollectionsWithoutEcho(t *testing.T) {
 	}
 }
 
-func TestProcessBoundsSignatureWork(t *testing.T) {
+// sameNameAuthorities is the bundle that gives every pair a reason to be
+// checked: n self-signed authorities of one name on one curve.
+func sameNameAuthorities(t *testing.T, n int, curve elliptic.Curve) []byte {
+	t.Helper()
 	var bundle []byte
-	for serial := int64(1); serial <= 17; serial++ {
-		certificate, _, _ := makeCertificate(t, serial, "same-subject.invalid", nil, nil, true)
+	for serial := range n {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &x509.Certificate{SerialNumber: big.NewInt(int64(serial + 1)), Subject: pkix.Name{CommonName: "same-subject.invalid"},
+			NotBefore: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), NotAfter: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+	return bundle
+}
+
+// The limit is on the work, not on the number of checks: thirty-six checks
+// against P-521 keys are too many and 289 against P-256 keys are not.
+func TestProcessBoundsSignatureWork(t *testing.T) {
+	for _, inputs := range [][][]byte{
+		{sameNameAuthorities(t, 17, elliptic.P256())},
+		{sameNameAuthorities(t, 5, elliptic.P521())},
+	} {
+		response := parseResponse(t, inputs)
+		if !response.OK || response.Error != "" {
+			t.Fatalf("a set within the limit: %#v", response)
+		}
+		for i, c := range response.Result.Certificates {
+			if !c.SelfSigned || len(c.Parents) != 0 {
+				t.Fatalf("certificate %d: %#v", i, c)
+			}
+		}
+	}
+	for name, inputs := range map[string][][]byte{
+		"one file":  {sameNameAuthorities(t, 6, elliptic.P521())},
+		"two files": {sameNameAuthorities(t, 3, elliptic.P521()), sameNameAuthorities(t, 3, elliptic.P521())},
+		"cheap key": {sameNameAuthorities(t, 33, elliptic.P256())},
+	} {
+		response := parseResponse(t, inputs)
+		if response.OK || response.Result != nil || response.Error != ErrorTooMuch {
+			t.Fatalf("%s past the limit: %#v", name, response)
+		}
+	}
+}
+
+// A file with the most certificates Rootwell reads, each with its own name,
+// is nowhere near the limit, whatever keys websites use.
+func TestALongListOfCertificatesIsNotTooMuch(t *testing.T) {
+	var bundle []byte
+	for serial := range 64 {
+		certificate, _, _ := makeCertificate(t, int64(serial+1), fmt.Sprintf("root-%d.invalid", serial), nil, nil, true)
 		bundle = append(bundle, certificate...)
 	}
-	response := parseResponse(t, [][]byte{bundle})
-	if response.OK || response.Result != nil || response.Error != "invalid-public-collection" {
-		t.Fatalf("signature work limit: %#v", response)
+	if response := parseResponse(t, [][]byte{bundle}); !response.OK || len(response.Result.Certificates) != 64 {
+		t.Fatalf("64 separate authorities: %#v", response)
 	}
 }
 

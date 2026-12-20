@@ -269,7 +269,7 @@ func FuzzInspectPrivateKeyNoSecretEcho(f *testing.F) {
 		// Inspect must return only these exact, public sentinels. Looking for
 		// arbitrary input substrings in the error yields false positives for
 		// short inputs that happen to occur in a fixed error message.
-		if err != nil && err != ErrInvalid && err != ErrInputPasswordRequired {
+		if err != nil && err != ErrInvalid && err != ErrInputPasswordRequired && err != ErrInputKeyTooLarge {
 			t.Fatal("inspection returned a non-public error")
 		}
 	})

@@ -32,6 +32,7 @@
     "input-too-large": "The files are larger than 16 MB together.",
     "certificate-count-limit": "There are more than 64 certificates in these files.",
     "duplicate-certificate": "The same certificate appears twice. Choose each file once.",
+    "metadata-limit": "The certificates list more names and other text than Rootwell shows.",
   };
 
   function forget() {
@@ -278,7 +279,7 @@
         data.parts[i] = parts.certificates;
       }
       const analysis = JSON.parse(engine.analyze(data.parts));
-      if (analysis.error || !analysis.result || analysis.result.certificates.length !== certificates.length) return fail("These files do not belong together. Open them one at a time.");
+      if (analysis.error || !analysis.result || analysis.result.certificates.length !== certificates.length) return fail(ui.chainProblem(analysis.error));
       const order = ui.chainOrder(certificates, analysis.result);
       const first = order[0];
       // The details come from the certificate's own bytes, read again.
@@ -345,7 +346,8 @@
       if (controller !== keyController) return;
       if (!answer.ok) {
         keyStatus.replaceChildren(ui.el("span", "error-text", answer.error === "input-password-required" ? "This key is protected. Enter its password and check again." :
-          answer.error === "wrong-password" ? "That password does not open the key." : "This is not a private key Rootwell can read."));
+          answer.error === "wrong-password" ? "That password does not open the key." :
+            answer.error === "private-key-too-large" ? "This key is too large. " + ui.keyTooLarge : "This is not a private key Rootwell can read."));
         return;
       }
       const matched = answer.records.some((r) => r.key_status === "matched");

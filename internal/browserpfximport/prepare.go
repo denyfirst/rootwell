@@ -71,6 +71,9 @@ func Prepare(input, password []byte) (prepared Prepared, err error) {
 	// Reuse the same chain/primary policy that the server will enforce again.
 	record, canonical, err := certificatepair.PrepareBundle(prepared.Certificate, nil, nil, "", "", prepared.Fingerprint)
 	clear(canonical)
+	if errors.Is(err, certificatepair.ErrTooMuch) {
+		return prepared, errors.Join(ErrInvalid, certificatepair.ErrTooMuch)
+	}
 	if err != nil || record.Fingerprint != prepared.Fingerprint || len(record.BundleDER) != len(certificates) {
 		return prepared, ErrInvalid
 	}

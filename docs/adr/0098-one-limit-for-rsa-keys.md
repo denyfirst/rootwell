@@ -30,6 +30,9 @@ an ACME answer.
 
 - One limit, `limits.MaxRSAKeyBits`, 8,192 bits, for every RSA key Rootwell
   reads: a private key, and the public key of a certificate or of a request.
+  A private key was measured by its modulus alone, and after it was read when
+  it came encrypted; [ADR 0113](0113-what-a-file-costs-is-measured-before-it-is-paid.md)
+  measures every number of it first.
 - Every certificate and request is read by `certinspect.ParseDER` or
   `certinspect.ParseRequestDER`, which refuse a larger RSA key before
   anything else sees it, so no signature is checked against one. An
@@ -40,7 +43,8 @@ an ACME answer.
   is larger than 8,192 bits, the most Rootwell reads". Inspect and
   `rootwell inspect` say the same.
 - Saving a file of certificates checks each pair of its at most 16
-  certificates once, however many choices it offers: at most 256 checks.
+  certificates once, however many choices it offers: at most 256 checks. Since
+  ADR 0113 their cost is bounded too.
 - A P7B is counted while it is read. Each level may hold only so many
   elements (two, one, six, one, and 64 certificates), and one more stops the
   reading.
@@ -52,7 +56,8 @@ an ACME answer.
   bits before, is refused. Such keys are rare, and Go's own TLS refuses
   them, so Rootwell could never check a website that used one.
 - The work a certificate file causes is bounded: a check against the largest
-  key Rootwell reads takes a few milliseconds.
+  RSA key Rootwell reads takes a few milliseconds on the server, and up to 20
+  on a page. A P-521 key costs a page three times that, which ADR 0113 counts.
 
 ## Rejected alternatives
 
@@ -64,14 +69,15 @@ an ACME answer.
   missed.
 - A budget of checks per file instead of remembering each pair: it would
   refuse a large real file at an arbitrary count, while remembering bounds the
-  cost and refuses nothing.
+  cost and refuses nothing. ADR 0113 adds a budget of their cost, not their
+  count, which a large real file stays well inside.
 
 ## Verified by
 
 `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateIsRead`,
 `TestARequestWhoseRSAKeyIsTooLargeIsRefusedBeforeItsSignature`,
 `TestOnlyRSAKeysHaveASizeToLimit`,
-`TestEveryCertificateIsReadWhereItsKeyIsBounded`,
+`TestEveryCertificateAndKeyIsReadWhereItsSizeIsBounded`,
 `TestSplitNamesACertificateWhoseRSAKeyIsTooLarge`,
 `TestProcessNamesAnRSAKeyTooLargeToRead`,
 `TestInspectNamesAnRSAKeyTooLargeToRead`,

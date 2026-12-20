@@ -40,6 +40,8 @@ var (
 	ErrTooManyCertificates = errors.New("the file holds more than 64 certificates")
 	ErrPKCS7               = errors.New("the PKCS#7 bundle holds something other than certificates")
 	ErrKeyTooLarge         = errors.New("the file holds a certificate whose RSA key is larger than Rootwell reads")
+	ErrTooManyValues       = errors.New("the file holds a certificate with more names and other entries than Rootwell reads")
+	ErrPrivateKeyTooLarge  = errors.New("the private key is larger than Rootwell reads")
 	ErrKeyParameters       = errors.New("the EC parameters do not belong to the key")
 	ErrNoKey               = errors.New("the file holds no private key")
 	ErrPasswordRequired    = errors.New("the key is locked with a password")
@@ -97,29 +99,41 @@ func splitBinary(input []byte) (Parts, error) {
 		return Parts{PFX: true}, nil
 	case pkcs7certs.IsPKCS7(input):
 		certificates, err := pkcs7certs.Parse(input)
-		if errors.Is(err, certinspect.ErrKeyTooLarge) {
-			return Parts{}, ErrKeyTooLarge
-		}
 		if err != nil {
-			return Parts{}, ErrPKCS7
+			return Parts{}, certificateRefusal(err, ErrPKCS7)
 		}
 		return certificatePart(certificates), nil
 	}
 	if _, _, err := certinspect.Parse(input); err == nil {
 		return certificatePart([][]byte{bytes.Clone(input)}), nil
-	} else if errors.Is(err, certinspect.ErrKeyTooLarge) {
-		return Parts{}, ErrKeyTooLarge
+	} else if refusal := certificateRefusal(err, nil); refusal != nil {
+		return Parts{}, refusal
 	}
 	if int64(len(input)) > limits.MaxPrivateKeyBytes {
 		return Parts{}, ErrUnreadable
 	}
-	if keymatch.WithPrivateKey(input, func(any, keymatch.Encoding) error { return nil }) == nil {
+	switch err := keymatch.WithPrivateKey(input, func(any, keymatch.Encoding) error { return nil }); {
+	case err == nil:
 		return Parts{Key: bytes.Clone(input)}, nil
+	case errors.Is(err, keymatch.ErrPrivateKeyResourceLimit):
+		return Parts{}, ErrPrivateKeyTooLarge
 	}
 	if encryptedPKCS8Shape(input) {
 		return Parts{Key: bytes.Clone(input), KeyLocked: true}, nil
 	}
 	return Parts{}, ErrUnreadable
+}
+
+// certificateRefusal names a certificate refused for its size, and answers
+// otherwise for any other error.
+func certificateRefusal(err, otherwise error) error {
+	switch {
+	case errors.Is(err, certinspect.ErrKeyTooLarge):
+		return ErrKeyTooLarge
+	case errors.Is(err, certinspect.ErrResourceLimit):
+		return ErrTooManyValues
+	}
+	return otherwise
 }
 
 // encryptedPKCS8Shape recognises an EncryptedPrivateKeyInfo without
@@ -214,10 +228,8 @@ func splitText(text []byte) (Parts, error) {
 			if len(block.Headers) != 0 {
 				return fail(ErrUnknownBlock)
 			}
-			if _, _, err := certinspect.Parse(block.Bytes); errors.Is(err, certinspect.ErrKeyTooLarge) {
-				return fail(ErrKeyTooLarge)
-			} else if err != nil {
-				return fail(ErrBadCertificate)
+			if _, _, err := certinspect.Parse(block.Bytes); err != nil {
+				return fail(certificateRefusal(err, ErrBadCertificate))
 			}
 			certificates = append(certificates, block.Bytes)
 		case "PKCS7", "PKCS #7 SIGNED DATA":
@@ -225,11 +237,8 @@ func splitText(text []byte) (Parts, error) {
 				return fail(ErrUnknownBlock)
 			}
 			bundle, err := pkcs7certs.Parse(block.Bytes)
-			if errors.Is(err, certinspect.ErrKeyTooLarge) {
-				return fail(ErrKeyTooLarge)
-			}
 			if err != nil {
-				return fail(ErrPKCS7)
+				return fail(certificateRefusal(err, ErrPKCS7))
 			}
 			certificates = append(certificates, bundle...)
 		case "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY":
@@ -363,6 +372,8 @@ func Unlock(key, password []byte) ([]byte, error) {
 	switch {
 	case errors.Is(err, legacypemkey.ErrWrongPassword):
 		return nil, ErrWrongPassword
+	case errors.Is(err, legacypemkey.ErrKeyTooLarge):
+		return nil, ErrPrivateKeyTooLarge
 	case err != nil:
 		return nil, ErrUnknownBlock
 	}

@@ -328,6 +328,44 @@ for (const bad of ["", "   ", "shop example.com"]) {
   assert.equal(row.children[0].className, "notice info");
   assert.match(row.text(), /^The site sends a different certificate from the one you keep for this name, and it ends later than yours \(.+\)\. If it is yours, add it in Certificates so Rootwell watches it\. See the one you keep$/);
 
+  // Browsers refuse a certificate before its first day and after its last, so
+  // one kept for later is not recommended before it starts, and one that has
+  // ended is not recommended at all.
+  const shown = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const early = (hex, extra) => record(hex, { not_before: days(5), not_after: days(400), ...extra });
+  row = await kept([early("10".repeat(32))]);
+  assert.equal(row.children[0].className, "notice info");
+  assert.equal(row.text(), `The site does not send the certificate you keep for this name. Browsers accept yours from ${shown(days(5))}: put it on the server then. See yours`);
+  assert.equal(linkOf(row).href, "/certificates#" + "10".repeat(32));
+  // With one that works today beside it, today's is named, though it ends
+  // sooner; but not one that ends before the site's own.
+  row = await kept([early("11".repeat(32)), record("12".repeat(32), { not_before: days(-5), not_after: days(90) })]);
+  assert.equal(row.children[0].className, "notice weak");
+  assert.match(row.text(), /: put yours on the server\. See yours$/);
+  assert.equal(linkOf(row).href, "/certificates#" + "12".repeat(32));
+  row = await kept([early("13".repeat(32)), record("14".repeat(32), { not_before: days(-5), not_after: days(60) })]);
+  assert.match(row.text(), /put it on the server then\. See yours$/);
+  assert.equal(linkOf(row).href, "/certificates#" + "13".repeat(32));
+  // An early one that ends before the site's own changes nothing.
+  row = await kept([early("15".repeat(32), { not_after: days(30) })]);
+  assert.match(row.text(), /it ends later than yours/);
+  // The second it starts, it works.
+  row = await kept([early("16".repeat(32), { not_before: new Date(Date.now() - 1000).toISOString() })]);
+  assert.match(row.text(), /put yours on the server\. See yours$/);
+  // The replaced one is still sent, and the newer one does not work yet, or
+  // not any more.
+  row = await kept([record(sentHex, { replaced_by: colons(newerHex) }), early(newerHex)]);
+  assert.equal(row.children[0].className, "notice info");
+  assert.equal(row.text(), `The site still sends a certificate you have replaced. Browsers accept the newer one from ${shown(days(5))}: put it on the server then. See the newer one`);
+  row = await kept([record(sentHex, { replaced_by: colons(newerHex) }), record(newerHex, { not_before: days(-90), not_after: days(-1) })]);
+  assert.equal(row.children[0].className, "notice weak");
+  assert.equal(row.text(), "The site still sends a certificate you have replaced, and the newer one has ended too. Renew it, then put it on the server. See the newer one");
+  // The site's certificate ended, and so did the later one kept here.
+  const ended = { ...report, presented: [{ ...sent, not_after: days(-20) }, inter], path: [] };
+  row = await kept([record("17".repeat(32), { not_before: days(-90), not_after: days(-2) })], "shop.example.com", ended);
+  assert.equal(row.children[0].className, "notice weak");
+  assert.equal(row.text(), "The site sends a different certificate from the one you keep for this name, and both have ended. Renew yours, then put it on the server. See yours");
+
   // Replaced ones are not offered; a wildcard covers one label only, never
   // the name it sits on or two labels below; other names do not count.
   for (const [records, site] of [

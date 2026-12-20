@@ -447,6 +447,44 @@ await unlock(fixture.key_password);
 assert.equal($("convert-chip-info").textContent, "Private key · ECDSA P-256 · protected");
 assert.match(text((await save()).bytes), /^-----BEGIN PRIVATE KEY-----\n/);
 
+// A private key too large is named, plain when it is dropped and locked when
+// its password is right; a wrong password is still a wrong password.
+{
+  const tooLarge = "This key is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.";
+  again();
+  await drop(file("big.key", "private_large"));
+  assert.equal($("convert-error").textContent, tooLarge);
+  assert.equal($("convert-card").hidden, true);
+  for (const name of ["locked_large", "old_large"]) {
+    again();
+    await drop(file("big.key", name));
+    assert.equal($("convert-chip-info").textContent, "Private key · protected");
+    await unlock("not-the-key-password");
+    assert.equal($("convert-unlock-error").textContent, "That password does not open this key.");
+    await unlock(fixture.key_password);
+    assert.equal($("convert-unlock-error").textContent, tooLarge, name);
+    assert.equal($("convert-formats").hidden, true);
+  }
+  // Two PFX files: one key is refused after the password, one before it.
+  for (const name of ["pfx_large", "pfx_far_large"]) {
+    again();
+    await drop(file("big.pfx", name));
+    await unlock(fixture.pfx_password);
+    assert.equal($("convert-unlock-error").textContent, "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.", name);
+    assert.equal($("convert-formats").hidden, true);
+  }
+  again();
+  await drop(file("tangled.pfx", "pfx_tangled"));
+  await unlock(fixture.pfx_password);
+  assert.equal($("convert-unlock-error").textContent, "The certificates in this PFX take too long to check together.");
+  again();
+  await drop(file("tangled.pem", "tangled"));
+  assert.equal($("convert-error").textContent, "These certificates take too long to check together. Choose fewer of them at a time.");
+  again();
+  await drop(file("big.pem", "many_names"));
+  assert.equal($("convert-error").textContent, "big.pem holds a certificate that lists more than 4,096 names and other entries, the most Rootwell reads.");
+}
+
 // Files that are none of these, too many files, and two PFX-like mixes.
 again();
 await drop(new File(["hello"], "notes.txt"));

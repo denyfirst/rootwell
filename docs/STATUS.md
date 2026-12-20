@@ -34,8 +34,8 @@ and PFX chains on the pages, then the recovery guide's lines for a release
 server and a weekly check of the latest release, then every module at its
 latest version. A second review of those fixes ran on 18 December; what it
 found is being fixed the same way: the release chain and the installer, then
-the vault file, then the sign-in limits (ADR 0112). All of it comes before any
-release. Renewal through ACME and delivery to servers come after
+the vault file, then the sign-in limits (ADR 0112), then what a certificate or
+key file may cost (ADR 0113). All of it comes before any release. Renewal through ACME and delivery to servers come after
 the first one.
 
 ## What exists

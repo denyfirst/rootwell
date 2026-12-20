@@ -30,6 +30,9 @@ var (
 	// ErrInputPasswordWrong means the password does not open a key whose
 	// protection was already checked. A damaged ciphertext looks the same.
 	ErrInputPasswordWrong = errors.New("the password does not open the encrypted private key")
+	// ErrInputKeyTooLarge means an RSA key has a number longer than
+	// limits.MaxRSAKeyBits. It is found before anything calculates with it.
+	ErrInputKeyTooLarge = errors.New("the private key is larger than Rootwell reads")
 )
 
 // Summary contains no private key, raw key bytes, or input filename.
@@ -39,6 +42,12 @@ type Summary struct {
 	Bits              int    `json:"bits"`
 	Curve             string `json:"curve"`
 	PublicFingerprint string `json:"public_fingerprint"`
+}
+
+// InputRefusal reports whether err says what is wrong with the key a person
+// chose, rather than only that it was not accepted.
+func InputRefusal(err error) bool {
+	return errors.Is(err, ErrInputPasswordRequired) || errors.Is(err, ErrInputPasswordWrong) || errors.Is(err, ErrInputKeyTooLarge)
 }
 
 // Inspect accepts strict unencrypted inputs. InspectWithPassword additionally
@@ -56,7 +65,7 @@ func InspectWithPassword(input, password []byte) (Summary, error) {
 		return err
 	})
 	if err != nil {
-		if errors.Is(err, ErrInputPasswordRequired) || errors.Is(err, ErrInputPasswordWrong) {
+		if InputRefusal(err) {
 			return Summary{}, err
 		}
 		return Summary{}, ErrInvalid
@@ -165,7 +174,7 @@ func Export(input []byte, expected string, inputPassword []byte, format string, 
 	})
 	if err != nil {
 		clear(output)
-		if errors.Is(err, ErrInputPasswordRequired) || errors.Is(err, ErrInputPasswordWrong) {
+		if InputRefusal(err) {
 			return nil, "", err
 		}
 		return nil, "", ErrInvalid

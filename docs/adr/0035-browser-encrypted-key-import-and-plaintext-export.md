@@ -4,6 +4,11 @@
 
 **Date:** 2026-10-01
 
+Amended on 20 December 2026 by
+[ADR 0113](0113-what-a-file-costs-is-measured-before-it-is-paid.md): an
+encrypted key is opened with Go's standard library and measured before it is
+parsed. `youmark/pkcs8` only writes Rootwell's own output and reads it back.
+
 The private Convert picker now accepts one encrypted PKCS#8 PEM/DER key in
 addition to the strict unencrypted inputs of ADR 0034. The current input
 password and new output password are separate; neither is saved or reused.

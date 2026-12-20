@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -191,6 +192,52 @@ func TestPrepareOpensLegacyWindowsAndPasswordlessPFX(t *testing.T) {
 		if err == nil || pfxinspect.Code(err) != "wrong-password" || len(wrong.PrivateKey) != 0 {
 			t.Fatalf("%s: a wrong password was not named as one: %v", tc.name, err)
 		}
+	}
+}
+
+// Nine authorities of one name on P-521, each signed by the next, and a
+// certificate the first issued: refused by name, with nothing prepared.
+func TestPrepareNamesTooMuchChecking(t *testing.T) {
+	now := time.Now().Add(-time.Hour)
+	keys := make([]*ecdsa.PrivateKey, 9)
+	for i := range keys {
+		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = key
+	}
+	issue := func(template, parent *x509.Certificate, public, signer any) *x509.Certificate {
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, public, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	authority := &x509.Certificate{Subject: pkix.Name{CommonName: "Synthetic Tangled CA"}, NotBefore: now, NotAfter: now.Add(48 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	var chain []*x509.Certificate
+	for i := range keys {
+		authority.SerialNumber = big.NewInt(int64(70 + i))
+		chain = append(chain, issue(authority, authority, keys[i].Public(), keys[min(i+1, len(keys)-1)]))
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := issue(&x509.Certificate{SerialNumber: big.NewInt(69), Subject: pkix.Name{CommonName: "tangled.synthetic.invalid"}, NotBefore: now, NotAfter: now.Add(24 * time.Hour),
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}, authority, leafKey.Public(), keys[0])
+	input, err := pkcs12.Modern2023.Encode(leafKey, leaf, chain, fixturePassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Prepare(input, []byte(fixturePassword))
+	if !errors.Is(err, certificatepair.ErrTooMuch) || !errors.Is(err, ErrInvalid) || len(p.Certificate) != 0 || len(p.PrivateKey) != 0 || len(p.KeyPassword) != 0 || p.Fingerprint != "" {
+		t.Fatalf("nine authorities: %v", err)
 	}
 }
 

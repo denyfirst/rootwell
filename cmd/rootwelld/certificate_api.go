@@ -119,6 +119,15 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 			keyPasswordWrong(w)
 			return
 		}
+		if errors.Is(err, browserprivateconvert.ErrInputKeyTooLarge) {
+			privateKeyTooLarge(w)
+			return
+		}
+		if errors.Is(err, certificatepair.ErrTooMuch) {
+			w.Header().Set("X-Rootwell-Refusal", "too-much-checking")
+			http.Error(w, "These certificates ask for too many signature checks at once. Add them from smaller files.", http.StatusBadRequest)
+			return
+		}
 		if errors.Is(err, certificatepair.ErrSeparate) {
 			// The header lets the page say what is wrong, rather than
 			// offer a choice that saving would refuse.
@@ -176,6 +185,13 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 func keyPasswordWrong(w http.ResponseWriter) {
 	w.Header().Set("X-Rootwell-Refusal", "key-password-wrong")
 	http.Error(w, "That password does not open the key.", http.StatusUnprocessableEntity)
+}
+
+// privateKeyTooLarge answers a key refused for its size, so nobody looks for
+// another password.
+func privateKeyTooLarge(w http.ResponseWriter) {
+	w.Header().Set("X-Rootwell-Refusal", "private-key-too-large")
+	http.Error(w, "This private key is larger than Rootwell reads. An RSA key can be up to 8,192 bits.", http.StatusBadRequest)
 }
 
 func (g *gate) publishCertificateSave(w http.ResponseWriter, r *http.Request, s session, record publicinventory.Record, generation uint64) {
@@ -389,6 +405,8 @@ func (g *gate) attachCertificateKey(w http.ResponseWriter, r *http.Request, s se
 			http.Error(w, "enter the selected key's current password", http.StatusUnprocessableEntity)
 		case errors.Is(err, browserprivateconvert.ErrInputPasswordWrong):
 			keyPasswordWrong(w)
+		case errors.Is(err, browserprivateconvert.ErrInputKeyTooLarge):
+			privateKeyTooLarge(w)
 		case errors.Is(err, certificatepair.ErrAuthorityKey):
 			w.Header().Set("X-Rootwell-Refusal", "authority-key")
 			http.Error(w, "This is a certificate authority. Rootwell never keeps its private key.", http.StatusBadRequest)

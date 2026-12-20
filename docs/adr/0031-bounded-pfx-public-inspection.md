@@ -55,7 +55,12 @@ but the decoder has no cancellation API; this is not a safe parser for a
 long-lived server. A 1 MiB input can also contain metadata sensitive to an
 organization. Go/runtime copies of decrypted key material cannot be
 guaranteed erased. A compromised local user, host, terminal, or process can
-still observe secrets. An independent audit remains mandatory before first
+still observe secrets. The re-review of 18 December 2026 measured the hidden key:
+three million rounds take 1.3 seconds and are not refused as the visible ones
+are. It stays accepted, because the command stops after 10 seconds, the pages
+open a PFX only in a worker stopped at its deadline, and the server never opens
+one ([ADR 0113](0113-what-a-file-costs-is-measured-before-it-is-paid.md), which
+also caps the visible key at 8 KiB). An independent audit remains mandatory before first
 real-user release. Wider PFX compatibility requires a separate parser/work
 budget and interoperability review, not a silent relaxation of this gate.
 
