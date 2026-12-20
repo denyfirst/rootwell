@@ -8,7 +8,7 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C122 — What is removed leaves the vault file at once, and a stop closes the vault (ADR 0103)
+## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111)
 
 After a write that deletes a record or replaces one, the vault rewrites
 `rootwell.db` with its live records only before the write returns: it
@@ -19,14 +19,25 @@ a removed passkey is reported done holds none of them. Only the scheduled
 writes say they are routine: a watched site's check and its "told" mark, and
 the alerts' record of what was sent; what they replace stays until the next
 rewrite. Close rewrites when a routine write freed pages since the last
-rewrite. Every open rewrites too, after bbolt holds the lock, and removes the
+rewrite, and when a write under way as the stop came removed a record.
+Every open rewrites too, holding the file's lock, and removes the
 `rootwell.db.compact` and `rootwell.db.backup-<16 hex>` a killed rewrite or
 backup left beside the vault, and nothing else; a link of such a name goes,
 not what it points at. Key rotation rewrites right after its transaction. A
 rewrite that cannot be made leaves the change made and the vault as it was,
-and the next write, Close or open tries again. After a rewrite a second
+and the next write, Close or open tries again; so does one whose directory
+could not be synced, which a power cut could undo. After a rewrite a second
 opener is still refused, the file is still `0600`, and reads and writes
 during one go on.
+
+The lock belongs to the file, and a rewrite replaces the file. So an open
+takes the lock first, and only then checks that `rootwell.db` still names the
+file it locked: one that waited through a rewrite is refused, and never puts
+the old vault back over the one in use. With the lock held, and before bbolt
+reads the file, it also checks that the file is whole. A file that was cut
+short, overwritten in part or never a vault is refused as damaged, never a
+crash, and left as it was with nothing beside it. Every command that opens
+the vault then says that `rootwell.db` is damaged, not that the key is wrong.
 
 `rootwelld serve` ends normally on SIGTERM and on an interrupt: it takes no
 new connection, lets requests under way finish for up to five seconds,
@@ -42,6 +53,17 @@ Guarded by `TestWhatAWriteRemovesLeavesTheVaultFileAtOnce`,
 `TestWhatAKilledRewriteOrBackupLeftGoesAtTheNextOpen`,
 `TestReadersAndWritersGoOnWhileTheFileIsRewritten`,
 `TestLinuxARewriteKeepsTheVaultLockedAndPrivate`,
+`TestLinuxAnOpenWaitingThroughARewriteIsRefused`,
+`TestLinuxAnOpenWaitingForAClosingVaultGoesOn`,
+`TestLinuxTheVaultAndBboltHoldOneLock`,
+`TestLinuxARewriteTheDirectoryDidNotKeepIsMadeAgain`,
+`TestADeleteUnderWayWhenTheVaultClosesLeavesNoRecordBehind`,
+`TestWhatBboltWritesPassesTheStructureCheck`,
+`TestAVeryLongFreelistPassesTheStructureCheck`,
+`TestTheNewestWholeMetaCounts`,
+`TestADamagedVaultFileIsRefusedAndLeftAlone`,
+`TestWhatPassesTheStructureCheckBboltReads`, `FuzzCheckStructure`,
+`TestLinuxADamagedVaultIsNamedAndABackupOfItIsNotKept`,
 `TestNothingSealedBeforeARotationStaysInTheFileOrItsBackups`,
 `TestLinuxWhatTheOwnerRemovesIsRewrittenAtOnceAndChecksWait`,
 `TestAStopSignalLetsRequestsFinishAndEndsServe`,
@@ -441,9 +463,13 @@ many certificates are saved, and changes nothing.
 empty data directory, made `0700` if it is missing, so it never replaces an
 installation. It copies the backup to a temporary file there, syncs it, and
 renames it into place; it keeps the vault only if it opens with the key and
-every record in it opens too, and refuses anything Rootwell never writes: a
-bucket or kind it does not name, an ID it does not make (ADR 0105).
-Otherwise it removes it, so a refused restore leaves nothing. It says that
+every record in it opens too, and refuses anything Rootwell never writes:
+something beside the one meta record, a bucket that is not a kind's, an ID
+it does not make (ADR 0105). A record opens only under the kind and ID it was
+sealed with, so nobody adds one without the key; an empty bucket named like a
+kind Rootwell does not know holds nothing and is let through (ADR 0111).
+Otherwise it removes it, a damaged backup too, so a refused restore leaves
+nothing. It says that
 recovery codes used since the backup, and the phone of that time, work
 again. Without a key
 file, it reads the instance key's recovery code at the terminal, and writes
@@ -463,14 +489,16 @@ renames the new key
 file over the old one. Afterwards the vault refuses the old key, a damaged
 sealed key too, and nothing left in the file opens with the old key; a vault
 never rotated opens as before. If the transaction reports an error, the new
-key is kept when the vault opens with it, and removed only when it does not. A `.new`
+key is removed only when the old one opens the vault; when neither does, as
+when something else holds it, both are kept and the command says what to try.
+A `.new`
 file left by an interrupted rotation is named and never overwritten: the next
 rotation refuses and says how to finish.
 `rootwelld key-export <data-dir> <key-file>` prints the recovery code of the
 key file only after the key opens the vault. `key-rotate` and `key-export`
 refuse while `rootwelld serve` holds the vault, and all three commands refuse
-a key file inside the data directory and need an interactive terminal (C44,
-C107).
+a key file inside the data directory, or either path written with `..`, and
+need an interactive terminal (C44, C107).
 
 Rotation cannot reach copies made before it: such a backup still opens with
 the old key and its old recovery code only. Nor can it take back what a
@@ -498,6 +526,7 @@ Guarded by `TestRotationMovesEverySecretToTheNewKey`,
 `TestLinuxKeyRotationNeedsSAVEDAndLeavesOnlyTheNewKey`,
 `TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens`,
 `TestLinuxRestoreChecksEveryRecordAndSaysWhatComesBack`,
+`TestLinuxARotationThatFailedNeverLosesTheKeyInUse`,
 `TestCheckOpensEveryRecordAndRefusesWhatRootwellNeverWrites`,
 `TestOfflineCommandClassificationAndNoSecretArgv`,
 `TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork` and
@@ -922,7 +951,8 @@ Guarded by `TestRecordsRoundTripWithRevisionsAndGenerations`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
 `TestNonLinuxInitCreatesNothing`, `TestNonLinuxOfflineCeremonyFailsClosed`,
 `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
-`TestTheKeyStaysOutOfTheDataHoweverItIsReached` and
+`TestTheKeyStaysOutOfTheDataHoweverItIsReached`,
+`TestAPathThatGoesUpIsRefused` and
 `TestInitRefusesAKeyDirectoryThatLeadsIntoTheData`.
 
 ## C106 — PFX import cannot bypass public/key custody boundaries (ADR 0087)

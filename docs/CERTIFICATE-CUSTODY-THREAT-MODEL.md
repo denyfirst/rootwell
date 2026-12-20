@@ -162,7 +162,8 @@ encryption or multi-user RBAC.
   stopped. It holds every key and account sealed, and never the instance
   key, so it opens only with the key the vault had when it was made.
   `rootwelld restore` writes a backup only into an empty data directory and
-  keeps it only if it opens with the key file or its recovery code.
+  keeps it only if its file is whole and it opens with the key file or its
+  recovery code.
   `rootwelld key-rotate` moves the vault to a new instance key in one
   transaction, after its new recovery code is confirmed as saved; the vault
   then refuses the old key. `key-export` prints the key's recovery code

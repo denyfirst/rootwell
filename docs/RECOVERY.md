@@ -223,7 +223,9 @@ saves `rootwell-backup-<date and time>.db`. Rootwell keeps running.
   automatic backups.
 - A backup keeps what the vault held when it was made: a key deleted in
   Rootwell later is still in it. Rootwell's own file no longer holds the key
-  once the delete is done.
+  once the delete is done. Only when the disk had no room to write the file
+  anew does the key, still sealed, stay in it until the next change, stop or
+  start that can.
 
 The page hands out up to 64 MiB. For a larger vault, or without a browser,
 copy the vault file on the server with the service stopped; a copy made while
@@ -252,9 +254,10 @@ rootwelld serve /private/rootwell-data-restored /private/rootwell-key/instance.k
   not empty. Keep the old directory until the restored Rootwell works.
 - It keeps the backup only if it opens with the key and every record in it
   opens too; otherwise it leaves nothing in the directory. A damaged or
-  changed backup is refused whole: restore another one. A backup opens only with the key the vault had
-  when it was made: after a [key rotation](#move-to-a-new-instance-key), an
-  older backup needs the old key, or its old recovery code.
+  changed backup is refused whole, and `restore` says so: restore another
+  one. A backup opens only with the key the vault had when it was made:
+  after a [key rotation](#move-to-a-new-instance-key), an older backup needs
+  the old key, or its old recovery code.
 - **If the key file is lost too,** name a key file that does not exist yet,
   in a `0700` directory (`install -d -m 0700 /private/rootwell-key`).
   `restore` asks for the instance key's recovery code, and writes the key
@@ -272,6 +275,14 @@ rootwelld serve /private/rootwell-data-restored /private/rootwell-key/instance.k
   or run `serving-names` to make a new one.
 - An older backup brings back certificates deleted since; Rootwell does not
   detect that.
+
+## If the vault file is damaged
+
+A failing disk or a copy that stopped half way can damage `rootwell.db`.
+Rootwell then does not start, and every command says that the file is
+damaged: the key is not the reason, and no key or recovery code mends it.
+Nothing in the file is changed. Keep the data directory as it is, check the
+disk, and [restore](#restore) the newest backup into a new one.
 
 ## Move to a new instance key
 
@@ -321,7 +332,10 @@ with new secrets:
    certificate revoked by whoever issued it.
 4. Change the mail password and the Telegram bot token where they were
    made, then save the new ones on the **Alerts** page.
-5. On the **Account** page, **Change password**, **Move to a new phone** and
+5. Cancel each certificate request still waiting for its certificate and
+   make it again. Its new key is in the vault already, so the copy has it
+   too. If it was sent to a provider, send the new one instead.
+6. On the **Account** page, **Change password**, **Move to a new phone** and
    **Make new codes**. A passkey keeps no secret in the vault.
 
 The copy also holds what was deleted after it was made: keys deleted since

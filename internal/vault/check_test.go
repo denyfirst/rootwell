@@ -32,6 +32,16 @@ func TestCheckOpensEveryRecordAndRefusesWhatRootwellNeverWrites(t *testing.T) {
 		t.Fatalf("an empty vault: %v", err)
 	}
 	_ = empty.Close()
+	// A kind whose last record was deleted keeps its empty bucket.
+	last, _ := newTestVault(t, key)
+	put(t, last, "note", "a", "the only one")
+	if err := last.Update(func(tx *Tx) error { return tx.Delete("note", "a") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := last.Check(); err != nil {
+		t.Fatalf("a vault whose last note is deleted: %v", err)
+	}
+	_ = last.Close()
 
 	notes := []byte("records/note")
 	for _, c := range []struct {
@@ -68,6 +78,20 @@ func TestCheckOpensEveryRecordAndRefusesWhatRootwellNeverWrites(t *testing.T) {
 		{"a bucket that is not the vault's", func(tx *bolt.Tx) error {
 			_, err := tx.CreateBucket([]byte("extra"))
 			return err
+		}},
+		{"something beside the meta record", func(tx *bolt.Tx) error {
+			return tx.Bucket(metaBucket).Put([]byte("planted"), []byte("anything at all"))
+		}},
+		{"a bucket beside the meta record", func(tx *bolt.Tx) error {
+			_, err := tx.Bucket(metaBucket).CreateBucket([]byte("inner"))
+			return err
+		}},
+		{"a record of a kind Rootwell does not know, made without the key", func(tx *bolt.Tx) error {
+			b, err := tx.CreateBucket([]byte("records/not-a-rootwell-kind"))
+			if err != nil {
+				return err
+			}
+			return b.Put([]byte("a"), bytes.Clone(tx.Bucket(notes).Get([]byte("a"))))
 		}},
 		{"a bucket inside a kind", func(tx *bolt.Tx) error {
 			_, err := tx.Bucket(notes).CreateBucket([]byte("inner"))

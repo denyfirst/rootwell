@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -326,4 +327,44 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// A stop can come while a delete is still in its transaction. Close waits for
+// it, and must not take the vault as it was before: the file it leaves holds
+// what the delete, reported done, removed no more.
+func TestADeleteUnderWayWhenTheVaultClosesLeavesNoRecordBehind(t *testing.T) {
+	key := testKey(t)
+	s, dir := newTestVault(t, key)
+	put(t, s, "certificate-key", "gone", "a key deleted as the service stops")
+	gone := sealedOf(t, s, "certificate-key", "gone")
+	inside, goOn := make(chan struct{}), make(chan struct{})
+	deleted, closed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		deleted <- s.Update(func(tx *Tx) error {
+			close(inside)
+			<-goOn
+			return tx.Delete("certificate-key", "gone")
+		})
+	}()
+	<-inside
+	go func() { closed <- s.Close() }()
+	// Close waits for the store's lock before the delete goes on: once a
+	// writer waits, no new reader gets it.
+	for s.mu.TryRLock() {
+		s.mu.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	if !fileHolds(t, dir, gone) {
+		t.Fatal("the record is not in the file yet, so this test sees nothing")
+	}
+	close(goOn)
+	if err := <-deleted; err != nil {
+		t.Fatalf("the delete: %v", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatalf("the close: %v", err)
+	}
+	if fileHolds(t, dir, gone) {
+		t.Fatal("the closed file still holds the deleted record")
+	}
 }

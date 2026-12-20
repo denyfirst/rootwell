@@ -58,7 +58,7 @@ func restoreKeyFile(args []string, read secretReader, out io.Writer) error {
 	defer clear(key)
 	v, err := vault.Open(dir, key)
 	if err != nil {
-		return errors.New("that recovery code does not open the vault in this data directory, or rootwelld is still running; nothing was written")
+		return openRefused(err, "that recovery code does not open the vault in this data directory, or rootwelld is still running; nothing was written")
 	}
 	if err := v.Close(); err != nil {
 		return errors.New("the vault could not be closed cleanly; nothing was written")
@@ -96,7 +96,7 @@ func printSetupCode(args []string, out io.Writer) error {
 	v, err := vault.Open(dir, key)
 	clear(key)
 	if err != nil {
-		return errors.New("the vault did not open with this key, or rootwelld is still running; stop it first")
+		return openRefused(err, "the vault did not open with this key, or rootwelld is still running; stop it first")
 	}
 	defer v.Close()
 	code, until, err := accountstore.New(v, time.Now).NewSetupCode(name)
@@ -130,7 +130,7 @@ func setServingNames(args []string, out io.Writer) error {
 	v, err := vault.Open(dir, key)
 	clear(key)
 	if err != nil {
-		return errors.New("the vault did not open with this key, or rootwelld is still running; stop it first")
+		return openRefused(err, "the vault did not open with this key, or rootwelld is still running; stop it first")
 	}
 	defer v.Close()
 	s, err := servingstore.SetNames(v, args[3:], time.Now())

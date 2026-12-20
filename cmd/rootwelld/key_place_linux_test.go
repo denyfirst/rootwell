@@ -151,3 +151,43 @@ func fill(t *testing.T, dir string, n int) {
 		}
 	}
 }
+
+// A ".." after a link leads elsewhere than the same path cleaned: the check
+// would judge one file and the command open another, here the key inside the
+// data directory. Any ".." in either path is refused, before anything else.
+func TestAPathThatGoesUpIsRefused(t *testing.T) {
+	root := t.TempDir()
+	data := dirIn(t, root, "data")
+	inside := keyIn(t, data)
+	outside := dirIn(t, root, "outside")
+	link(t, dirIn(t, data, "inner"), filepath.Join(outside, "link"))
+	leadsIn := outside + "/link/../" + filepath.Base(inside)
+	if a, b := stat(t, leadsIn), stat(t, inside); !os.SameFile(a, b) {
+		t.Fatal("the path does not lead to the key in the data, so this test sees nothing")
+	}
+	key := keyIn(t, dirIn(t, root, "key"))
+	for _, c := range []struct{ data, key string }{
+		{data, leadsIn},
+		{data, root + "/key/../key/" + filepath.Base(key)},
+		{outside + "/link/..", key},
+		{"..", key},
+		{data, "../" + filepath.Base(key)},
+	} {
+		if err := keyOutsideData(c.data, c.key); !errors.Is(err, errUpwardPath) {
+			t.Errorf("keyOutsideData(%s, %s) = %v", c.data, c.key, err)
+		}
+	}
+	// Two dots in a name are only a name.
+	if err := keyOutsideData(data, filepath.Join(dirIn(t, root, "..key.."), "in..stance.key")); err != nil {
+		t.Errorf("a name with two dots: %v", err)
+	}
+}
+
+func stat(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}

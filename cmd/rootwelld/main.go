@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -105,7 +106,16 @@ func terminal(f *os.File) bool {
 // copy of the data must never carry the key that opens it. It goes by the
 // paths as given, then by what is in the data directory, so a link, a hard
 // link or a container's bind mount cannot bring the key in unseen.
+//
+// Every command opens the paths as given, so what is judged here must be what
+// the system opens. A ".." after a link is not: cleaning the path drops both,
+// and the system goes up from where the link leads. So one is refused.
 func keyOutsideData(dir, keyFile string) error {
+	for _, path := range []string{dir, keyFile} {
+		if slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..") {
+			return errUpwardPath
+		}
+	}
 	data, dataErr := filepath.Abs(dir)
 	key, keyErr := filepath.Abs(keyFile)
 	if dataErr != nil || keyErr != nil {
@@ -119,6 +129,7 @@ func keyOutsideData(dir, keyFile string) error {
 }
 
 var (
+	errUpwardPath  = errors.New("write the paths of the data directory and the key file without \"..\"")
 	errKeyInData   = errors.New("keep the instance key file outside the data directory, so a copy of the data never carries its key")
 	errDataCrowded = errors.New("the data directory holds more than Rootwell's own files: give Rootwell a directory of its own")
 )
@@ -162,6 +173,15 @@ func keyNotIn(data, key string) error {
 		return nil
 	})
 	return err
+}
+
+// openRefused is what to say when the vault did not open: that its file is
+// damaged, which no key mends, or else otherwise.
+func openRefused(err error, otherwise string) error {
+	if errors.Is(err, vault.ErrDamaged) {
+		return errors.New("the vault file rootwell.db is damaged, so no key opens it: restore a backup into a new data directory, and keep this one until that works")
+	}
+	return errors.New(otherwise)
 }
 
 // custody says whether this host can keep keys. Only Linux has the
@@ -340,7 +360,7 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	v, err := vault.Open(dir, key)
 	clear(key)
 	if err != nil {
-		return errors.New("the vault did not open with this instance key, or another rootwelld holds it")
+		return openRefused(err, "the vault did not open with this instance key, or another rootwelld holds it")
 	}
 	defer func() {
 		if v.Close() != nil {

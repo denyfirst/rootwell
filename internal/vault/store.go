@@ -65,10 +65,14 @@ type Store struct {
 	indexKey []byte
 	codeKey  []byte
 	// left says a routine write freed pages since the last rewrite; owed
-	// says a rewrite that was due could not be made, so the next write
-	// tries again.
+	// says a rewrite is due: a write removed a record and the file is not
+	// rewritten yet, or a rewrite could not be made, so the next write tries
+	// again. A write sets them while it still holds mu for reading, and a
+	// rewrite clears them holding it for writing, so none is lost.
 	left atomic.Bool
 	owed atomic.Bool
+	// syncDir makes a rename in the vault's directory last a power cut.
+	syncDir func(*os.Root) error
 }
 
 type storeMeta struct {
@@ -115,7 +119,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	if err != nil {
 		return nil, ErrRefused
 	}
-	s := &Store{root: root}
+	s := &Store{root: root, syncDir: syncRoot}
 	var stored storeMeta
 	ok := false
 	defer func() {
@@ -133,7 +137,9 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	case !create && (statErr != nil || !before.Mode().IsRegular()):
 		return nil, ErrRefused
 	}
-	if s.db, err = s.openFile(dbName, before, create); err != nil {
+	if s.db, err = s.openFile(dbName, before, create); errors.Is(err, ErrDamaged) {
+		return nil, ErrDamaged
+	} else if err != nil {
 		return nil, ErrRefused
 	}
 	if create {
@@ -178,9 +184,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 		// is rewritten in case the last process stopped before it could.
 		s.sweep()
 		s.mu.Lock()
-		if s.rewrite() != nil {
-			s.owed.Store(true)
-		}
+		_ = s.rewrite()
 		closed := s.closed
 		s.mu.Unlock()
 		if closed {
@@ -194,12 +198,14 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	return s, nil
 }
 
+// lockWait is how long an open waits for the vault's lock.
+const lockWait = time.Second
+
 // openFile opens the bbolt file name in the vault's directory. The root keeps
-// it inside the pinned directory; a symlink, or an entry swapped since before
-// was read, is refused. bbolt takes the file's lock, so a second process
-// waits a second and is refused.
+// it inside the pinned directory. bbolt gets the file only once admit let it
+// in.
 func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB, error) {
-	return bolt.Open(name, 0o600, &bolt.Options{Timeout: time.Second, MaxSize: 512 << 20,
+	return bolt.Open(name, 0o600, &bolt.Options{Timeout: lockWait, MaxSize: 512 << 20,
 		OpenFile: func(_ string, flags int, mode os.FileMode) (*os.File, error) {
 			if create {
 				flags |= os.O_EXCL
@@ -210,15 +216,38 @@ func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB
 			if err != nil {
 				return nil, err
 			}
-			now, nowErr := s.root.Lstat(name)
-			actual, actualErr := f.Stat()
-			if nowErr != nil || actualErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, actual) ||
-				(!create && !os.SameFile(before, actual)) {
+			if err := s.admit(f, name, before, create); err != nil {
 				_ = f.Close()
-				return nil, ErrRefused
+				return nil, err
 			}
 			return f, nil
 		}})
+}
+
+// admit takes the lock of the file f, opened as name, and only then looks at
+// it: is it still the file of that name, and is it whole. A second process
+// waits for the lock a second and is refused.
+//
+// The order matters. The process that holds the vault replaces its file at
+// every rewrite. One that waited for the lock of the replaced file gets it
+// when that file is let go, and holds a vault nobody else sees any more: it
+// must not read it as the vault, nor put it back over the one in use.
+func (s *Store) admit(f *os.File, name string, before os.FileInfo, create bool) error {
+	if lockFile(f, lockWait) != nil {
+		return ErrRefused
+	}
+	now, nowErr := s.root.Lstat(name)
+	actual, actualErr := f.Stat()
+	if nowErr != nil || actualErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, actual) {
+		return ErrRefused
+	}
+	if create {
+		return nil
+	}
+	if !os.SameFile(before, actual) {
+		return ErrRefused
+	}
+	return checkStructure(f, actual.Size())
 }
 
 // verify checks that db is this vault and opens with its key.
@@ -398,28 +427,29 @@ func (s *Store) View(fn func(*Tx) error) error {
 // full disk, the change stays made and the next write, Close or open tries
 // again.
 func (s *Store) Update(fn func(*Tx) error) error {
-	t, err := s.update(fn)
-	if err != nil {
+	if err := s.update(fn); err != nil {
 		return err
 	}
-	switch {
-	case t.removed && !t.routine, s.owed.Load():
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.closed && s.rewrite() != nil {
-			s.owed.Store(true)
-		}
-	case t.removed:
-		s.left.Store(true)
+	if !s.owed.Load() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Another write's rewrite, or Close, may have made it meanwhile. One that
+	// cannot be made stays owed.
+	if !s.closed && s.owed.Load() {
+		_ = s.rewrite()
 	}
 	return nil
 }
 
-func (s *Store) update(fn func(*Tx) error) (*Tx, error) {
+// update makes the write, and says what rewrite it leaves due before it lets
+// go of mu: a Close waiting for it must find that out.
+func (s *Store) update(fn func(*Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
-		return nil, ErrRefused
+		return ErrRefused
 	}
 	t := &Tx{s: s, writable: true}
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -434,7 +464,14 @@ func (s *Store) update(fn func(*Tx) error) (*Tx, error) {
 		m.Generation++
 		return putMeta(tx.Bucket(metaBucket), m)
 	})
-	return t, err
+	if err == nil && t.removed {
+		if t.routine {
+			s.left.Store(true)
+		} else {
+			s.owed.Store(true)
+		}
+	}
+	return err
 }
 
 // Generation counts the write transactions the vault has committed.
@@ -564,13 +601,21 @@ func (t *Tx) IDs(kind string) ([]string, error) {
 
 // Check opens every record, so a file damaged or changed without the key
 // shows at once, not when a page first reads the record. Rootwell's file
-// holds its meta record and sealed records of named kinds only; anything
-// else in it is refused too. Check changes nothing.
+// holds one meta record and buckets of sealed records only; anything else in
+// it is refused too. A record opens only under the kind and ID it was sealed
+// with, so without the key nobody can add one, of a kind Rootwell knows or
+// not; an empty bucket with the name of a kind holds nothing and passes.
+// Check changes nothing.
 func (s *Store) Check() error {
 	return s.View(func(t *Tx) error {
 		return t.tx.ForEach(func(name []byte, b *bolt.Bucket) error {
 			if bytes.Equal(name, metaBucket) {
-				return nil
+				return b.ForEach(func(key, value []byte) error {
+					if value == nil || !bytes.Equal(key, metaKey) {
+						return ErrRefused
+					}
+					return nil
+				})
 			}
 			kind, ok := strings.CutPrefix(string(name), "records/")
 			if !ok || !kindName.MatchString(kind) {
@@ -694,9 +739,7 @@ func (s *Store) Rotate(newKey []byte) error {
 		return ErrRefused
 	}
 	s.wrap = next
-	if s.rewrite() != nil {
-		s.owed.Store(true)
-	}
+	_ = s.rewrite()
 	return nil
 }
 
@@ -787,13 +830,17 @@ func (s *Store) compactInto(name string) error {
 
 // rewrite replaces the vault file with a compacted copy of its live records,
 // so no page of it keeps a record that was removed or replaced. s.mu must be
-// held for writing. If the copy cannot be made, the vault stays as it was.
+// held for writing. If the copy cannot be made, the vault stays as it was. If
+// the copy took the vault's place but the directory could not be synced, a
+// power cut could bring the old file back, so that too is reported. After
+// either the rewrite stays owed, so the next write, Close or open tries again.
 //
 // On Linux the copy is opened, so it holds bbolt's lock, before it is renamed
 // over the vault: no other process can open the vault in between, and the
 // old file goes when its last handle closes. Elsewhere a file in use cannot
 // be renamed over, so the vault is closed first and opened again.
 func (s *Store) rewrite() error {
+	s.owed.Store(true)
 	if err := s.compactInto(rewriteName); err != nil {
 		return err
 	}
@@ -817,9 +864,12 @@ func (s *Store) rewrite() error {
 		_ = s.root.Remove(rewriteName)
 		return ErrRefused
 	}
-	_ = syncDirectory(s.root.Name())
+	syncErr := s.syncDir(s.root)
 	_ = s.db.Close()
 	s.db = next
+	if syncErr != nil {
+		return ErrRefused
+	}
 	s.left.Store(false)
 	s.owed.Store(false)
 	return nil
@@ -864,9 +914,6 @@ func (s *Store) compact() error {
 		return ErrRefused
 	}
 	err := s.rewrite()
-	if err != nil {
-		s.owed.Store(true)
-	}
 	s.mu.Unlock()
 	if closeErr := s.Close(); err == nil {
 		err = closeErr
