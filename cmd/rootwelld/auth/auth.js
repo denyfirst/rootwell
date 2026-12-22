@@ -36,11 +36,17 @@
   async function sendFresh(path, body) {
     let answer = await send(path, body);
     if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body);
+    if (signedOut(answer)) window.location.assign("/login");
     return answer;
   }
+  // The session is gone, whether or not the change went through.
+  const signedOut = (answer) => (answer.status === 401 || answer.status === 409) && /signed out|sign in (again|first)/i.test(answer.text);
 
   const tooMany = "Too many tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
+  // The phone's code was right; what it was for could not be written.
+  const notSaved = "The code was right, but Rootwell could not save it. The server's disk may be full: make room, then enter the code the phone shows now.";
+  const noMatch = "That code does not match. Check the phone's clock, then enter the code it shows now.";
 
   // A code from the phone goes in six boxes (codes.js). Should that script be
   // missing, the field still takes the code as it is typed.
@@ -315,7 +321,8 @@
         $("setup-step").hidden = false;
         return answer.status === 409 ? codeRefused("That setup code no longer works.") : say("Too many wrong codes, or the time ran out. Start again.");
       }
-      say(answer.status === 429 ? tooMany : "That code does not match. Check the phone's clock, then enter the code it shows now.");
+      if (signedOut(answer)) return window.location.assign("/login");
+      say(answer.status === 503 ? notSaved : noMatch);
       $("phone-code").focus();
     });
   }
@@ -405,8 +412,9 @@
         $("phone-step").hidden = true;
         return say("Rootwell now uses the new phone. Other browsers are signed out.");
       }
-      if (answer.status === 401 && /signed out/i.test(answer.text)) return window.location.assign("/login");
-      say(answer.status === 409 ? "Start again with Move to a new phone." : "That code does not match. Check the phone's clock, then enter the code it shows now.");
+      if (signedOut(answer)) return;
+      say(answer.status === 409 ? "Start again with Move to a new phone." : answer.status === 428 ? "Nothing changed. That needs a code from your phone." :
+        answer.status === 503 ? notSaved : noMatch);
       if (answer.status !== 409) $("phone-code").focus();
     });
     const passkeyList = $("passkeys");
@@ -458,6 +466,7 @@
         return say("No passkey was added.");
       }
       const answer = await send("/api/passkeys", made);
+      if (signedOut(answer)) return window.location.assign("/login");
       if (answer.status === 201) {
         $("passkey-name").value = "";
         drawPasskeys(answer.value);

@@ -754,7 +754,7 @@ Guarded by `TestAFreshCodeGuardsChangesToHowTheAccountSignsIn`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `scripts/test-certificates.mjs` and `scripts/test-rootwelld-auth.mjs`.
 
-## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112)
+## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112, ADR 0115)
 
 A wrong password, phone code, recovery code or passkey answer counts against
 the account name, which allows 5, and against the source address, which
@@ -766,7 +766,10 @@ address or device gets 429 with `Retry-After`, and nothing is checked.
 
 Each try counts as a failure before it is checked, under one lock, and is
 given back when it fails for a reason that is not the guess, such as a busy
-server. A right password stays counted until a code follows it: the password
+server, a full session table or a vault that cannot be read; the hour it began
+goes with it. A right code that could not be saved is not a wrong one, in a
+setup or for a new phone either, and the page says what happened. A right
+password stays counted until a code follows it: the password
 step's try then pays for the first code, which goes on without a wait and
 without a second count, and a complete sign-in gives it back. So someone who
 has only the password gets no more tries than someone who guesses it (review
@@ -780,7 +783,8 @@ passkey after the password, also gets the cookie `__Host-rootwell_device`:
 256 random bits, Secure, HttpOnly, SameSite=Strict, path `/`, for 30 days.
 The account keeps only its SHA-256, for at most ten devices, in its sealed
 record. Every complete sign-in replaces the browser's device cookie, and a
-password change or a setup forgets every device. While a request carries a
+password change or a setup forgets every device but the browser that made it,
+which has just shown as much as a sign-in does. While a request carries a
 device cookie the account knows, its failures count against that device
 alone, which allows 5, and not against the name or the address. So guesses at
 the name from anywhere, or failures from the owner's own address (everyone on
@@ -798,7 +802,10 @@ ones end.
 A complete sign-in costs nothing (audit RW-07): it forgets the name's
 failures, and so does a fresh code. Failures are forgotten an hour after the
 last. One password check (Argon2id, 64 MiB) runs at a time; a request waits
-up to five seconds for it, and a busy answer is not a failure.
+up to five seconds for it, and a busy answer is not a failure. Browsers that
+have shown nothing yet queue among themselves first, and only the one in front
+joins the rest. So however many of them come at once, a known device, a
+signed-in session and a right setup code wait for one of them at most.
 
 **Floods.** Addresses, names and known devices are counted in three tables
 of their own, each of at most 4,096 entries, so a flood in one never pushes
@@ -807,8 +814,9 @@ counts that are forgotten anyway. The address table then drops the address
 whose last failure is oldest among those not waiting. The name and device
 tables never drop a count before its hour is up: no flood of other names or
 addresses can start a name's or a device's count again. Every valid name is
-treated alike, whether an account has it or not, so the limits never tell
-which names exist. Only complete sign-ins make known devices, so nobody else
+counted alike, whether an account has it or not. One thing tells them apart: a
+complete sign-in forgets its name's failures, so someone who keeps trying a
+name can see that its owner signed in meanwhile. Only complete sign-ins make known devices, so nobody else
 can fill their table.
 
 No name and no device ever goes uncounted. Those a full table has no room for
@@ -818,8 +826,8 @@ shared count until it is forgotten, so its own is never lower than what was
 tried at it. Only an address goes uncounted, when every address in a full
 table waits: whoever filled it has more addresses than it holds, and the
 names still count. So a flood keeps the owner out only of a browser that
-never signed in, and only while it lasts; a known device, a fresh code, a
-setup code and a restart all still work.
+never signed in, while it lasts and up to an hour after; a known device, a
+fresh code, a setup code and a restart all still work.
 
 Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestAFullNameTableCountsTheRestTogether`,
@@ -832,6 +840,13 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestARightCodeDoesNotReviveAnEndedSession`,
 `TestTheOwnerSignsInAsSoonAsAWaitEnds`,
 `TestAKnownDeviceIsNotLockedOutByOthers`,
+`TestAPasswordChangeKeepsThisBrowserKnown`,
+`TestSomeoneKnownWaitsForOneStrangerAtMost`,
+`TestAFloodOfPasswordChecksHoldsBackNoOneKnown`,
+`TestATryTheServerCouldNotCheckIsGivenBack`,
+`TestATryGivenBackDoesNotBeginTheHourAgain`,
+`TestACodeThatCouldNotBeSavedIsNotAWrongOne`,
+`TestAPasswordChangeLeavesNoCounts`,
 `TestWrongSetupCodesHoldNobodyBack`,
 `TestFiveWrongNewPhoneCodesEndTheSession`,
 `TestDevicesAreKnownForAWhileAndForgottenWithThePassword`,
@@ -842,7 +857,7 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestNothingHoldsBackASetupOrAFreshCode` and
 `scripts/test-rootwelld-auth.mjs`.
 
-## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088)
+## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088, ADR 0115)
 
 Sign-in has two steps: the name and password, then, within five minutes, a
 six-digit phone code (RFC 6238: SHA-1, 30 seconds, one step of drift either
@@ -879,8 +894,11 @@ stop at the password too few to push out one that waits for its code.
 Sign-out ends only its own session. A password change ends every session of
 the account, this one too. Moving to a new phone, making new recovery codes,
 adding or removing a passkey, or using a setup code for an existing account
-ends every other session and gives this one a new token. The cookie travels
-only over HTTPS (C112).
+ends every other session and gives this one a new token. A setup under way is
+the one exception: it rests on its setup code alone and is the way back when
+someone else holds the account, so nothing they change there ends it. A
+session that a setup ended is not brought back by a change that was being
+answered meanwhile. The cookie travels only over HTTPS (C112).
 
 Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestCodesMatchRFC6238AndAreNeverAcceptedTwice`,
@@ -890,6 +908,8 @@ Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestTheSessionTableIsBoundedWithoutEndingOtherAccounts`,
 `TestSignInsThatStopAtThePasswordEndNoSignedInSession`,
 `TestASetupFindsRoomAmongSignedInSessions`,
+`TestNothingChangedInTheAccountEndsASetup`,
+`TestAChangeDoesNotBringBackASessionASetupEnded`,
 `TestAChangeKeepsTheEightHoursFromTheSignIn`,
 `TestAPasswordChangeEndsEverySession`,
 `TestANewPhoneKeepsThisSessionAndEndsTheOthers`,

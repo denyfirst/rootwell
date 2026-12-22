@@ -389,6 +389,7 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
 }
 
 // ── Setup: the code, then the phone, then the recovery codes ───────────────
+const notSaved = "The code was right, but Rootwell could not save it. The server's disk may be full: make room, then enter the code the phone shows now.";
 {
   let setupAnswer = text(401, "no");
   let confirmAnswer = text(401, "That code does not match.");
@@ -435,6 +436,12 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   page.$("phone-code").value = "123456";
   await page.submit("phone-form");
   assert.match(page.$("status").textContent, /does not match/);
+  // A right code that could not be saved is not called a wrong one.
+  confirmAnswer = text(503, "accounts unavailable");
+  page.$("phone-code").value = "123456";
+  await page.submit("phone-form");
+  assert.equal(page.$("status").textContent, notSaved);
+  assert.equal(page.$("phone-step").hidden, false);
   confirmAnswer = json(200, { recovery_codes: codes });
   page.$("phone-code").value = "123456";
   await page.submit("phone-form");
@@ -475,6 +482,17 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   assert.equal(page.$("status").textContent, "That setup code no longer works. Make a new link with the line under “No link, or it ran out?”.");
   assert.equal(page.$("setup-more").open, true);
   assert.equal(page.$("setup-step").hidden, false);
+}
+{
+  // The account was saved, but this browser's session is gone: sign in.
+  const page = load("setup", (url) => url === "/api/setup" ? json(200, { name: "ada", key, qr: rows }) : text(401, "The account is ready. Sign in again."));
+  page.$("setup-code").value = "aaaaaa-bbbbbb-cccccc-dddddd";
+  page.$("name").value = "ada";
+  page.$("password").value = page.$("confirm").value = "an account password for testing";
+  await page.submit("setup-form");
+  page.$("phone-code").value = "123456";
+  await page.submit("phone-form");
+  assert.deepEqual(page.redirects, ["/login"]);
 }
 {
   // A QR that is not modules is refused, and nothing is drawn.
@@ -525,6 +543,51 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   for (const id of ["password", "next", "confirm", "phone-code"]) assert.equal(page.$(id).value, "", id + " is emptied on leaving");
   assert.equal(page.$("codes").children.length, 0, "the new recovery codes are forgotten on leaving");
   assert.equal(page.$("phone-key").textContent, "", "the new phone key is forgotten on leaving");
+}
+{
+  // The new phone: a code that could not be saved, a wrong one, one asked for
+  // first, and a session that ended meanwhile. Only the last leaves the page.
+  let confirmAnswer;
+  const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: 4 }) :
+    url === "/api/phone" ? json(200, { name: "ada", key, qr: rows }) : url === "/api/phone/confirm" ? confirmAnswer : json(200, { passkeys: [] }), { fresh: async () => false });
+  await page.settle();
+  await page.$("phone-start").fire("click");
+  for (const [answer, says] of [
+    [text(503, "accounts unavailable"), notSaved],
+    [text(401, "That code does not match."), "That code does not match. Check the phone's clock, then enter the code it shows now."],
+    [text(428, "Enter a code from your phone first."), "Nothing changed. That needs a code from your phone."],
+    [text(409, "Start again: show the new key first."), "Start again with Move to a new phone."],
+  ]) {
+    confirmAnswer = answer;
+    page.$("phone-code").value = "123456";
+    await page.submit("phone-form");
+    assert.equal(page.$("status").textContent, says);
+    assert.equal(page.$("phone-step").hidden, false);
+  }
+  assert.deepEqual(page.redirects, []);
+  confirmAnswer = text(401, "Signed out after five wrong codes.");
+  page.$("phone-code").value = "123456";
+  await page.submit("phone-form");
+  assert.deepEqual(page.redirects, ["/login"]);
+}
+// A session that is gone leads to the sign-in page from every change, whether
+// or not the change went through; a wrong current password does not.
+for (const [answer, leaves] of [
+  [() => text(401, "The codes are replaced. Sign in again."), true],
+  [() => text(409, "The account changed. Sign in again."), true],
+  [() => text(401, "sign in first"), true],
+  [() => text(401, "The current password does not match."), false],
+  [() => text(503, "accounts unavailable"), false],
+]) {
+  for (const [id, event] of [["codes-new", "click"], ["phone-start", "click"], ["password-form", "submit"]]) {
+    const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: 4 }) :
+      url === "/api/passkeys" ? json(200, { passkeys: [] }) : answer());
+    await page.settle();
+    page.$("password").value = "an account password for testing";
+    page.$("next").value = page.$("confirm").value = "a different long test password";
+    if (event === "click") await page.$(id).fire("click"); else await page.submit(id);
+    assert.deepEqual(page.redirects, leaves ? ["/login"] : [], id);
+  }
 }
 {
   // A cancelled code changes nothing and says so.

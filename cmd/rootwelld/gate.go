@@ -28,12 +28,15 @@ var authAssets embed.FS
 const servePort = "4180"
 
 type gate struct {
-	assets       *os.Root
-	hosts        map[string]bool
-	loopback     map[string]bool
-	authority    []byte
-	now          func() time.Time
+	assets    *os.Root
+	hosts     map[string]bool
+	loopback  map[string]bool
+	authority []byte
+	now       func() time.Time
+	// derive is held by the one password check that runs, strangers by the one
+	// browser that has shown nothing yet and may wait for it (slot).
 	derive       chan struct{}
+	strangers    chan struct{}
 	mu           sync.Mutex
 	sessions     map[[32]byte]*session
 	limits       [limitKinds]limitTable
@@ -78,7 +81,7 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 			return nil, errors.New("workbench assets are incomplete; build the browser engine first")
 		}
 	}
-	g := &gate{assets: root, hosts: map[string]bool{}, loopback: map[string]bool{}, now: time.Now, derive: make(chan struct{}, 1),
+	g := &gate{assets: root, hosts: map[string]bool{}, loopback: map[string]bool{}, now: time.Now, derive: make(chan struct{}, 1), strangers: make(chan struct{}, 1),
 		sessions: make(map[[32]byte]*session)}
 	for kind := range g.limits {
 		g.limits[kind].counts = make(map[string]*failures)

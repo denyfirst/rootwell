@@ -84,12 +84,13 @@ func (g *gate) requestEndpoint(w http.ResponseWriter, r *http.Request, s session
 		return
 	}
 	// Making an RSA key takes a moment: one at a time, like a password check.
-	if !g.slot(r) {
+	release, ok := g.slot(r, true)
+	if !ok {
 		http.Error(w, "Rootwell is busy. Try again in a moment.", http.StatusServiceUnavailable)
 		return
 	}
 	csr, key, _, err := csrworkbench.GenerateKept(input.Algorithm, params)
-	g.release()
+	release()
 	defer clear(key)
 	if err != nil {
 		http.Error(w, "These names cannot go into a request.", http.StatusBadRequest)
