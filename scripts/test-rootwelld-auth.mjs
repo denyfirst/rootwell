@@ -492,7 +492,30 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   await page.submit("setup-form");
   page.$("phone-code").value = "123456";
   await page.submit("phone-form");
-  assert.deepEqual(page.redirects, ["/login"]);
+  assert.deepEqual(page.redirects, ["/login#done=account"]);
+}
+{
+  // The sign-in page then says what went through, in its own words alone, and
+  // takes it out of its address. What it does not know it does not say.
+  const words = new Map([
+    ["account", "The account is ready, but its recovery codes were not shown. Sign in, then make new ones on the Account page."],
+    ["codes", "The recovery codes are replaced, but the new ones were not shown. Sign in, then make new ones on the Account page."],
+    ["phone", "The new phone is in use. Sign in with the code it shows."],
+    ["passkey-added", "The passkey is added. Sign in again."],
+    ["passkey-removed", "The passkey is removed. Sign in again."],
+  ]);
+  for (const [change, says] of words) {
+    const page = load("login", () => text(401, "sign in first"), { hash: "#done=" + change });
+    assert.equal(page.$("status").textContent, says);
+    assert.deepEqual(page.replaced, ["/login"]);
+    await page.settle();
+    assert.equal(page.$("status").textContent, says);
+  }
+  for (const hash of ["", "#done=", "#done=nothing", "#done=constructor", "#done=codes&x=1", "#codes", "#done=<b>codes"]) {
+    const page = load("login", () => text(401, "sign in first"), { hash });
+    assert.equal(page.$("status").textContent, "", hash);
+    assert.deepEqual(page.replaced, hash ? ["/login"] : []);
+  }
 }
 {
   // A QR that is not modules is refused, and nothing is drawn.
@@ -573,11 +596,14 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
 // A session that is gone leads to the sign-in page from every change, whether
 // or not the change went through; a wrong current password does not.
 for (const [answer, leaves] of [
-  [() => text(401, "The codes are replaced. Sign in again."), true],
-  [() => text(409, "The account changed. Sign in again."), true],
-  [() => text(401, "sign in first"), true],
-  [() => text(401, "The current password does not match."), false],
-  [() => text(503, "accounts unavailable"), false],
+  [() => text(401, "The codes are replaced. Sign in again."), "/login#done=codes"],
+  [() => text(401, "The phone is replaced. Sign in again."), "/login#done=phone"],
+  [() => text(401, "The passkey is added. Sign in again."), "/login#done=passkey-added"],
+  [() => text(401, "The passkey is removed. Sign in again."), "/login#done=passkey-removed"],
+  [() => text(409, "The account changed. Sign in again."), "/login"],
+  [() => text(401, "sign in first"), "/login"],
+  [() => text(401, "The current password does not match."), ""],
+  [() => text(503, "accounts unavailable"), ""],
 ]) {
   for (const [id, event] of [["codes-new", "click"], ["phone-start", "click"], ["password-form", "submit"]]) {
     const page = load("account", (url) => url === "/api/session" ? json(200, { stage: "ready", name: "ada", recovery_left: 4 }) :
@@ -586,7 +612,7 @@ for (const [answer, leaves] of [
     page.$("password").value = "an account password for testing";
     page.$("next").value = page.$("confirm").value = "a different long test password";
     if (event === "click") await page.$(id).fire("click"); else await page.submit(id);
-    assert.deepEqual(page.redirects, leaves ? ["/login"] : [], id);
+    assert.deepEqual(page.redirects, leaves ? [leaves] : [], id);
   }
 }
 {
@@ -837,7 +863,7 @@ const buffer = (...b) => new Uint8Array(b).buffer;
       return { response: { clientDataJSON: buffer(7), attestationObject: buffer(8, 9) } };
     },
   };
-  let asked = 0;
+  let asked = 0, gone = false;
   const page = load("account", (url, method, body) => {
     if (url === "/api/session") return json(200, { stage: "ready", name: "ada", recovery_left: 10 });
     if (url === "/api/passkeys" && method === "GET") return json(200, { passkeys: [] });
@@ -845,7 +871,7 @@ const buffer = (...b) => new Uint8Array(b).buffer;
       return asked++ === 0 ? text(428, "Enter a code from your phone first.") :
         json(200, { challenge: "AQID", rp_id: "localhost", user_id: "BAU", user_name: "ada", exclude: ["Bgc"], timeout: 120000 });
     }
-    if (url === "/api/passkeys" && method === "POST") return json(201, { passkeys: [{ id: "AQID", name: body.name, added: "2026-11-24T12:00:00Z", last_used: "" }] });
+    if (url === "/api/passkeys" && method === "POST") return gone ? text(401, "The passkey is added. Sign in again.") : json(201, { passkeys: [{ id: "AQID", name: body.name, added: "2026-11-24T12:00:00Z", last_used: "" }] });
     if (url === "/api/passkeys/remove") return json(200, { passkeys: [] });
     throw new Error("unexpected " + url);
   }, { credentials });
@@ -877,6 +903,10 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   assert.deepEqual(page.requests.at(-1).body, { id: "AQID" });
   assert.equal(page.$("passkeys").children[0].textContent, "No passkey yet.");
   assert.deepEqual([page.$("safety-passkeys-title").textContent, page.$("safety-phone").textContent], ["No passkey yet", "Asked at every sign-in."]);
+  // Added, but the session ended meanwhile: the sign-in page says so.
+  gone = true;
+  await page.$("passkey-add").fire("click");
+  assert.deepEqual(page.redirects, ["/login#done=passkey-added"]);
 }
 
 {

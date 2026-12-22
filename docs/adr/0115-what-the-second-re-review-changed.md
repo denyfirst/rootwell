@@ -5,7 +5,9 @@
 Accepted on 22 December 2026, for the findings of the second re-review: five
 fresh readers of the fixes made after the first one, in ADR 0108 to ADR 0114.
 They found nothing of high severity, one of medium (R2B-1) and fifteen of
-low. Each section below amends the record it names.
+low. Each section below amends the record it names. A sixth fresh reader then
+read the fixes for sign-in, the installer and the vault file; the last section
+has what that one found and what changed again.
 
 ## Sign-in (R2B-1 to R2B-3; amends ADR 0112)
 
@@ -36,9 +38,10 @@ low. Each section below amends the record it names.
 
 1. **Nothing but another setup ends a setup.** A change to the account ends
    its sessions that are older than the change, but not a setup, and not a
-   session made after it. A setup, once finished, ends all the others, as
-   before. A session that was ended meanwhile is not written again: the
-   change stands, and the page says to sign in again.
+   session made after it. A setup, once finished, leaves the others of its
+   account nothing to finish, since the code is spent. A session that was
+   ended meanwhile is not written again: the change stands, and the page
+   leads to the sign-in page.
 2. **Two lines for the password check.** Someone the server knows (a browser
    the account signed in with, a session, a setup code already accepted)
    waits in the short line. Everyone else first waits for the one place
@@ -48,7 +51,9 @@ low. Each section below amends the record it names.
    and could not be saved, a check that got no turn, a full session table and
    an account that cannot be read all give the try back, with the wait it
    began, and the hour counts on from the failure before it. A later failure
-   keeps what it began. The browser that changes the password stays known.
+   keeps what it began. Of two tries under way at once, the earlier given back
+   first, the hour the earlier one began stays: longer, never shorter. The
+   browser that changes the password stays known.
 4. **The pages say which it was.** "Could not be saved" is not "wrong", and a
    page whose session has ended goes to the sign-in page.
 
@@ -412,3 +417,88 @@ versions of the code, each bent in one place, all fail a test.
 `scripts/check-release-workflows.mjs`, with seven of the workflows and the
 script: all fail. CI runs all four, and skips what needs Windows, as the
 first one says.
+
+## What a fresh look at these fixes found (F1 to F7)
+
+### Context
+
+A reader who had not seen these fixes before read the sign-in, the installer
+and the vault file, with their tests, before they were merged.
+
+- **`--back` could name the vault in use to be removed (F1, High).** With a
+  `/` at the end of the data directory in `.env`, which Compose and
+  `install.sh` both took, the place beside it came out as a place inside it.
+  The older vault was restored into the directory it came from, and the line
+  printed for the directory left behind removed both.
+- **Going back twice went back two releases (F2, Medium).** An upgrade whose
+  release did not start leaves what earlier upgrades left. `--back` run again
+  took the next older of these compose files, and the copy made for it, instead
+  of starting the release it had gone back to.
+- **An upgrade finished by a second run was not tidied (F3, Low).** Stopped
+  after its files were in place, it left the copy of an earlier upgrade, with
+  the keys deleted since, and did not say how to remove its own.
+- **Two runs at once could mix (F4, Low).** Nothing kept a second
+  `install.sh` from changing the files the first had read, while that one
+  waited for its image.
+- **A first install stopped between its files did not go on (F5, Low).** The
+  compose file came before the settings it needs.
+- **A way back stopped before its last file lost the way back (F6, Low).** The
+  release file still named the newer release. Installed again, that one was
+  taken for running, and its upgrade kept nothing to go back to.
+- **Protections without a test (F7, Low).** Whose directory a restored vault
+  is, the short line for certificate work and requests, and what a rewrite
+  does with a copy that is not sound.
+- **Notes.** A try stayed counted where the account had changed between the
+  password and the code. The sign-in page did not say that a change had gone
+  through. Keys of a branch page could still share bytes. An override could
+  mount Docker's own socket, or a file at a place of Compose's choice. Docker
+  Compose prefers a `compose.yaml` to the release's file. A name with a space
+  in it was printed in a line to paste.
+
+### Decision
+
+1. **A directory only in its shortest form.** `install.sh` refuses a
+   directory in `.env` with a `/` at its end, `//`, `/.` or `/..`, and says so.
+2. **No line removes what is in use.** Of the vaults beside the one in use,
+   that one is never named, by where the paths lead. Of a link, and of a
+   directory that holds the vault, the key or the backups in use, only the
+   vault file is named. A name with anything but plain characters is in no
+   line.
+3. **Going back reaches one release.** A server that went back to the release
+   it runs, which the name of its data directory says, only starts it again.
+4. **What runs is what the files say together.** If the data directory and the
+   compose file are those of a release gone back to, that one runs, whatever
+   the release file still says. If an upgrade put its compose file in place and
+   stopped, only its own lines go on; another release and `--back` are refused.
+5. **A second run finishes everything.** It also removes what the first would
+   have removed, and says what the first would have said.
+6. **One run at a time**, by a lock on `/run/rootwell-install.lock` that ends
+   with the run and with every command it started.
+7. **A first install writes its files as an upgrade does**, the settings
+   first.
+8. **Nothing but the release's compose file.** A `compose.yaml` or
+   `compose.yml` in the installation is refused, and so are Docker's socket and
+   a file without a place in an override.
+9. **Ways may not share bytes either.** A branch page whose keys add up to more
+   than the page is damaged. A copy that is not sound does not take the place
+   of the vault it was made from; the rewrite counts as failed.
+10. **The try is given back where the account changed**, and the sign-in page
+    says which change went through. It picks one of five sentences of its own
+    by a word in its address, and shows nothing else that comes with it.
+
+### Rejected alternatives
+
+- **Take the `/` away while reading.** The reading would then differ from the
+  file, and the check against Compose's own account compares the two.
+- **Remember every try under way**, so that the hour is right in any order. It
+  would give each count a list that whoever sends tries makes longer, for an
+  error on the safe side.
+
+### Verified by
+
+`scripts/test-install-script.sh`, which now also kills a first install before
+each of its steps, begins the upgrade and the way back with what older ones
+left, and follows a killed way back with the newer release's line too;
+`scripts/test-install-settings.sh`; `scripts/test-rootwelld-auth.mjs`; and
+tests in `internal/vault` and `cmd/rootwelld`. Fifteen versions of the code and
+forty-two of `install.sh`, each bent in one place, all fail a test.

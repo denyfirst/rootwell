@@ -38,7 +38,10 @@ the vault file, then the sign-in limits (ADR 0112), then what a certificate or
 key file may cost (ADR 0113), then what an alert says and how often
 (ADR 0114). Those fixes were read again in the same way: five fresh readers
 found nothing of high severity, one finding of medium and fifteen of low, and
-all of them are fixed together (ADR 0115). All of it comes before any release.
+all of them are fixed together (ADR 0115). A sixth reader of these last fixes
+found one of high severity in the new way back to an older release, one of
+medium and five of low; they were fixed before any of it was merged. All of it
+comes before any release.
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists

@@ -277,6 +277,48 @@ func TestATryTheServerCouldNotCheckIsGivenBack(t *testing.T) {
 	none("a password change the vault cannot answer", call(g, "POST", "/api/password", change, ready).Code)
 }
 
+// A sign-in whose account changed between its password and its code ends, and
+// nothing it showed was wrong: neither step leaves a count.
+func TestASignInTheAccountChangedUnderLeavesNoCounts(t *testing.T) {
+	const origin = "https://" + localHost
+	e := newTestEnv(t).withAccount(t)
+	ready := e.signIn(t)
+	p := newSoftPasskey(t)
+	o := options(t, e.g, "/api/passkeys/options", ready)
+	w := call(e.g, "POST", "/api/passkeys", asJSON(p.register("localhost", origin, o["challenge"].(string))), ready)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("add a passkey: %d", w.Code)
+	}
+	for name, try := range map[string]func(*http.Cookie) *httptest.ResponseRecorder{
+		"code": func(half *http.Cookie) *httptest.ResponseRecorder {
+			return call(e.g, "POST", "/api/session/code", `{"code":"`+phoneCode(t, e.seed, e.clock.now())+`"}`, half)
+		},
+		"passkey": func(half *http.Cookie) *httptest.ResponseRecorder {
+			raw, ok := e.g.newChallenge(httptest.NewRecorder(), idOf(half), purposeSignIn)
+			if !ok {
+				t.Fatal("no challenge")
+			}
+			return call(e.g, "POST", "/api/passkey", asJSON(p.assert("localhost", origin, b64(raw))), half)
+		},
+	} {
+		half := e.passwordStep(t, testPassword)
+		a, err := e.g.accounts.Get(testName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// By the server's own hand, so that no session is ended for it.
+		if _, _, err := e.g.accounts.NewRecoveryCodes(testName, a.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if w := try(half); w.Code != http.StatusConflict {
+			t.Fatalf("%s after a change: %d %s", name, w.Code, w.Body)
+		}
+		if got := tables(e.g); got != [limitKinds]int{} {
+			t.Fatalf("%s after a change left counts %v", name, got)
+		}
+	}
+}
+
 // A password change gives its try back too.
 func TestAPasswordChangeLeavesNoCounts(t *testing.T) {
 	g, ready, _ := readyGate(t)

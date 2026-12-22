@@ -171,6 +171,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That passkey was not accepted.", http.StatusUnauthorized)
 		return
 	case errors.Is(err, accountstore.ErrChanged):
+		g.refund(tried)
 		g.end(w, id)
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return

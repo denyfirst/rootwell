@@ -240,7 +240,10 @@ func (c *fileCheck) branch(p page, in place) error {
 		if keys[i], err = p.cut(at, pos, 0, keySize); err != nil {
 			return err
 		}
-		c.lies(&laid, at, pos, keySize, 0)
+		// Keys that share bytes would each be compared in full, as in a leaf.
+		if c.lies(&laid, at, pos, keySize, 0); laid > uint64(len(p.data)) {
+			return ErrDamaged
+		}
 		below[i] = binary.NativeEndian.Uint64(p.data[at+8:])
 	}
 	if !c.ordered(keys, in) {

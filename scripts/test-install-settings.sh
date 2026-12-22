@@ -67,7 +67,14 @@ take|comment and empty lines around it|\n# the "vault"\n  # it's here\nROOTWELL_
 take|after going back|ROOTWELL_DATA_DIR=/srv/rootwell/data-v0.1.0-rc7
 take|after a restore|ROOTWELL_DATA_DIR=/srv/rootwell/data-20261219T101112Z
 take|another setting beside it|OTHER=a b $HOME # c\nROOTWELL_DATA_DIR=/srv/rootwell/data
-take|dots, two slashes and one at the end|ROOTWELL_DATA_DIR=/srv/../srv/rootwell//data/
+take|names that begin with a dot|ROOTWELL_DATA_DIR=/srv/.rootwell/..data/...
+refuse|a slash at the end|ROOTWELL_DATA_DIR=/srv/rootwell/data/
+refuse|two slashes|ROOTWELL_DATA_DIR=/srv//rootwell/data
+refuse|a dot at the end|ROOTWELL_DATA_DIR=/srv/rootwell/data/.
+refuse|a dot on the way|ROOTWELL_DATA_DIR=/srv/./rootwell/data
+refuse|two dots at the end|ROOTWELL_DATA_DIR=/srv/rootwell/data/x/..
+refuse|two dots on the way|ROOTWELL_DATA_DIR=/srv/../srv/rootwell/data
+refuse|the top of everything|ROOTWELL_DATA_DIR=/
 refuse|a comment after the value|ROOTWELL_DATA_DIR=/srv/rootwell/data # the vault
 refuse|spaces after the value|ROOTWELL_DATA_DIR=/srv/rootwell/data\040\040
 refuse|a tab after the value|ROOTWELL_DATA_DIR=/srv/rootwell/data\t
@@ -91,7 +98,7 @@ refuse|empty|ROOTWELL_DATA_DIR=
 refuse|not a whole path|ROOTWELL_DATA_DIR=srv/rootwell/data
 refuse|another compose file|ROOTWELL_DATA_DIR=/srv/new\nCOMPOSE_FILE=other.yml
 EOF
-[ "${forms}" = 28 ] || wrong "only ${forms} forms were tried"
+[ "${forms}" = 35 ] || wrong "only ${forms} forms were tried"
 
 # What an override makes of each service's mounts, by Compose's own account.
 # shellcheck disable=SC2059 # as above
@@ -119,6 +126,8 @@ override 'a place without a source' "${service}    volumes:\n      - /data/inner
 override 'memory over the vault, written long' "${service}    volumes:\n      - type: tmpfs\n        target: /data/inner\n" rootwell "${own}/data/inner \n"
 override 'memory over the vault, written short' "${service}    tmpfs: /data/inner\n" rootwell "${own}tmpfs \"/data/inner\"\n"
 override 'a secret over the vault' "${service}    secrets:\n      - source: other\n        target: /data/rootwell.db\nsecrets:\n  other:\n    file: /mnt/other.db\n" rootwell "${own}/data/rootwell.db other\n"
+override 'a setting file put somewhere' "${service}    configs:\n      - other\nconfigs:\n  other:\n    file: /mnt/other\n" rootwell "${own}somewhere other\n"
+override 'the way to Docker itself' "${service}    use_api_socket: true\n" rootwell "${own}use_api_socket\n"
 override "another container's places" "${service}    volumes_from:\n      - container:other\n" rootwell "${own}volumes_from \"container:other\"\n"
 
 # Going back restores into a directory .env does not name yet: the one in

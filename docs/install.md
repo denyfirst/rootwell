@@ -223,8 +223,9 @@ carries it. A backup of the whole server, or `etckeeper`'s history of
 `/etc/rootwell/key` out of it.
 
 If you change a directory in `.env`, write it as `install.sh` does: on a line
-of its own, once, with letters, digits and `/ . _ -` only, and no quotes,
-spaces or comment after it. A comment goes on its own line. Docker Compose
+of its own, once, with letters, digits and `/ . _ -` only, no `/` at its end,
+and no quotes, spaces or comment after it. A comment goes on its own line.
+Docker Compose
 takes other forms too, but `install.sh` refuses them rather than read another
 directory than Compose mounts. It also refuses an override that mounts
 anything into Rootwell's containers, or the data, the key or the backups from
@@ -342,7 +343,8 @@ more first; they start it again and change nothing else.
 - The data directory the newer release used stays, with every key in it.
   `install.sh` prints the line that removes it, for once you are sure.
 - Stopped half way, by a lost connection say? Run the last line again, in the
-  same folder.
+  same folder. Run again after it is done, it starts the same release: it never
+  goes back a second one.
 
 ## Removing it
 

@@ -14,7 +14,9 @@
 # A wrong number is refused by what the image says it is, going back checks
 # everything before it stops anything, and an upgrade or a way back killed at
 # any step is finished by the same line (re-review of 22 December 2026,
-# R2E-1 to R2E-4; ADR 0115).
+# R2E-1 to R2E-4). So is a first install; one run works at a time, going back
+# reaches one release, and no line to paste removes what is in use (F1 to F6
+# of the same day; ADR 0115).
 #
 #   sh scripts/test-install-script.sh
 #
@@ -37,14 +39,17 @@ if [ "${1:-}" != --inside ]; then
   docker image inspect "${image}" >/dev/null 2>&1 || docker pull -q "${image}" >/dev/null
   # The parts share nothing, so they run at the same time.
   inside cases &
-  inside killed &
+  inside killed-first &
+  inside killed-upgrade &
+  inside killed-back &
+  inside locked &
   # A full disk: the backup directory on 64 KiB of memory.
   inside full-disk --tmpfs /srv/rootwell/backup:size=64k &
   # The same for /etc/rootwell: room for the installation, not for an upgrade.
   inside full-etc --tmpfs /etc/rootwell:size=16k &
   wait
   failed=''
-  for part in cases killed full-disk full-etc; do
+  for part in cases killed-first killed-upgrade killed-back locked full-disk full-etc; do
     echo "--- ${part}"
     cat "${out}/${part}"
     test -e "${out}/${part}.passed" || failed="${failed} ${part}"
@@ -60,7 +65,7 @@ if [ "${ROOTWELL_INSTALL_DRILL:-}" != 1 ] || ! test -f /.dockerenv || [ "$(id -u
 fi
 part=${2:-} full_disk=''
 case "${part}" in
-  cases | killed) ;;
+  cases | killed-first | killed-upgrade | killed-back | locked) ;;
   full-disk) full_disk=backup ;;
   full-etc) full_disk=etc ;;
   *) echo "no such part: ${part}" >&2; exit 2 ;;
@@ -303,6 +308,7 @@ installed() { # a server running release $1 (digest $2), its first account made 
   echo "$1" >/etc/rootwell/release
   head -c "${4:-40960}" /dev/urandom >/srv/rootwell/data/rootwell.db
   head -c 32 /dev/urandom >/etc/rootwell/key/instance.key
+  chown -R 65532:65532 /srv/rootwell/data /etc/rootwell/key
   echo "ghcr.io/denyfirst/rootwell@$2" >"${S}/images"
   [ "${3:-}" = none ] || touch "${S}/account"
   (cd /etc/rootwell && docker compose up -d rootwell)
@@ -346,7 +352,36 @@ runs_the_first() { # v1.0.0 runs on the vault from before the upgrade, in direct
     ! test -e "${S}/older-opened-newer"
 }
 
-if [ "${part}" = killed ]; then
+# What upgrades before this one may have left, by an older install.sh or one
+# that was stopped: the compose file of an older release, and an older copy.
+older_leftovers() {
+  sed "s/sha256:[0-9a-f]*/${digest4}/" /etc/rootwell/docker-compose.yml >/etc/rootwell/docker-compose-v0.9.0.yml
+  head -c 40960 /dev/urandom >"${b}/rootwell-before-v1.0.0.db"
+}
+
+if [ "${part}" = locked ]; then
+  # One run at a time: while an upgrade waits for its image, another one and
+  # a way back are refused, and the first one goes on as if alone.
+  installed v1.0.0 "${digest1}"
+  cat >"${S}/on-pull" <<'EOF'
+rm -f /stub/on-pull
+(cd /work/v1.2.0 && sh /scripts/install.sh --version=v1.2.0) </dev/null >/stub/second 2>&1; echo "$?" >>/stub/second
+(cd /work/v1.1.0 && sh /scripts/install.sh --back) </dev/null >/stub/third 2>&1; echo "$?" >>/stub/third
+cat /etc/rootwell/release >/stub/release-then
+EOF
+  if plain v1.1.0; then ok 'an upgrade completes beside others'; else wrong 'an upgrade beside others failed'; cat /tmp/out; fi
+  for other in second third; do
+    check "the ${other} run is refused while the first one works" test "$(tail -n 1 "${S}/${other}")" = 1
+    check "and says why" holds "${S}/${other}" 'this script is running on this server already'
+  done
+  check 'they changed nothing' test "$(cat "${S}/release-then")" = v1.0.0 -a "$(cat /etc/rootwell/release)" = v1.1.0 -a "$(ls "${b}")" = rootwell-before-v1.1.0.db
+  if back; then ok 'and once it is done, the next one runs'; else wrong 'the lock outlived its run'; cat /tmp/out; fi
+  [ "${failed}" = 0 ] || exit 1
+  echo 'locked: all cases pass'
+  exit 0
+fi
+
+case "${part}" in killed-*)
   # Killed at any step, then run again. Each outside command that reads or
   # changes the installation is one step. install.sh is killed before it, and
   # the same line is run again: it has to finish what it began. The wrappers
@@ -373,7 +408,7 @@ EOF
   chmod 0755 /tmp/wrapper
   # shellcheck disable=SC2086 # the names are words
   for step in ${steps}; do /usr/bin/cp /tmp/wrapper "/usr/sbin/${step}"; done
-  drill() { # $1 what, $2 how it is set up, $3 the line, $4 how it has to end
+  drill() { # $1 what, $2 how it is set up, $3 the line, $4 how it has to end, $5 the line run then, if another
     at=1 bad=0
     while :; do
       "$2"
@@ -395,11 +430,12 @@ EOF
       fi
       # Whoever starts what is there now, a person say, must not open a vault
       # with an older release than the one that opened it last.
-      if [ "$(/usr/bin/cat "$(named_data)/opened-by" 2>/dev/null || echo 0)" -gt "$(/usr/bin/sed -n 's/^[[:space:]]*image:.*sha256:\(.\).*/\1/p' /etc/rootwell/docker-compose.yml)" ]; then
+      if test -f /etc/rootwell/.env && test -f /etc/rootwell/docker-compose.yml &&
+        [ "$(/usr/bin/cat "$(named_data)/opened-by" 2>/dev/null || echo 0)" -gt "$(/usr/bin/sed -n 's/^[[:space:]]*image:.*sha256:\(.\).*/\1/p' /etc/rootwell/docker-compose.yml)" ]; then
         wrong "$1, killed before step ${at} ($(/usr/bin/cat "${S}/killed-before")): an older release would open a newer one's vault"
         bad=1
       fi
-      if ! "$3" || ! "$4"; then
+      if ! "${5:-$3}" || ! "$4"; then
         wrong "$1, killed before step ${at} ($(/usr/bin/cat "${S}/killed-before")), then run again:"
         tail -n 4 /tmp/out
         bad=1
@@ -407,28 +443,55 @@ EOF
       at=$((at + 1))
     done
     [ "${at}" -gt 15 ] || { wrong "$1: only ${at} steps were tried"; bad=1; }
-    [ "${bad}" = 1 ] || ok "$1: killed before each of its $((at - 1)) steps, the same line finishes it"
+    [ "${bad}" = 1 ] || ok "$1: killed before each of its $((at - 1)) steps, the line run then finishes it"
+  }
+  first_line() { on_terminal v1.0.0 SAVED; }
+  after_first() {
+    test "$(cat /etc/rootwell/release)" = v1.0.0 && running && test -f "${d}/data/rootwell.db" && test -f /etc/rootwell/key/instance.key &&
+      test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
   }
   before_upgrade() {
     installed v1.0.0 "${digest1}"
+    older_leftovers
+    echo "ghcr.io/denyfirst/rootwell@${digest4}" >>"${S}/images"
     first=$(sha256sum <"${d}/data/rootwell.db")
   }
   upgrade_line() { plain v1.1.0; }
   after_upgrade() {
     test "$(cat /etc/rootwell/release)" = v1.1.0 && running && grep -qF "${digest2}" "${S}/container" && test "$(ls "${b}")" = rootwell-before-v1.1.0.db &&
       test "$(sha256sum <"${b}/rootwell-before-v1.1.0.db")" = "${first}" && grep -qF "${digest1}" /etc/rootwell/docker-compose-v1.0.0.yml &&
-      ! test -e "${S}/older-opened-newer"
+      ! test -e /etc/rootwell/docker-compose-v0.9.0.yml && test "$(cat "${S}/images")" = "ghcr.io/denyfirst/rootwell@${digest2}" &&
+      holds /tmp/out "remove it: sudo rm ${b}/rootwell-before-v1.1.0.db" && ! test -e "${S}/older-opened-newer"
   }
-  drill 'an upgrade' before_upgrade upgrade_line after_upgrade
+  before_back() {
+    upgraded
+    older_leftovers
+  }
   back_line() { back; }
   after_back() { runs_the_first "$(named_data)"; }
-  drill 'going back' upgraded back_line after_back
+  newer_then_back() { plain v1.1.0 && back; }
+  case "${part}" in
+    killed-first) drill 'a first install' fresh first_line after_first ;;
+    killed-upgrade) drill 'an upgrade' before_upgrade upgrade_line after_upgrade ;;
+    killed-back)
+      drill 'going back' before_back back_line after_back
+      drill 'going back, then the newer release and back once more' upgraded back_line after_back newer_then_back ;;
+  esac
   [ "${failed}" = 0 ] || exit 1
-  echo 'killed: all cases pass'
-  exit 0
-fi
+  echo "${part}: all cases pass"
+  exit 0 ;;
+esac
 
 if [ "${full_disk}" = etc ]; then
+  # No room for a first install's files: none is left there, and with room
+  # the same line completes.
+  fresh
+  head -c 65536 /dev/zero >/etc/rootwell/fill 2>/dev/null || true
+  if on_terminal v1.0.0 SAVED; then wrong 'a first install went on with /etc/rootwell full'; else ok 'a full /etc/rootwell stops a first install'; fi
+  check 'it says so' holds /tmp/out '/etc/rootwell could not be written, so nothing was installed: make room there'
+  check 'and leaves no file' test -z "$(find /etc/rootwell -type f ! -name fill)"
+  rm /etc/rootwell/fill
+  if on_terminal v1.0.0 SAVED; then ok 'with room, the same line completes'; else wrong 'with room, the first install failed'; cat /tmp/out; fi
   # No room for the new release's files: the release the server ran starts
   # again, on files that are whole.
   installed v1.0.0 "${digest1}"
@@ -503,7 +566,7 @@ check 'nothing was made around the key' test ! -e /etc/rootwell/.env -a ! -e /sr
 rm -rf /srv/elsewhere
 
 # The key file is where .env says, so only the overlap can refuse it.
-for named in /srv/rootwell/data/key /srv/rootwell/backup/key /srv/rootwell/data/../data/key /srv/rootwell; do
+for named in /srv/rootwell/data/key /srv/rootwell/backup/key /srv/rootwell; do
   installed v1.0.0 "${digest1}"
   sed -i "s|^ROOTWELL_KEY_DIR=.*|ROOTWELL_KEY_DIR=${named}|" /etc/rootwell/.env
   mkdir -p "${named}"
@@ -549,7 +612,28 @@ a directory only inside another setting, in quotes|NOTE="\nROOTWELL_DATA_DIR=/sr
 a directory that is not a whole path|ROOTWELL_DATA_DIR=srv/rootwell/data
 no data directory|NOTE=none
 another compose file|ROOTWELL_DATA_DIR=/srv/rootwell/data\nCOMPOSE_FILE=other.yml
+a slash at the end of the directory|ROOTWELL_DATA_DIR=/srv/rootwell/data/
+a dot at the end of the directory|ROOTWELL_DATA_DIR=/srv/rootwell/data/.
+the directory by way of another|ROOTWELL_DATA_DIR=/srv/rootwell/backup/../data
 EOF
+for named in KEY_DIR=/etc/rootwell/key/ BACKUP_DIR=/srv/rootwell//backup; do
+  installed v1.0.0 "${digest1}"
+  sed -i "s|^ROOTWELL_${named%%=*}=.*|ROOTWELL_${named}|" /etc/rootwell/.env
+  before=$(all_files)
+  if plain v1.1.0; then wrong "${named} was taken"; else ok "${named} is refused"; fi
+  check 'it says which form it takes' holds /tmp/out "ROOTWELL_${named%%=*} in its shortest form"
+  check 'nothing changed for that form' unchanged
+done
+
+# Docker Compose takes these names before docker-compose.yml.
+for other in compose.yaml compose.yml; do
+  installed v1.0.0 "${digest1}"
+  printf 'services: {}\n' >"/etc/rootwell/${other}"
+  before=$(all_files)
+  if plain v1.1.0; then wrong "an upgrade beside a ${other} went on"; else ok "a ${other} in the installation is refused"; fi
+  check "it says why for ${other}" holds /tmp/out "/etc/rootwell/${other} is there, and Docker Compose takes it in place of"
+  check "nothing changed for ${other}" unchanged
+done
 
 # With a comment after each directory, the old reading saw neither vault nor
 # key: it put the new release in place as a first install, with no copy.
@@ -628,6 +712,17 @@ for left in v1.0.0 ''; do
   if plain v1.1.0; then ok "with '${left}' left in the release file, the release starts again"; else wrong "with '${left}' left in the release file, it failed"; cat /tmp/out; fi
   check 'and the file names the release that runs' test "$(cat /etc/rootwell/release)" = v1.1.0
 done
+# Only that line finishes it: another release, or a way back, would take the
+# release before for the one that runs.
+installed v1.1.0 "${digest2}"
+echo v1.0.0 >/etc/rootwell/release
+cp /work/v1.0.0/docker-compose.yml /etc/rootwell/docker-compose-v1.0.0.yml
+before=$(all_files)
+if plain v1.2.0; then wrong 'another release was put over an upgrade that was stopped'; else ok 'another release over an upgrade that was stopped is refused'; fi
+check 'it says which lines come first' holds /tmp/out 'an upgrade from v1.0.0 was stopped half way: run its lines again first'
+check 'nothing changed for it' unchanged
+if back; then wrong 'it went back from an upgrade that was stopped'; else ok 'and so is going back from it'; fi
+check 'nothing changed for that either' unchanged
 
 # --- The number typed, against the image's own --------------------------------------------
 # The compose file starts one image, and the image says which release it is.
@@ -781,6 +876,7 @@ installed v1.0.0 "${digest1}"
 if plain v1.0.0; then ok 'the release a server runs starts again'; else wrong 'the release a server runs did not start again'; cat /tmp/out; fi
 check 'it says it runs it already' holds /tmp/out 'This server runs v1.0.0 already'
 check 'with an account, no setup link is made' lacks "${S}/calls" setup-code
+check 'and nothing is named to remove' lacks /tmp/out 'sudo rm'
 check 'Rootwell runs again' running
 
 # --- A first install stopped before its link -------------------------------------
@@ -942,6 +1038,44 @@ check 'it names both vaults that stay' test "$(grep -c 'sudo rm -rf' /tmp/out)" 
 if plain v1.1.0; then ok 'the release it left installs again'; else wrong 'the release it left did not install again'; cat /tmp/out; fi
 if back; then ok 'and is left again'; else wrong 'it was not left again'; cat /tmp/out; fi
 check 'for the same vault' runs_the_first "${d}/data-v1.0.0-3"
+
+# What an older upgrade left does not make it go back a second release.
+upgraded
+older_leftovers
+if back && back; then ok 'going back twice completes'; else wrong 'going back twice failed'; cat /tmp/out; fi
+check 'it stays with the release from before the upgrade' runs_the_first "${d}/data-v1.0.0"
+check 'and says that it is there already' holds /tmp/out 'went back to v1.0.0 already'
+check 'with no other vault made' test "$(cd "${d}" && echo data*)" = 'data data-v1.0.0'
+if plain v1.0.0; then ok 'the line of that release starts it again'; else wrong 'the line of that release failed'; cat /tmp/out; fi
+check 'and removes nothing going back left' test -f "${b}/rootwell-before-v1.1.0.db" -a -f "${b}/rootwell-before-v1.0.0.db" -a -f /etc/rootwell/docker-compose-v0.9.0.yml
+
+# The lines that remove a vault: never one in use, nor something else.
+upgraded
+mkdir -p "${d}/data-v1.0.0 copy" "${d}/data/backup"
+echo other >"${d}/data-v1.0.0 copy/rootwell.db"
+mv "${b}"/* "${d}/data/backup/"
+sed -i "s|^ROOTWELL_BACKUP_DIR=.*|ROOTWELL_BACKUP_DIR=${d}/data/backup|" /etc/rootwell/.env
+if back; then ok 'going back with the backups inside the old directory completes'; else wrong 'going back with the backups inside the old directory failed'; cat /tmp/out; fi
+check 'of a directory that holds the backups, only the vault is named' test "$(grep -c 'sudo rm' /tmp/out)" = 1 -a "$(grep -c "sudo rm ${d}/data/rootwell.db$" /tmp/out)" = 1
+check 'and a name with a space is in no line' holds /tmp/out 'under a name this script writes no line for'
+upgraded
+mkdir -p /tmp/elsewhere
+mv "${d}/data" /tmp/elsewhere/vault
+ln -s /tmp/elsewhere/vault "${d}/data"
+if back; then ok 'going back from a linked directory completes'; else wrong 'going back from a linked directory failed'; cat /tmp/out; fi
+check 'of a link, the vault behind it is named' test "$(grep -c 'sudo rm' /tmp/out)" = 1 -a "$(grep -c 'sudo rm /tmp/elsewhere/vault/rootwell.db$' /tmp/out)" = 1
+check 'and the restored one runs' runs_the_first "${d}/data-v1.0.0"
+rm -rf "${d}/data" /tmp/elsewhere
+
+# Going back stopped between its last two files, and the newer release put in
+# place then: the way back from that one is still there.
+upgraded
+back || { wrong 'the way back to stop failed'; cat /tmp/out; }
+echo v1.1.0 >/etc/rootwell/release
+if plain v1.1.0; then ok 'the newer release installs over a way back that was stopped'; else wrong 'the newer release failed over a way back that was stopped'; cat /tmp/out; fi
+check 'it upgraded the release that ran' holds /tmp/out 'Stopping Rootwell v1.0.0'
+if back; then ok 'and going back still works'; else wrong 'the way back was lost'; cat /tmp/out; fi
+check 'to the same vault' runs_the_first "${d}/data-v1.0.0-2"
 
 refused_back() { # $1 what, $2 what it says
   before=$(all_files)

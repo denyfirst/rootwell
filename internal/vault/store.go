@@ -76,6 +76,8 @@ type Store struct {
 	owed atomic.Bool
 	// syncDir makes a rename in the vault's directory last a power cut.
 	syncDir func(*os.Root) error
+	// checkFile is checkStructure: whether a file is whole, and sound.
+	checkFile func(io.ReaderAt, int64) (bool, error)
 }
 
 type storeMeta struct {
@@ -122,7 +124,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	if err != nil {
 		return nil, ErrRefused
 	}
-	s := &Store{root: root, syncDir: syncRoot}
+	s := &Store{root: root, syncDir: syncRoot, checkFile: checkStructure}
 	var stored storeMeta
 	ok := false
 	defer func() {
@@ -254,7 +256,7 @@ func (s *Store) admit(f *os.File, name string, before os.FileInfo, create bool) 
 	if !os.SameFile(before, actual) {
 		return false, ErrRefused
 	}
-	return checkStructure(f, actual.Size())
+	return s.checkFile(f, actual.Size())
 }
 
 // verify checks that db is this vault and opens with its key.
@@ -862,7 +864,12 @@ func (s *Store) rewrite() error {
 		next, sound, err = s.openFile(rewriteName, before, false)
 	}
 	if err == nil {
-		if err = s.verify(next); err == nil {
+		if err = s.verify(next); err == nil && !sound {
+			// bbolt has just written it, so this does not happen; but the next
+			// write would go into it, and the file it replaces is good.
+			err = ErrRefused
+		}
+		if err == nil {
 			err = s.root.Rename(rewriteName, dbName)
 		}
 		if err != nil {
@@ -907,7 +914,7 @@ func (s *Store) reopenRewritten() error {
 		return ErrRefused
 	}
 	s.db, s.sound = db, sound
-	if closeErr != nil || renameErr != nil {
+	if closeErr != nil || renameErr != nil || !sound {
 		return ErrRefused
 	}
 	s.left.Store(false)

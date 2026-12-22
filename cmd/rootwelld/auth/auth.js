@@ -36,11 +36,26 @@
   async function sendFresh(path, body) {
     let answer = await send(path, body);
     if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body);
-    if (signedOut(answer)) window.location.assign("/login");
+    if (signedOut(answer)) toSignIn(answer);
     return answer;
   }
   // The session is gone, whether or not the change went through.
   const signedOut = (answer) => (answer.status === 401 || answer.status === 409) && /signed out|sign in (again|first)/i.test(answer.text);
+  // Where it did go through, the sign-in page says so. Anyone can make a link
+  // to that page, so its address only picks one of these sentences.
+  const wentThrough = new Map([
+    ["account", ["The account is ready.", "The account is ready, but its recovery codes were not shown. Sign in, then make new ones on the Account page."]],
+    ["codes", ["The codes are replaced.", "The recovery codes are replaced, but the new ones were not shown. Sign in, then make new ones on the Account page."]],
+    ["phone", ["The phone is replaced.", "The new phone is in use. Sign in with the code it shows."]],
+    ["passkey-added", ["The passkey is added.", "The passkey is added. Sign in again."]],
+    ["passkey-removed", ["The passkey is removed.", "The passkey is removed. Sign in again."]],
+  ]);
+  function toSignIn(answer) {
+    for (const [change, [said]] of wentThrough) {
+      if (answer.text.startsWith(said)) return window.location.assign("/login#done=" + change);
+    }
+    window.location.assign("/login");
+  }
 
   const tooMany = "Too many tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
@@ -141,6 +156,9 @@
 
   // ── Sign in ─────────────────────────────────────────────────────────────
   if (mode === "login") {
+    const done = /^#done=([a-z-]+)$/.exec(window.location.hash || "");
+    if (done && wentThrough.has(done[1])) say(wentThrough.get(done[1])[1]);
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
     const passwordForm = $("password-form");
     const codeForm = $("code-form");
     const passkeyButton = $("passkey-sign-in");
@@ -321,7 +339,7 @@
         $("setup-step").hidden = false;
         return answer.status === 409 ? codeRefused("That setup code no longer works.") : say("Too many wrong codes, or the time ran out. Start again.");
       }
-      if (signedOut(answer)) return window.location.assign("/login");
+      if (signedOut(answer)) return toSignIn(answer);
       say(answer.status === 503 ? notSaved : noMatch);
       $("phone-code").focus();
     });
@@ -466,7 +484,7 @@
         return say("No passkey was added.");
       }
       const answer = await send("/api/passkeys", made);
-      if (signedOut(answer)) return window.location.assign("/login");
+      if (signedOut(answer)) return toSignIn(answer);
       if (answer.status === 201) {
         $("passkey-name").value = "";
         drawPasskeys(answer.value);

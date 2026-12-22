@@ -36,8 +36,8 @@ file it locked: one that waited through a rewrite is refused, and never puts
 the old vault back over the one in use. With the lock held, and before bbolt
 reads the file, it also checks that the file is whole. A file that was cut
 short, overwritten in part or never a vault is refused as damaged, never a
-crash, and left as it was with nothing beside it; so is one whose records
-share their bytes, which would fill the disk as they are copied out. Every
+crash, and left as it was with nothing beside it; so is one whose records or
+keys share their bytes, which would fill the disk as they are copied out. Every
 command that opens the vault then says that `rootwell.db` is damaged, not that
 the key is wrong. A file that can be read but is not as bbolt writes one is
 never written into: the open writes it anew, or, where that fails, does not
@@ -56,6 +56,7 @@ still hold the key.
 Guarded by `TestWhatAWriteRemovesLeavesTheVaultFileAtOnce`,
 `TestARoutineWriteWaitsForCloseOrTheNextOpen`,
 `TestARewriteThatCouldNotBeMadeIsTriedAgain`,
+`TestACopyThatIsNotSoundIsNotPutInPlace`,
 `TestWhatAKilledRewriteOrBackupLeftGoesAtTheNextOpen`,
 `TestReadersAndWritersGoOnWhileTheFileIsRewritten`,
 `TestLinuxARewriteKeepsTheVaultLockedAndPrivate`,
@@ -256,9 +257,14 @@ opened. `install.sh --back` is the way back: it finds the release the last
 upgrade left and the copy that upgrade made, checks them and the image before
 it stops anything, restores the copy with that release into a new directory,
 and names that directory in `.env` before it puts the older compose file in
-place. New files are written beside the old ones and put in place by a rename,
-and a copy of the vault has its last name only once they are, so an upgrade or
-a way back stopped at any step is finished by the same line. A first
+place. It reaches one release: run again, it starts the one it went back to.
+Of the vaults that stay, it prints a line that removes each, and no such line
+reaches the vault, the key or the backups in use, by where the paths lead. New
+files are written beside the old ones and put in place by a rename, and a copy
+of the vault has its last name only once they are, so a first install, an
+upgrade or a way back stopped at any step is finished by the same line; until
+an upgrade is, another release and the way back are refused. One run works at
+a time. A first
 install needs a terminal for its input and its output, so the recovery code
 and the setup link never land in a file; a key directory that is, holds or
 lies in the data or the backup directory, where its links lead, is refused
@@ -270,8 +276,10 @@ of those named for a release, and only images with Rootwell's label that no
 container uses go; run again with the release a server runs, it gives the
 setup link, on a terminal while no account is made. The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
-Docker Compose read the same, each once, with nothing after it; any other
-form is refused. Where Docker and an installation are there, Compose's own
+Docker Compose read the same, each once, in its shortest form, with nothing
+after it; any other form is refused, and so is a compose file that Compose
+would take before the release's. Where Docker and an installation are there,
+Compose's own
 account of each service's mounts has to be exactly the directories `.env`
 names, so an override cannot put the vault elsewhere, or anything over it,
 unseen; the command an override sets is not checked. Nothing of Rootwell's or
@@ -820,8 +828,8 @@ address or device gets 429 with `Retry-After`, and nothing is checked.
 
 Each try counts as a failure before it is checked, under one lock, and is
 given back when it fails for a reason that is not the guess, such as a busy
-server, a full session table or a vault that cannot be read; the hour it began
-goes with it. A right code that could not be saved is not a wrong one, in a
+server, a full session table, an account that changed meanwhile or a vault
+that cannot be read; the hour it began goes with it. A right code that could not be saved is not a wrong one, in a
 setup or for a new phone either, and the page says what happened. A right
 password stays counted until a code follows it: the password
 step's try then pays for the first code, which goes on without a wait and
@@ -897,7 +905,9 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestAPasswordChangeKeepsThisBrowserKnown`,
 `TestSomeoneKnownWaitsForOneStrangerAtMost`,
 `TestAFloodOfPasswordChecksHoldsBackNoOneKnown`,
+`TestLinuxAFloodOfPasswordChecksHoldsBackNoCertificateWork`,
 `TestATryTheServerCouldNotCheckIsGivenBack`,
+`TestASignInTheAccountChangedUnderLeavesNoCounts`,
 `TestATryGivenBackDoesNotBeginTheHourAgain`,
 `TestACodeThatCouldNotBeSavedIsNotAWrongOne`,
 `TestAPasswordChangeLeavesNoCounts`,
@@ -2440,10 +2450,14 @@ Guarded by `TestComparisonTracksAllNamesKeyAndDatesWithoutTrust`,
 Since 24 November 2026 the sign-in, setup and Account pages share one client
 (`auth.js`). Each request is JSON to the same origin, with one fifteen-second
 deadline for the whole exchange and at most 16 KiB of answer read. The pages
-act on the status alone, and accept only the shapes the server sends on
+act on the status, and on whether a refusal says that the session ended, and
+accept only the shapes the server sends on
 success: a phone key of 32 base32 letters with its QR rows, and exactly ten
 recovery codes in their printed form. They show fixed messages, never server
-text. Each form runs one operation at a time. Sign-in takes the password and
+text. Where a change was saved although its session ended, the sign-in page
+says which: a word in its address picks one of five fixed sentences, and
+anything else there shows nothing (ADR 0115). Each form runs one operation at a
+time. Sign-in takes the password and
 the code out of their fields once read; setup empties its fields when the
 phone step starts, and Account empties its fields when the page is left. A
 timeout or a broken answer never counts as success, and cancelling cannot

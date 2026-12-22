@@ -154,6 +154,25 @@ func TestEachRuleOfTheStructureCheckStandsAlone(t *testing.T) {
 		}
 		return madeFile(size, page)
 	}
+	sharedKeys := func(ways, more int) []byte {
+		// Each key starts where it lies and runs to the end of the last.
+		var data []byte
+		for i := range ways {
+			data = append(data, byte(i+1))
+		}
+		data = append(data, bytes.Repeat([]byte("z"), more)...)
+		var elements []element
+		for i := range ways {
+			elements = append(elements, element{key: data[i : i+1], child: uint64(5 + i)})
+		}
+		elements[ways-1].key = data[ways-1:]
+		pages := [][]byte{madePage(size, 4, branchPage, elements...)}
+		for i := range ways {
+			binary.NativeEndian.PutUint32(pages[0][headerSize+i*elementSize+4:], uint32(len(data)-i))
+			pages = append(pages, madePage(size, 5+i, leafPage, element{key: data[i:], value: []byte("v")}))
+		}
+		return madeFile(size, pages...)
+	}
 	const (
 		sound = iota
 		odd
@@ -186,6 +205,8 @@ func TestEachRuleOfTheStructureCheckStandsAlone(t *testing.T) {
 		{"buckets too deep", nested(maxTreeDepth), damaged},
 		{"records that share their bytes", shared(50, 9000), damaged},
 		{"one record that runs to the page's end", shared(1, 9000), sound},
+		{"ways whose keys share their bytes", sharedKeys(10, 800), damaged},
+		{"two ways whose keys share a few bytes", sharedKeys(2, 300), odd},
 	} {
 		got := damaged
 		isSound, err := checkStructure(bytes.NewReader(c.file), int64(len(c.file)))

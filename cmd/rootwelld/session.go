@@ -478,7 +478,8 @@ func (g *gate) tryCode(id [32]byte, keys ...limitKey) (a attempt, wait time.Dura
 // refund gives back a counted attempt, once it succeeded or failed for a
 // reason that was not the person's guess. The wait it started ends with it,
 // and so does the hour it began; those that a later try started stay while the
-// failures left call for them.
+// failures left call for them. Of two tries under way at once, the earlier
+// given back first, its hour stays: longer than it had to be, never shorter.
 func (g *gate) refund(a attempt) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

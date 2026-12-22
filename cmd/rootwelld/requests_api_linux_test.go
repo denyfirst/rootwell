@@ -183,6 +183,24 @@ func TestLinuxARenewalIsMadeFromTheCertificateAndTakesItsPlace(t *testing.T) {
 	}
 }
 
+// Making a request and working on certificates take the place a password check
+// takes. A flood of strangers holds neither back.
+func TestLinuxAFloodOfPasswordChecksHoldsBackNoCertificateWork(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	g.strangers <- struct{}{}
+	w := post(t, e, cookie, "/api/requests/create", map[string]any{"expected_generation": 1, "algorithm": "ec-p256", "dns_names": []string{"shop.rootwell.invalid"}})
+	var made struct {
+		Request waitingRequest `json:"request"`
+	}
+	if w.code != http.StatusCreated || json.Unmarshal(w.body, &made) != nil {
+		t.Fatalf("a request behind a line of strangers: %d %s", w.code, w.body)
+	}
+	leaf, _ := providerIssues(t, made.Request.CSR, 90*24*time.Hour, "shop.rootwell.invalid")
+	if w := post(t, e, cookie, "/api/certificates/check", map[string]any{"certificate": leaf, "expected_generation": 2}); w.code != http.StatusOK {
+		t.Fatalf("a certificate behind a line of strangers: %d %s", w.code, w.body)
+	}
+}
+
 func TestLinuxGivingUpARequestNeedsAFreshCode(t *testing.T) {
 	_, cookie, e := readyGate(t)
 	w := post(t, e, cookie, "/api/requests/create", map[string]any{"expected_generation": 1, "algorithm": "ec-p256", "dns_names": []string{"shop.rootwell.invalid"}})

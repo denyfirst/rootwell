@@ -247,6 +247,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That code does not match.", http.StatusUnauthorized)
 		return
 	case errors.Is(err, accountstore.ErrChanged):
+		g.refund(tried)
 		g.end(w, id)
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
