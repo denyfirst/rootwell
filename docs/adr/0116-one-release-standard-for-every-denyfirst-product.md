@@ -28,6 +28,9 @@ signed, and a release is published and reproduced already held. These did not:
 - **A tag was pushed from whatever folder the window was in.** On 22 December
   2026 a candidate's tag meant for Porch went into another product's
   repository, where it stays for ever.
+- **The release was signed in the folder somebody works in.** `release.ps1`
+  refuses files git ignores, and such a folder gathers them: old builds, logs,
+  a key file for a test. They had to be moved aside on the day of a release.
 - **The papers.** They said that taking over either party to a release yields
   nothing. That is true of the workflow. The maintainer's machine holds the
   key that signs commits and tags, a GitHub login that administers the
@@ -60,6 +63,8 @@ signed, and a release is published and reproduced already held. These did not:
 8. **The statement that pushes a tag looks first.** It pushes only where a push
    goes to this repository, and only a tag on the commit `main` is on. The
    maintainer no longer has to compare two hashes by eye.
+9. **The release is signed in a folder of its own,** a worktree of the tag that
+   holds the tag and nothing else, and goes away once `reproduce.yml` is green.
 
 ## Rejected alternatives
 
@@ -80,6 +85,6 @@ and twice for one; `scripts/test-release-script.sh`;
 `scripts/test-publish-block.sh`, as Porch has one; `scripts/test-tag-push.sh`;
 `scripts/check-release-workflows.mjs`; and the CI job "The same release bytes on
 Windows, and a release script that signs". Each setting of `build.sh`, left to
-the machine, changes the bytes or stops the build, and thirty-one bent versions
-of the lines, the workflows, `release.ps1`, the publish block and the push all
-fail a test.
+the machine, changes the bytes or stops the build, and thirty-six bent versions
+of the lines, the workflows, `release.ps1`, the publish block, the push and the
+signing folder all fail a test.

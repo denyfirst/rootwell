@@ -14,7 +14,9 @@
 #   - a draft is not signed when its record, its list or one of its files is
 #     not the tag's;
 #   - a draft that matches is rebuilt, compared and signed for Rootwell
-#     releases, and the signature verifies.
+#     releases, and the signature verifies;
+#   - the lines of docs/releasing.md sign in a folder of the tag's own, from a
+#     folder that would be refused, and take the new one away again.
 #
 #   sh scripts/test-release-script.sh
 #
@@ -48,7 +50,7 @@ for k in maintainer release; do ssh-keygen -q -t ed25519 -N '' -C "${k}" -f "${t
 # The release: the tag's own scripts, a stand-in build, and the keys it is
 # checked and signed against.
 origin="${tmp}/origin.git"
-repo="${tmp}/repo"
+repo="${tmp}/rootwell"
 git init -q --bare "${origin}"
 git init -q "${repo}"
 cd "${repo}"
@@ -314,6 +316,47 @@ else
 	else
 		echo 'ok    a draft that matches is rebuilt, compared and signed, and the signature verifies'
 	fi
+
+	# The dry run's lines and the release's, as they are pasted, in the folder
+	# somebody works in: main, with a file git ignores where the build looks.
+	git checkout -q main
+	: >scripts/build.log
+	tr -d '\r' <"${here}/docs/releasing.md" | sed "s/v0\.1\.0\(-rc1\)\{0,1\}/${tag}/g" | awk -v out="${tmp}/lines" '
+		/^```/ { on = 0 }
+		/^git worktree add / { on = 1; n++ }
+		/^Set-Location \.\.\\rootwell$/ { on = 2; m++ }
+		on == 1 { print >(out "-sign" n) }
+		on == 2 { print >(out "-away" m) }
+		/^powershell\.exe / || /^git worktree remove / { on = 0 }'
+	own="${tmp}/rootwell-release"
+	paste() { # $1 the lines, in a window opened in the folder somebody works in
+		PATH="${stubs}:${PATH}" GH_STUB=draft GH_DRAFT="${draft}" \
+			powershell.exe -NoProfile -NonInteractive -Command - <"$1" >"${tmp}/out" 2>&1 || true
+	}
+	for n in 1 2; do
+		if ! grep -q '^powershell\.exe ' "${tmp}/lines-sign${n}" 2>/dev/null ||
+			! grep -q '^git worktree remove ' "${tmp}/lines-away${n}" 2>/dev/null; then
+			echo 'docs/releasing.md no longer signs in a folder of its own twice, and takes it away each time' >"${tmp}/out"
+			wrong "the documented lines are not the ones this runs (${n})"
+			continue
+		fi
+		sed "s|^\(powershell\.exe .*\)\$|\1 -SigningKey \"${tmp}/release\"|" "${tmp}/lines-sign${n}" >"${tmp}/sign"
+		paste "${tmp}/sign"
+		if [ ! -f "${own}/dist/${tag}/SHA256SUMS.sig" ]; then
+			wrong "the documented lines signed nothing in a folder of the tag's own (${n})"
+			continue
+		fi
+		{ echo 'Set-Location ..\rootwell-release' && cat "${tmp}/lines-away${n}"; } >"${tmp}/away"
+		paste "${tmp}/away"
+		if [ -e "${own}" ] || [ "$(git worktree list | wc -l)" -ne 1 ]; then
+			wrong "the documented lines left the folder they signed in (${n})"
+			rm -rf "${own}"
+			git worktree prune
+		else
+			echo "ok    the documented lines sign in a folder of the tag's own, and take it away again (${n})"
+		fi
+	done
+	[ ! -e "${tmp}/lines-sign3" ] || wrong 'docs/releasing.md signs in a third place this does not run'
 fi
 
 [ "${failed}" -eq 0 ] || {

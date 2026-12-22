@@ -179,7 +179,7 @@ try {
 
     $head = (git rev-parse HEAD).Trim()
     if ($head -ne $tagged) {
-        throw "HEAD is $head but $Tag points at $tagged. Check out the tag first:`n  git checkout $Tag`nNothing was signed."
+        throw "HEAD is $head but $Tag points at $tagged. Sign in a folder that holds the tag and nothing else:`n  git worktree add --detach ..\rootwell-release $Tag`n  Set-Location ..\rootwell-release`nNothing was signed."
     }
     Assert-TagCheckout 'before anything runs'
 

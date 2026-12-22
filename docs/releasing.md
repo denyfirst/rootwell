@@ -134,9 +134,9 @@ Write-Host 'STOP: v0.1.0-rc1 is not on the commit main is on; nothing was pushed
 } else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
-git checkout v0.1.0-rc1
+git worktree add --detach ..\rootwell-release v0.1.0-rc1
+Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
-git checkout main
 ```
 
 The tags `v0.1.0-rc1` to `v0.1.0-rc6` are used; the next dry run takes the
@@ -145,10 +145,12 @@ with Ctrl+C: there will be none.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
 `-rc1` tag stays for ever; that is the rule working. Delete the draft, without
-`--cleanup-tag`:
+`--cleanup-tag`, and the folder:
 
 ```powershell
+Set-Location ..\rootwell
 gh release delete v0.1.0-rc1 --yes
+git worktree remove ..\rootwell-release
 ```
 
 ---
@@ -235,10 +237,18 @@ gh run view $id --log | Select-String "Refuse to stage"
 
 ### Sign
 
+In a folder of its own, beside the one you work in:
+
 ```powershell
-git checkout v0.1.0
+git worktree add --detach ..\rootwell-release v0.1.0
+Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
+
+A folder somebody works in gathers files git ignores, such as old builds and
+logs, and the script refuses it. This one holds the tag and nothing else. If it
+is there already, from another tag, the script refuses that too: remove it
+with the lines under "Publish" and begin again.
 
 The script needs the tag checked out, with nothing changed or added, and
 asks git again before it rebuilds. Files git ignores count too, since the
@@ -268,7 +278,8 @@ does not accept. It says why and signs nothing. Do not work around it.
 ### Publish
 
 The notes go on before the release is published, or the draft's "not signed
-yet" text goes public. Write them to `NOTES.md` outside the commit, then:
+yet" text goes public. Still in `..\rootwell-release`, write them to
+`NOTES.md`, then:
 
 ```powershell
 $dir = 'dist\v0.1.0'; $sig = 'dist\v0.1.0\SHA256SUMS.sig'; $got = Join-Path $env:TEMP ('release-' + [guid]::NewGuid())
@@ -327,6 +338,15 @@ in it, which Windows PowerShell 5.1 strips. `.[].databaseId`, not
 `.[0].databaseId`, which prints `null` before the run exists.
 
 Nobody is told of a release, and no server gets it, before that run is green.
+Then the folder can go:
+
+```powershell
+Set-Location ..\rootwell
+git worktree remove ..\rootwell-release
+```
+
+`Permission denied` means that a window was opened in that folder. Close it, and
+delete the empty folder that is left.
 
 ### Afterwards
 
