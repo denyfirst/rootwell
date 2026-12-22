@@ -2,7 +2,7 @@ name: Security watch
 
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * *"
   workflow_dispatch:
     inputs:
       tag:
@@ -44,7 +44,7 @@ jobs:
 
   # A release keeps the modules and the Go it was built with. Main moving on
   # fixes nothing on a server that runs it, so the latest published release
-  # is read again every week too (review of 16 December 2026). A dispatch
+  # is read again every night too (review of 16 December 2026). A dispatch
   # can name an older one that servers still run.
   release:
     name: Known vulnerabilities in the latest release

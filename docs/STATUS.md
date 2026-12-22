@@ -31,7 +31,7 @@ how `install.sh` meets a terminal, links and partial failures, then SSH
 forwarding for one account, a restore that opens every record and the
 recovery guides, then a page engine with no key function, then start dates
 and PFX chains on the pages, then the recovery guide's lines for a release
-server and a weekly check of the latest release, then every module at its
+server and a regular check of the latest release, then every module at its
 latest version. A second review of those fixes ran on 18 December; what it
 found is being fixed the same way: the release chain and the installer, then
 the vault file, then the sign-in limits (ADR 0112), then what a certificate or

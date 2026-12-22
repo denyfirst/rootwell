@@ -2,14 +2,16 @@
 # Runs the two statements of docs/releasing.md that push a release tag, the dry
 # run's and the release's, as they are written there (ADR 0116). A pushed tag
 # stays for ever, so each pushes only from a checkout of this repository, by
-# the address a push goes to, and only a tag on the commit main is on.
-# Anywhere else it says STOP and pushes nothing.
+# every address a push goes to, and only a tag on the commit GitHub's main is
+# on at that moment, whatever the local main holds. Anywhere else, and where
+# GitHub does not answer, it says STOP and pushes nothing.
 #
 #   sh scripts/test-tag-push.sh
 #
 # It needs Windows, where a release is tagged. Windows PowerShell gets each
-# statement on its input, a line at a time, as its window does. The addresses
-# are folders of this test: nothing reaches a network.
+# statement on its input, a line at a time, as its window does. Folders of this
+# test stand in for GitHub, behind an ssh of its own, and what goes by https
+# meets a proxy that is not there: nothing reaches a network.
 set -eu
 command -v cygpath >/dev/null 2>&1 || {
 	echo 'tag push: skipped, it needs Windows PowerShell'
@@ -26,34 +28,51 @@ export GIT_CONFIG_GLOBAL="${at}/gitconfig" GIT_CONFIG_NOSYSTEM=1
 git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
+git config --global http.proxy http://127.0.0.1:9
+export GIT_TERMINAL_PROMPT=0
+
+# What git runs in place of ssh: the program GitHub would run there, on the
+# folder of that name.
+cat >"${tmp}/ssh.sh" <<'EOF'
+[ "$1" = git@github.com ] || exit 1
+program=${2%% *} path=${2#*\'}
+path=${path%\'}
+exec git "${program#git-}" "${HUB}/${path#/}"
+EOF
+export HUB="${at}/hub" GIT_SSH_VARIANT=simple GIT_SSH_COMMAND="sh '${at}/ssh.sh'"
 
 # Each statement, whole, from its first line to its last.
 tr -d '\r' <"${here}/docs/releasing.md" |
 	awk -v out="${tmp}/push" '/^if \("\$\(git remote get-url/ { on = 1; n++ } on { print >(out n) } /^} else { git push/ { on = 0 }'
 dry=$(sed -n 's/^} else { git push origin \(v[0-9.]*-rc[0-9]*\) }$/\1/p' "${tmp}/push1" 2>/dev/null || true)
 release=$(sed -n 's/^} else { git push origin \(v[0-9.]*\) }$/\1/p' "${tmp}/push2" 2>/dev/null || true)
+# The two are the same but for the tag, so what is tried on one holds for both.
 [ -n "${dry}" ] && [ -n "${release}" ] && [ ! -e "${tmp}/push3" ] &&
+	[ "$(sed "s/${dry}/${release}/g" "${tmp}/push1")" = "$(cat "${tmp}/push2")" ] &&
 	[ "$(grep -c 'git push' "${here}/docs/releasing.md")" = 2 ] || {
-	echo 'tag push: docs/releasing.md pushes a tag in another way than the two statements this runs' >&2
+	echo 'tag push: docs/releasing.md does not push a tag by two like statements, the dry run'"'"'s and the release'"'"'s' >&2
 	exit 1
 }
 
 for name in denyfirst/rootwell denyfirst/porch-action denyfirst/rootwell-site someone/rootwell; do
-	git init -q --bare "${tmp}/${name}.git"
+	git init -q --bare "${tmp}/hub/${name}.git"
 done
+hub="${tmp}/hub"
+ours=git@github.com:denyfirst/rootwell.git
 work="${tmp}/work"
 git init -q "${work}"
 cd "${work}"
 git commit -q --allow-empty -m 'the release'
 git tag -a -m earlier earlier
-git remote add origin "${at}/denyfirst/rootwell.git"
+git remote add origin "${ours}"
+git push -q origin main
 
 failed=0
 try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
 	(cat "${tmp}/$1" && echo) | powershell.exe -NoProfile -NonInteractive -Command - >"${tmp}/out" 2>&1 || true
-	there=$(for r in "${tmp}"/*/*.git; do git -C "${r}" tag; done)
+	there=$(for r in "${hub}"/*/*.git; do git -C "${r}" tag; done)
 	if [ -z "${4-}" ]; then
-		[ "$(git -C "${tmp}/denyfirst/rootwell.git" tag)" = "${there}" ] && [ "${there}" = "$2" ] && ! grep -q STOP "${tmp}/out"
+		[ "$(git -C "${hub}/denyfirst/rootwell.git" tag)" = "${there}" ] && [ "${there}" = "$2" ] && ! grep -q STOP "${tmp}/out"
 	else
 		[ -z "${there}" ] && grep -qF -- "STOP: $4" "${tmp}/out"
 	fi && echo "ok    $3" || {
@@ -61,35 +80,62 @@ try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
 		sed 's/^/      /' "${tmp}/out"
 		failed=1
 	}
-	for r in "${tmp}"/*/*.git; do git -C "${r}" tag -d "$2" >/dev/null 2>&1 || true; done
+	for r in "${hub}"/*/*.git; do git -C "${r}" tag -d "$2" >/dev/null 2>&1 || true; done
 }
 elsewhere="this is not rootwell's repository"
-another="is not on the commit main is on"
+another="is not on the commit GitHub's main is on"
 
 git tag -a -m dry "${dry}"
 git tag -a -m release "${release}"
 try push1 "${dry}" 'the dry run pushes its tag from this repository'
 try push2 "${release}" 'the release pushes its tag from this repository'
-for other in denyfirst/porch-action denyfirst/rootwell-site someone/rootwell; do
-	git remote set-url origin "${at}/${other}.git"
-	try push2 "${release}" "no release tag goes to ${other}" "${elsewhere}"
+git remote set-url origin ssh://git@github.com/denyfirst/rootwell
+try push2 "${release}" 'and by the other way to write its address'
+git remote set-url origin https://github.com/denyfirst/rootwell.git
+try push2 "${release}" 'an https address is taken for its own, and stops where nobody answers' "${release} ${another}"
+for other in git@github.com:denyfirst/porch-action.git git@github.com:denyfirst/rootwell-site.git \
+	git@github.com:someone/rootwell.git https://github.com/someone/denyfirst/rootwell \
+	https://github.com.example.net/denyfirst/rootwell.git "${at}/hub/denyfirst/rootwell.git"; do
+	git remote set-url origin "${other}"
+	try push2 "${release}" "no release tag goes to ${other#"${at}/"}" "${elsewhere}"
 done
 try push1 "${dry}" 'nor does a dry run'"'"'s' "${elsewhere}"
-git remote set-url origin "${at}/denyfirst/rootwell.git"
-git remote set-url --push origin "${at}/denyfirst/porch-action.git"
+git remote set-url origin "${ours}"
+git remote set-url --push origin git@github.com:denyfirst/porch-action.git
 try push2 "${release}" 'nor to another address that only a push takes' "${elsewhere}"
+git remote set-url --push origin "${ours}"
+git remote set-url --add --push origin git@github.com:denyfirst/porch-action.git
+try push2 "${release}" 'nor to two at once' "${elsewhere}"
 git remote remove origin
 try push2 "${release}" 'nor from a folder with no address' "${elsewhere}"
-git remote add origin "${at}/denyfirst/rootwell.git"
+git remote add origin "${ours}"
 
-git commit -q --allow-empty -m 'main moves on'
-try push2 "${release}" 'a tag that was there already, on an older commit, stays here' "${release} ${another}"
+mv "${hub}/denyfirst/rootwell.git" "${tmp}/away.git"
+try push2 "${release}" 'nor where the repository does not answer' "${release} ${another}"
+mv "${tmp}/away.git" "${hub}/denyfirst/rootwell.git"
+
+# GitHub's main moves on, and the main here does not know.
+git commit -q --allow-empty -m 'somebody else merges'
+git push -q origin main
+git reset -q --hard HEAD~1
+git update-ref refs/remotes/origin/main HEAD
+try push2 "${release}" 'a tag stays here when main has moved on over there' "${release} ${another}"
 try push1 "${dry}" 'and so does a dry run'"'"'s' "${dry} ${another}"
-git tag -d "${release}" >/dev/null
+
+git merge -q --ff-only "$(git -C "${hub}/denyfirst/rootwell.git" rev-parse main)"
+try push2 "${release}" 'and one that was there already, on an older commit' "${release} ${another}"
+git tag -d "${release}" "${dry}" >/dev/null
 try push2 "${release}" 'and nothing is pushed where the tag was not made' "${release} ${another}"
+
+# Made on main by mistake, and never pushed: the main here holds it.
+git commit -q --allow-empty -m 'meant for a branch'
+git tag -a -m release "${release}"
+git tag -a -m dry "${dry}"
+try push2 "${release}" 'nor is one on a commit only the main here holds' "${release} ${another}"
+try push1 "${dry}" 'nor is a dry run'"'"'s' "${dry} ${another}"
 
 [ "${failed}" -eq 0 ] || {
 	echo 'tag push: it did something wrong' >&2
 	exit 1
 }
-echo 'A release tag goes only to its own repository, on the commit main is on.'
+echo "A release tag goes only to its own repository, on the commit GitHub's main is on."

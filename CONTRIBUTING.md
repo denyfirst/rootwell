@@ -52,8 +52,11 @@ Rootwell is exclusively self-hosted, and licensed under
   risk is left.
 - Follow the pull request, self-review and release gates of
   [`docs/ENGINEERING.md`](docs/ENGINEERING.md). Merge with a merge commit, once
-  every check on the head is green. Never squash, rebase, auto-merge,
-  force-push, or bypass a rule as an administrator.
+  every check on the head is there and green: one that never started shows no
+  red, and CodeQL sometimes does not start. An empty signed commit starts it.
+  Merge the commit whose checks you read, by its full hash
+  (`--match-head-commit`). Never squash, rebase, auto-merge, force-push, or
+  bypass a rule as an administrator.
 - Releases follow [`docs/releasing.md`](docs/releasing.md). Only the maintainer
   creates a release tag, runs `release.ps1` or uses the release key.
 
