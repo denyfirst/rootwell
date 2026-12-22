@@ -154,7 +154,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image
@@ -216,31 +216,41 @@ then the hashes of the files downloaded; otherwise they remove the download
 by its exact names, never a pattern, so root is handed nothing to run in any
 shell: in one where a pattern that matches nothing stops the command, as in
 zsh or bash with failglob, a pattern stopped the removal and left the
-unchecked `install.sh` for the last line. `release.ps1` signs for that namespace and
-no other, and `docs/verify.md` writes out the same key.
+unchecked `install.sh` for the last line. `release.ps1` signs for that
+namespace and no other, and `docs/verify.md` writes out the same key.
 
 `install.sh` changes nothing before its checks pass. It takes
 Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
 image file only if it holds that digest, and only where Docker can load it and
-find it by that digest, ADR 0110), copies the vault before an upgrade,
-and refuses an older release on a vault a newer one has opened. A first
+find it by that digest, ADR 0110), and only if that image says itself, in the
+part its digest covers, that it is the release named. It copies the vault
+before an upgrade, and refuses an older release on a vault a newer one has
+opened. `install.sh --back` is the way back: it finds the release the last
+upgrade left and the copy that upgrade made, checks them and the image before
+it stops anything, restores the copy with that release into a new directory,
+and names that directory in `.env` before it puts the older compose file in
+place. New files are written beside the old ones and put in place by a rename,
+and a copy of the vault has its last name only once they are, so an upgrade or
+a way back stopped at any step is finished by the same line. A first
 install needs a terminal for its input and its output, so the recovery code
 and the setup link never land in a file; a key directory that is, holds or
 lies in the data or the backup directory, where its links lead, is refused
 (ADR 0104). A start counts only by lines written after it began; a vault
-copy that cannot be made changes nothing else and starts the old release
-again; after an upgrade only its own copy stays, as a plain file named for a
-release, and only images with Rootwell's label that no container uses go;
-run again with the release a server runs, it gives the setup link,
-on a terminal while no account is made. The three directories in
+copy that cannot be made, a copy that cannot be restored or a full
+`/etc/rootwell` changes nothing else and starts the release that ran
+again; after an upgrade only its own copy and the compose file it kept stay
+of those named for a release, and only images with Rootwell's label that no
+container uses go; run again with the release a server runs, it gives the
+setup link, on a terminal while no account is made. The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
 Docker Compose read the same, each once, with nothing after it; any other
 form is refused. Where Docker and an installation are there, Compose's own
-account of the mounts has to agree, so an override cannot put the vault
-elsewhere unseen, and nothing of Rootwell's or Compose's is taken from the
-environment. A key without its vault, a server Rootwell has run on without
+account of each service's mounts has to be exactly the directories `.env`
+names, so an override cannot put the vault elsewhere, or anything over it,
+unseen; the command an override sets is not checked. Nothing of Rootwell's or
+Compose's is taken from the environment. A key without its vault, a server Rootwell has run on without
 either, and an upgrade from a release nobody wrote down are refused with
 nothing changed. `install.sh` checks copies of the release's files that only
 root can open, and uses those copies; `sh` reads the whole script before it
@@ -268,7 +278,8 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
 it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
-`scripts/test-install-settings.sh`, `scripts/test-ssh-rule.sh`,
+`scripts/test-install-settings.sh`, `scripts/test-container-config.mjs`,
+`scripts/test-ssh-rule.sh`,
 `scripts/test-release-tag.sh`,
 `scripts/test-release-list.sh`, `scripts/test-release-script.sh`
 and `scripts/check-release-workflows.mjs`.

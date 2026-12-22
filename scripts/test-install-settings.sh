@@ -39,7 +39,7 @@ wrong() {
 	echo "WRONG: $1"
 	failed=1
 }
-resolved() { (cd "${etc}" && docker compose --profile maintenance config --format json 2>/dev/null); }
+resolved() { (cd "${etc}" && docker compose --profile maintenance config --format json "$1" 2>/dev/null); }
 apart='ROOTWELL_UID=65532\nROOTWELL_GID=65532\nROOTWELL_KEY_DIR=/etc/rootwell/key\nROOTWELL_BACKUP_DIR=/srv/rootwell/backup\n'
 
 # Each form: what install.sh must do with it, its name, and the lines for the
@@ -50,7 +50,7 @@ while IFS='|' read -r must what lines; do
 	# shellcheck disable=SC2059 # the lines are a format on purpose
 	printf "${apart}${lines}\n" >"${etc}/.env"
 	compose_reads=''
-	if config=$(resolved); then compose_reads=$(mounted /data "${config}"); fi
+	if config=$(resolved rootwell); then compose_reads=$(mounted "${config}" | sed -n 's|^/data ||p'); fi
 	problem=$(settings_problem)
 	if [ -n "${problem}" ]; then
 		if [ "${must}" = refuse ]; then ok "${what}: refused (${problem})"; else wrong "${what}: refused (${problem})"; fi
@@ -93,24 +93,44 @@ refuse|another compose file|ROOTWELL_DATA_DIR=/srv/new\nCOMPOSE_FILE=other.yml
 EOF
 [ "${forms}" = 28 ] || wrong "only ${forms} forms were tried"
 
-# What an override makes of the mounts, by Compose's own account.
+# What an override makes of each service's mounts, by Compose's own account.
 # shellcheck disable=SC2059 # as above
 printf "${apart}ROOTWELL_DATA_DIR=/srv/rootwell/data\n" >"${etc}/.env"
-override() { # with override $2 (as printf takes it), directory $3 is mounted from $4
+own='/data /srv/rootwell/data\n/key /etc/rootwell/key\n'
+override() { # with override $2 (as printf takes it), service $3 mounts the lines $4 (also so)
 	# shellcheck disable=SC2059 # as above
 	printf "$2" >"${etc}/docker-compose.override.yml"
-	if config=$(resolved) && [ "$(mounted "$3" "${config}")" = "$4" ]; then ok "$1: $3 is mounted from '$(echo "$4" | tr '\n' ' ' | sed 's/ $//')'"; else
-		wrong "$1: $3 is seen as mounted from '$(mounted "$3" "${config}")'"
+	# shellcheck disable=SC2059 # as above
+	if config=$(resolved "$3") && [ "$(mounted "${config}")" = "$(printf "$4" | LC_ALL=C sort)" ]; then ok "$1: seen in $3"; else
+		wrong "$1: $3 is seen to mount '$(mounted "${config}" | tr '\n' ',')'"
 	fi
 }
 listen='services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n'
-override 'an address to listen on' "${listen}" /data /srv/rootwell/data
-override 'an address to listen on' "${listen}" /key /etc/rootwell/key
-override 'an address to listen on' "${listen}" /backup /srv/rootwell/backup
-both=$(printf '/mnt/other\n/srv/rootwell/data')
-override 'another vault for the service' 'services:\n  rootwell:\n    volumes:\n      - type: bind\n        source: /mnt/other\n        target: /data\n' /data "${both}"
-override 'another vault, written short' 'services:\n  rootwell:\n    volumes:\n      - /mnt/other:/data\n' /data "${both}"
-override 'a named volume for the vault' 'services:\n  rootwell:\n    volumes:\n      - vault:/data\nvolumes:\n  vault:\n' /data "$(printf '/srv/rootwell/data\nvault')"
+override 'an address to listen on' "${listen}" rootwell "${own}"
+override 'an address to listen on' "${listen}" maintenance "${own}/backup /srv/rootwell/backup\n"
+service='services:\n  rootwell:\n'
+# Compose keeps one source for a place, the override's.
+override 'another vault for the service' "${service}    volumes:\n      - type: bind\n        source: /mnt/other\n        target: /data\n" rootwell '/data /mnt/other\n/key /etc/rootwell/key\n'
+override 'another vault, written short' "${service}    volumes:\n      - /mnt/other:/data\n" rootwell '/data /mnt/other\n/key /etc/rootwell/key\n'
+override 'and not for the maintenance commands' "${service}    volumes:\n      - /mnt/other:/data\n" maintenance "${own}/backup /srv/rootwell/backup\n"
+override 'a named volume for the vault' "${service}    volumes:\n      - vault:/data\nvolumes:\n  vault:\n" rootwell '/data vault\n/key /etc/rootwell/key\n'
+override 'a file over the vault' "${service}    volumes:\n      - /mnt/other.db:/data/rootwell.db\n" rootwell "${own}/data/rootwell.db /mnt/other.db\n"
+override 'a place without a source' "${service}    volumes:\n      - /data/inner\n" rootwell "${own}/data/inner \n"
+override 'memory over the vault, written long' "${service}    volumes:\n      - type: tmpfs\n        target: /data/inner\n" rootwell "${own}/data/inner \n"
+override 'memory over the vault, written short' "${service}    tmpfs: /data/inner\n" rootwell "${own}tmpfs \"/data/inner\"\n"
+override 'a secret over the vault' "${service}    secrets:\n      - source: other\n        target: /data/rootwell.db\nsecrets:\n  other:\n    file: /mnt/other.db\n" rootwell "${own}/data/rootwell.db other\n"
+override "another container's places" "${service}    volumes_from:\n      - container:other\n" rootwell "${own}volumes_from \"container:other\"\n"
+
+# Going back restores into a directory .env does not name yet: the one in
+# the environment counts, with the kept compose file and the override given.
+cp "${etc}/docker-compose.yml" "${etc}/docker-compose-v1.0.0.yml"
+printf 'services:\n  maintenance:\n    user: "1:1"\n' >"${etc}/docker-compose.override.yml"
+config=$(cd "${etc}" && ROOTWELL_DATA_DIR=/srv/rootwell/data-v1.0.0 docker compose -f docker-compose-v1.0.0.yml -f docker-compose.override.yml --profile maintenance config --format json maintenance)
+if [ "$(mounted "${config}")" = "$(printf '/backup /srv/rootwell/backup\n/data /srv/rootwell/data-v1.0.0\n/key /etc/rootwell/key')" ] && printf '%s\n' "${config}" | grep -q '"user": "1:1"'; then
+	ok 'going back restores into the new directory, with the override'
+else
+	wrong 'going back would restore elsewhere, or without the override'
+fi
 
 [ "${failed}" = 0 ] || {
 	echo 'install.sh reads an installation otherwise than Docker Compose does' >&2

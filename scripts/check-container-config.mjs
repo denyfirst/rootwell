@@ -4,6 +4,12 @@
 // refused, whatever its value: a setting that is merely looked for can be
 // missed, and `privileged`, a device, the host's processes or a third
 // service would pass (re-review of 18 December 2026, RE-B3; ADR 0109).
+//
+// The directories come in the variables Compose fills them in from,
+// ROOTWELL_DATA_DIR, ROOTWELL_KEY_DIR and ROOTWELL_BACKUP_DIR, and each has
+// to be mounted at its own place: a file that says one itself, such as
+// /var/run/docker.sock, or puts something before or after it, is refused
+// (re-review of 22 December 2026, R2E-8; ADR 0115).
 import { pathToFileURL } from 'node:url';
 
 const is = (wanted) => (value) => value === wanted;
@@ -18,12 +24,15 @@ const unset = (value) => value === undefined || value === null;
 const developmentImage = 'rootwell:local';
 const releaseImage = /^ghcr\.io\/denyfirst\/rootwell@sha256:[0-9a-f]{64}$/;
 
+// A whole path in its shortest form, at least two names deep: neither the
+// host's root in another spelling (`//`, `/.`, `/srv/..`) nor all of /etc.
+const directory = (value) => typeof value === 'string' && /^(\/[A-Za-z0-9_-][A-Za-z0-9._-]*){2,}$/.test(value);
+
 // Exactly these places, each a directory of the host and nothing more said
 // about it than whether it is read-only.
 const mounts = (...targets) => (volumes) => Array.isArray(volumes) &&
   same(targets.sort())(volumes.map((mount) => mount?.target).sort()) &&
-  volumes.every((mount) => object(mount) && mount.type === 'bind' &&
-    typeof mount.source === 'string' && /^\/[^:]+$/.test(mount.source) &&
+  volumes.every((mount) => object(mount) && mount.type === 'bind' && directory(mount.source) &&
     Object.entries(mount).every(([key, value]) => ['type', 'source', 'target', 'read_only'].includes(key) || unset(value)));
 
 const both = {
@@ -63,7 +72,10 @@ const services = {
   },
 };
 
-export function checkContainerConfig(config) {
+// The variable that names what is mounted at each place.
+const variables = { '/data': 'ROOTWELL_DATA_DIR', '/key': 'ROOTWELL_KEY_DIR', '/backup': 'ROOTWELL_BACKUP_DIR' };
+
+export function checkContainerConfig(config, environment) {
   const requireBoundary = (condition, label) => {
     if (!condition) throw new Error(`Compose boundary changed: ${label}`);
   };
@@ -96,6 +108,10 @@ export function checkContainerConfig(config) {
     requireBoundary(mount(server, target).source === mount(maintenance, target).source, `maintenance.volumes ${target}`);
   }
   requireBoundary(new Set(maintenance.volumes.map((volume) => volume.source)).size === 3, 'maintenance.volumes sources');
+  for (const [target, variable] of Object.entries(variables)) {
+    if (!directory(environment?.[variable])) throw new Error(`${variable} does not name a directory as a whole path`);
+    requireBoundary(mount(maintenance, target).source === environment[variable], `maintenance.volumes ${target} is not ${variable}`);
+  }
   // The server reads the instance key and never writes it.
   requireBoundary(mount(server, '/key').read_only === true, 'server.key');
   // Maintenance only reads backups: restore never writes or removes one.
@@ -108,5 +124,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     input += chunk;
     if (input.length > 1_000_000) throw new Error('Compose configuration is oversized');
   }
-  checkContainerConfig(JSON.parse(input));
+  checkContainerConfig(JSON.parse(input), process.env);
 }

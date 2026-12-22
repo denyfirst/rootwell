@@ -57,3 +57,86 @@ low. Each section below amends the record it names.
 `cmd/rootwelld/recovery_test.go`, nine tests, and
 `scripts/test-rootwelld-auth.mjs` for the pages. Twenty-nine versions of the
 code, each bent in one place, all fail a test.
+
+## The installer (R2E-1 to R2E-4, R2E-8; amends ADR 0104 and ADR 0109)
+
+### Context
+
+- **The number typed was believed (R2E-1, Low).** `--version` is typed or
+  pasted, and the compose file starts one image by its digest. Nothing
+  compared the two. `install.sh` run in the folder of one release with the
+  number of another wrote the wrong number down as the release the server
+  runs, and the next upgrade, or the refusal of an older release, was decided
+  by it.
+- **Going back was a line to paste (R2E-2, Low).** The line had a release to
+  fill in, and changed the compose file and `.env` before it knew that the
+  copy could be restored. When it stopped half way, the older release was one
+  `docker compose up` away from the vault the newer one had opened. It wrote
+  into `data-BACK`, so it could be used once.
+- **An upgrade stopped half way did not go on (R2E-3, Low).** Stopped while it
+  copied the vault, by a lost connection or a full disk, it left a half copy
+  under the copy's own name. The next run took that name for an upgrade that
+  had been made before, and refused. A full `/etc` left the compose file or
+  the release file empty.
+- **An override could hide the vault (R2E-4, Low).** Compose's account of the
+  mounts was read for both services together, and only for three places. An
+  override that took the vault from the service, or put a file over the vault
+  inside its directory, passed: the upgrade copied one vault and the service
+  opened another. What an override sets as the command was said to be checked,
+  and is not.
+- **The compose check took other spellings of the host's root (R2E-8, Info).**
+  `//`, `/.` and `/srv/..` passed as directories, and so did a path the
+  compose file says itself.
+
+### Decision
+
+1. **The image says which release it is.** Its label
+   `org.opencontainers.image.version` is in the part its digest covers. Once
+   the image is there, and before anything of Rootwell's changes, it has to be
+   the number given: at a first install, at an upgrade, and when a release is
+   started again.
+2. **`install.sh --back` goes back.** It takes no number. The release is the
+   newest one before the running release whose compose file an upgrade kept,
+   and the copy is the one that upgrade made. It checks both, the key's place
+   and the image before it stops Rootwell. The older release's own `restore`
+   writes the copy into a new directory; if that fails, the release that ran
+   starts again. Then `.env` changes first and the compose file second, so an
+   older release never stands on a vault a newer one opened. Every way back
+   gets a directory of its own, and the ones that stay are named, with the
+   line that removes each.
+3. **Every step can be the last one.** New files are written beside the ones
+   they replace, down to the disk, and put in place by a rename. The copy of
+   the vault is called `.part` until the new release's files are in place; a
+   copy without its last name says that an upgrade was stopped. Run again,
+   the same line finishes an upgrade or a way back, wherever it was stopped.
+   Going back over an unfinished upgrade is refused.
+4. **An upgrade replaces what the one before left.** That is its copy of the
+   vault, as before, and now its compose file, and a copy under the same name
+   from an upgrade that was gone back from: going back restored that copy.
+5. **Each service has exactly its directories.** Compose is asked for each of
+   the two services on its own: the data and the key for one, and the backups
+   too for the other, each from the directory `.env` names, and nothing more,
+   from whatever source: another directory, a file, memory, a secret or
+   another container. The command an override sets is the person's own
+   (`--listen` is set that way), and is not checked.
+6. **The compose check knows the directories.** It reads the variables Compose
+   fills them in from, requires each at its own place, and takes a path only
+   whole, in its shortest form, and at least two names deep.
+
+### Rejected alternatives
+
+- **Take the number from the image and ask for none.** The person says what
+  they mean to install; that the two agree is the check.
+- **Keep the vault of the newer release in place and convert it back.** There
+  is no way back in the format, and guessing one loses keys.
+- **A file that says how far an upgrade came.** It is one more file that can
+  be half written. The names of the files say it already.
+
+### Verified by
+
+`scripts/test-install-script.sh`, which now also kills `install.sh` before
+each step of an upgrade and of a way back, runs the same line again, and
+compares what is there; `scripts/test-install-settings.sh`, against Docker
+Compose itself; and `scripts/test-container-config.mjs`. Twenty-five versions
+of `install.sh`, each bent in one place, all fail a test. Going back with a
+real Docker is part of the next dry run.

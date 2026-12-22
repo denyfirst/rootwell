@@ -7,9 +7,14 @@
 # First install, and upgrade (keeps the vault, the key and the settings):
 #   sh install.sh --version=vX.Y.Z
 #
+# Going back to the release the last upgrade left, on the copy of the vault
+# that upgrade made:
+#   sh install.sh --back
+#
 # Optional:
 #   --image=FILE  the release's rootwell-image_vX.Y.Z.tar, checked by the same
-#                 lines, for a server that should not reach ghcr.io
+#                 lines, for a server that should not reach ghcr.io. With
+#                 --back, the image of the release it goes back to
 #
 # A first install:
 #   - installs Docker from the system's own packages if it is missing
@@ -22,8 +27,11 @@
 #     link for the first account.
 # An upgrade copies the vault into the backup directory first, then starts
 # the new release on it; only the last upgrade's copy is kept (ADR 0104).
+# Going back restores that copy into a new data directory and starts the
+# release from before on it; the newer release's vault stays where it is.
 # Run again with the release a server runs, it starts it again, and prints
-# the setup link if no account was made yet.
+# the setup link if no account was made yet. Stopped anywhere, by a lost
+# connection say, the same line run again finishes what it began.
 #
 # Every check runs before the first change. The recovery code and the setup
 # link go to a terminal only.
@@ -55,9 +63,10 @@ is_release() {
   printf '%s\n' "$1" | grep -Eqx "${release_pattern}"
 }
 
-version='' image=''
+version='' image='' back=no
 for argument in "$@"; do
   case "${argument}" in
+    --back) back=yes ;;
     --version=*) version="${argument#*=}" ;;
     --image=*) image="${argument#*=}" ;;
     *) refuse "unknown option ${argument} (options take the --name=value form)" ;;
@@ -112,15 +121,39 @@ settings_problem() {
 }
 setting() { sed -n "s/^$1=//p" "${etc}/.env"; }
 
-# Where Docker Compose mounts directory $1 of the containers from, by its own
-# account of the installation's files, $2. Both services, each place once.
+# Everything Docker Compose mounts into a service, by its own account of it,
+# $1: the place in the container and what is there, a line each, in order.
+# What it mounts without saying from where counts too.
 mounted() {
-  printf '%s\n' "$2" | awk -v target="\"target\": \"$1\"" '
+  printf '%s\n' "$1" | awk '
     { sub(/^ */, ""); sub(/,$/, "") }
-    $0 == target { print source }
+    /^\]$/ { other = "" }
+    other != "" { print other " " $0 }
+    /^"(tmpfs|volumes_from)": \[$/ { other = substr($0, 2, index($0, ":") - 3) }
+    /^"target": ".*"$/ { print substr($0, 12, length($0) - 12) " " source }
     { source = "" }
-    /^"source": ".*"$/ { source = substr($0, 12, length($0) - 12) }' | sort -u
+    /^"source": ".*"$/ { source = substr($0, 12, length($0) - 12) }' | LC_ALL=C sort
 }
+
+# The release the last upgrade left: the newest before $1 whose compose file
+# is still in the installation. Nothing when there is none.
+kept() {
+  newest=''
+  for file in "${etc}"/docker-compose-v*.yml; do
+    test -f "${file}" || continue
+    name=${file##*/docker-compose-}
+    name=${name%.yml}
+    is_release "${name}" && older "${name}" "$1" || continue
+    if [ -z "${newest}" ] || older "${newest}" "${name}"; then newest=${name}; fi
+  done
+  printf '%s\n' "${newest}"
+}
+
+# The installation's files change together. Each new one is written beside the
+# one it replaces first, which is what needs room; then swap puts them in
+# place, one rename each. So a full disk stops this before anything changed.
+beside() { cat >"${etc}/$1.new" && sync "${etc}/$1.new"; }
+swap() { for name in "$@"; do mv -- "${etc}/${name}.new" "${etc}/${name}"; done; }
 
 # --- Checks -----------------------------------------------------------------
 test "$(id -u)" = 0 || refuse 'run as root: sudo sh install.sh ...'
@@ -128,9 +161,13 @@ case "$(uname -sm)" in
   'Linux x86_64' | 'Linux aarch64') ;;
   *) refuse 'Linux on x86-64 or arm64 only' ;;
 esac
-is_release "${version}" \
-  || refuse 'give --version=vX.Y.Z (or vX.Y.Z-rcN), the release these files came from'
-for tool in sed awk grep tar cp install mktemp systemctl date realpath; do
+if [ "${back}" = yes ]; then
+  [ -z "${version}" ] || refuse 'give --back alone: it goes back to the release the last upgrade left'
+else
+  is_release "${version}" \
+    || refuse 'give --version=vX.Y.Z (or vX.Y.Z-rcN), the release these files came from'
+fi
+for tool in sed awk grep tar cp mv sync install mktemp systemctl date realpath; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
 realpath -m -- / >/dev/null 2>&1 || refuse 'realpath does not take -m: install GNU coreutils'
@@ -138,8 +175,25 @@ realpath -m -- / >/dev/null 2>&1 || refuse 'realpath does not take -m: install G
 # The release's files, copied where only root reaches before any of them is
 # looked at. The folder they came in is the person's, and open to every
 # program that runs as them; Docker and the image can take minutes to arrive.
-# What is checked here is what is used then (ADR 0109).
-test -f docker-compose.yml || refuse 'run it in the folder that holds the checked docker-compose.yml'
+# What is checked here is what is used then (ADR 0109). Going back takes the
+# compose file the upgrade kept in the installation instead.
+from=docker-compose.yml
+if [ "${back}" = yes ]; then
+  left=''
+  ! test -f "${etc}/release" || left=$(cat "${etc}/release")
+  is_release "${left}" || refuse "${etc}/release does not say which release this server runs, so there is nothing to go back from"
+  version=$(kept "${left}")
+  from="${etc}/docker-compose-${version}.yml"
+  if [ -z "${version}" ]; then
+    # Going back gave this release a data directory of its own. If it was
+    # stopped before the start, only that is left to do.
+    case "$(setting ROOTWELL_DATA_DIR 2>/dev/null)" in
+      */"data-${left}" | */"data-${left}"-[0-9]*) version=${left} from="${etc}/docker-compose.yml" back=went ;;
+      *) refuse "this server runs ${left}, and no upgrade left an earlier release here to go back to" ;;
+    esac
+  fi
+fi
+test -f "${from}" || refuse 'run it in the folder that holds the checked docker-compose.yml'
 [ -z "${image}" ] || test -f "${image}" || refuse "${image} is not a file"
 work=$(mktemp -d /var/tmp/rootwell-install.XXXXXXXXXX) || refuse 'no private folder could be made in /var/tmp'
 trap 'rm -rf -- "${work}"' EXIT
@@ -148,7 +202,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 release_compose="${work}/docker-compose.yml"
 release_image="${work}/image.tar"
-cp -- docker-compose.yml "${release_compose}" || refuse 'docker-compose.yml could not be copied into /var/tmp'
+cp -- "${from}" "${release_compose}" || refuse "${from} could not be copied into /var/tmp"
 [ -z "${image}" ] || cp -- "${image}" "${release_image}" \
   || refuse "${image} could not be copied into /var/tmp: make room there, then run this again"
 
@@ -157,18 +211,18 @@ images=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "${release_compose}" | so
 if [ "$(printf '%s\n' "${images}" | grep -c .)" != 1 ] \
   || ! printf '%s\n' "${images}" | grep -Eqx "${repository}@sha256:[0-9a-f]{64}" \
   || grep -Eq '^[[:space:]]*build:' "${release_compose}"; then
-  refuse "docker-compose.yml does not start the Rootwell image by its digest"
+  refuse "${from} does not start the Rootwell image by its digest"
 fi
 ref="${images}"
 digest="${ref#*@}"
 test "${digest}" != sha256:0000000000000000000000000000000000000000000000000000000000000000 \
-  || refuse "docker-compose.yml is the repository's template, not a release's"
+  || refuse "${from} is the repository's template, not a release's"
 
 # The image file is the release's, and holds the image the compose file names.
 if [ -n "${image}" ]; then
   index=$(tar -xOf "${release_image}" index.json 2>/dev/null) || refuse "${image} is not an image archive"
   printf '%s\n' "${index}" | grep -qF "\"digest\":\"${digest}\"" \
-    || refuse "${image} does not hold the image docker-compose.yml starts"
+    || refuse "${image} does not hold the image ${from} starts"
   printf '%s\n' "${index}" | grep -qF "\"io.containerd.image.name\":\"${repository}:${version}\"" \
     || refuse "${image} is not the image of ${version}"
 fi
@@ -221,15 +275,30 @@ if [ "${upgrade}" = yes ]; then
   fi
   grep -qF "${ref}" "${etc}/docker-compose.yml" && same=yes
 fi
-if [ "${same}" = yes ]; then
+if [ "${back}" = yes ]; then
+  [ "${upgrade}" = yes ] || refuse "${data} holds no vault, so there is nothing to go back from"
+  for part in "${backup}"/rootwell-before-v*.db.part; do
+    ! test -e "${part}" || refuse "an upgrade was stopped half way and left ${part}: run its lines again first, then this"
+  done
+  copy="${backup}/rootwell-before-${left}.db"
+  test -f "${copy}" || refuse "the copy the upgrade to ${left} made, ${copy}, is not there any more, so ${version} has no vault to go back to. A backup from the Installation page made under ${version} can be restored instead (docs/CONTAINER-RECOVERY.md)"
+  # A new directory each time, beside the one in use: restore writes only into
+  # an empty one, and one that is there already may hold a vault.
+  fresh="${data%/*}/data-${version}" number=2
+  while test -e "${fresh}" || test -L "${fresh}"; do
+    fresh="${data%/*}/data-${version}-${number}"
+    number=$((number + 1))
+  done
+  realfresh=$(realpath -m -- "${fresh}")
+  if within "${realkey}" "${realfresh}" || within "${realfresh}" "${realkey}"; then
+    refuse "the key directory ${keydir} and ${fresh}, where the vault would go, overlap where their links lead: keep the key apart, so a copy of the data never carries it"
+  fi
+elif [ "${same}" = yes ]; then
   :
 elif [ "${upgrade}" = yes ]; then
   [ -n "${current}" ] || refuse "${etc}/release does not say which release this server runs, so an older one could open its vault: write it there (echo vX.Y.Z | sudo tee ${etc}/release), then run this again"
   if older "${version}" "${current}"; then
     refuse "this server runs ${current}, newer than ${version}. An older release must not open a vault a newer one has opened: go back from the copy the upgrade made (docs/install.md, Going back)"
-  fi
-  if test -e "${backup}/rootwell-before-${version}.db"; then
-    refuse "${backup}/rootwell-before-${version}.db is there already: this server was upgraded to ${version} before. Move that copy away, then run this again"
   fi
 else
   # Making the vault asks for SAVED on the terminal, and shows the recovery
@@ -273,13 +342,16 @@ fi
 
 # What Docker Compose makes of the installation's files, an override's
 # included, against what .env says: a vault mounted from elsewhere is one this
-# script would not copy before an upgrade, or would not see at all.
+# script would not copy before an upgrade, or would not see at all. So each
+# service has exactly its directories, and nothing beside or inside them.
 if [ -z "${packages}" ] && test -f "${etc}/docker-compose.yml"; then
-  config=$(compose --profile maintenance config --format json 2>/dev/null) \
-    || refuse "Docker Compose cannot read the files in ${etc}; see: cd ${etc} && sudo docker compose config"
-  for mount in "/data ${data}" "/key ${keydir}" "/backup ${backup}"; do
-    [ "$(mounted "${mount%% *}" "${config}")" = "${mount#* }" ] \
-      || refuse "Docker Compose does not mount ${mount%% *} from ${mount#* }, which ${etc}/.env names: name each directory there, not in an override. See: cd ${etc} && sudo docker compose --profile maintenance config"
+  for service in rootwell maintenance; do
+    config=$(compose --profile maintenance config --format json "${service}" 2>/dev/null) \
+      || refuse "Docker Compose cannot read the files in ${etc}; see: cd ${etc} && sudo docker compose config"
+    wanted=$(printf '/data %s\n/key %s' "${data}" "${keydir}")
+    [ "${service}" = rootwell ] || wanted=$(printf '/backup %s\n%s' "${backup}" "${wanted}")
+    [ "$(mounted "${config}")" = "${wanted}" ] \
+      || refuse "Docker Compose gives the service ${service} other directories than ${etc}/.env names: name each there, and mount nothing more in an override. See: cd ${etc} && sudo docker compose --profile maintenance config ${service}"
   done
   if [ "${upgrade}" = no ] && [ -n "$(compose ps -a -q rootwell 2>/dev/null)" ]; then
     refuse "Rootwell has run on this server, but ${data}, which ${etc}/.env names, holds no vault. Mount it again, or restore a backup (docs/CONTAINER-RECOVERY.md). To start over without it: cd ${etc} && sudo docker compose down, then run this again"
@@ -444,16 +516,24 @@ account stays as it is:
 END
 }
 
+# The release's image, unless Docker has it already.
 fetch_image() {
-  if [ -n "${image}" ]; then
+  if docker image inspect "${ref}" >/dev/null 2>&1; then
+    :
+  elif [ -n "${image}" ]; then
     say "Loading the image from ${image}"
     docker load -q -i "${release_image}" >/dev/null || stopped "Docker could not load ${image}; nothing of Rootwell's was changed"
     rm -f -- "${release_image}"
   else
     say "Pulling ${ref}"
-    docker pull -q "${ref}" >/dev/null || stopped "the image could not be pulled from ghcr.io; nothing of Rootwell's was changed. A server that cannot reach it takes the image file instead (docs/install.md, Without a registry)"
+    docker pull -q "${ref}" >/dev/null || stopped "the image could not be pulled from ghcr.io; nothing of Rootwell's was changed. A server that cannot reach it takes the image file of ${version} instead, with --image=FILE (docs/install.md, Without a registry)"
   fi
-  docker image inspect "${ref}" >/dev/null 2>&1 || stopped "Docker does not find ${ref}; nothing of Rootwell's was changed"
+  # --version is typed. The image says itself which release it is, in the part
+  # its digest covers: a wrong number would be written down as the release this
+  # server runs, and the next upgrade placed after it.
+  is=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${ref}" 2>/dev/null) \
+    || stopped "Docker does not find ${ref}; nothing of Rootwell's was changed"
+  [ "${is}" = "${version}" ] || stopped "${from} here starts ${is:-an image that names no release}, not ${version}; nothing of Rootwell's was changed. Run the line again in the folder of the release you mean"
 }
 # Every Rootwell image no container uses, picked by the label each one
 # carries, so no other image on the server is touched. Not with docker image
@@ -471,19 +551,44 @@ remove_unused_images() {
   done
 }
 
+# The vaults going back left where they were.
+other_vaults() {
+  told=''
+  for other in "$@" "$(setting ROOTWELL_DATA_DIR | sed 's|/[^/]*$||')"/data*; do
+    [ "${other}" != "$(setting ROOTWELL_DATA_DIR)" ] && test -f "${other}/rootwell.db" || continue
+    case " ${told} " in *" ${other} "*) continue ;; esac
+    told="${told} ${other}"
+    say "${other} still holds a vault this server used before, with every key in it. Once you are sure you do not need it, remove it: sudo rm -rf ${other}"
+  done
+}
+
 # The release this server runs, started again: with what .env and an
 # override say now, and checked by its own lines. A first install stopped
 # before the setup link ends here, so it is printed now.
-if [ "${same}" = yes ]; then
+if [ "${same}" = yes ] && [ "${back}" != yes ]; then
   # Its image may be gone, as after a docker image prune -a on such a Docker.
-  docker image inspect "${ref}" >/dev/null 2>&1 || fetch_image
-  # An upgrade stopped between the two leaves the release before in the file,
-  # and the next one would be placed after the wrong release.
-  [ "${current}" = "${version}" ] || printf '%s\n' "${version}" >"${etc}/release"
-  say "This server runs ${version} already; starting it again"
+  fetch_image
+  # An upgrade to this release stopped after its compose file was in place
+  # left the release before in the file, after which the next one would be
+  # placed wrongly, and its whole copy of the vault without its last name. A
+  # copy for another release is one of an upgrade that changed nothing.
+  if [ "${current}" != "${version}" ]; then
+    printf '%s\n' "${version}" | beside release || stopped "${etc}/release could not be written, so nothing was changed: make room in ${etc}, then run this again"
+    swap release
+  fi
+  for part in "${backup}"/rootwell-before-v*.db.part; do
+    test -f "${part}" && ! test -L "${part}" || continue
+    if [ "${part}" = "${backup}/rootwell-before-${version}.db.part" ]; then mv -- "${part}" "${part%.part}"; else rm -f -- "${part}"; fi
+  done
+  if [ "${back}" = went ]; then
+    say "This server went back to ${version} already; starting it again"
+  else
+    say "This server runs ${version} already; starting it again"
+  fi
   compose stop rootwell >/dev/null 2>&1 || true
   start
   started || stopped "Rootwell ${version} did not start; see: cd ${etc} && sudo docker compose logs rootwell"
+  [ "${back}" != went ] || other_vaults
   if no_account; then
     say 'No account was made yet'
     finish
@@ -506,38 +611,91 @@ fi
 # load leaves the server as it was.
 fetch_image
 
+# What was stopped starts again when a step fails before anything changed: $1
+# says what failed, $2 what to do before running this again.
+again() {
+  rm -f -- "${etc}/.env.new" "${etc}/docker-compose.yml.new" "${etc}/docker-compose-${current}.yml.new" "${etc}/release.new"
+  if start && started; then
+    stopped "$1, so nothing changed and Rootwell ${current} runs again. $2, then run this again"
+  fi
+  stopped "$1, so nothing changed, but Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
+}
+
+if [ "${back}" = yes ]; then
+  say "Stopping Rootwell ${left}"
+  compose stop rootwell
+  say "Restoring ${copy}, the vault from before the upgrade to ${left}, into ${fresh}"
+  # By the release that made that vault, with its own compose file and the
+  # installation's override, the first name Compose itself would take. The
+  # key file is there, so it asks for nothing.
+  set -- -f "docker-compose-${version}.yml"
+  for override in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+    ! test -f "${etc}/${override}" || { set -- "$@" -f "${override}"; break; }
+  done
+  if ! { install -d -m 0700 "${fresh}" && chown --reference="${data}/." "${fresh}" &&
+    (cd "${etc}" && ROOTWELL_DATA_DIR="${fresh}" docker compose "$@" \
+      run --rm -T maintenance restore "/backup/${copy##*/}" /data /key/instance.key) </dev/null; }; then
+    rm -rf -- "${fresh}"
+    again "the copy could not be restored" "If restore gives no other reason above, make room in ${data%/*}"
+  fi
+  if ! { cp -p "${etc}/.env" "${etc}/.env.new" &&
+    sed "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=${fresh}|" "${etc}/.env" | beside .env &&
+    beside docker-compose.yml <"${release_compose}" && printf '%s\n' "${version}" | beside release; }; then
+    rm -rf -- "${fresh}"
+    again "${etc} could not be written" "Make room there"
+  fi
+  # The directory first: stopped in between, the newer release may start on
+  # the restored vault, but never the older one on a vault a newer one opened.
+  swap .env docker-compose.yml release
+  say "Starting Rootwell ${version}"
+  start
+  started || stopped "Rootwell ${version} did not start on the restored vault; see: cd ${etc} && sudo docker compose logs rootwell"
+  say "Rootwell ${version} runs, on the vault as it was before the upgrade to ${left}. Everyone signs in again: sessions live in memory."
+  other_vaults "${data}"
+  exit 0
+fi
+
 if [ "${upgrade}" = yes ]; then
   copy="${backup}/rootwell-before-${version}.db"
   say "Stopping Rootwell ${current}"
   compose stop rootwell
   say "Copying the vault to ${copy}"
-  if ! cp -a "${data}/rootwell.db" "${copy}"; then
-    # Nothing else changed yet: the release this server ran starts again.
-    rm -f -- "${copy}"
-    if start && started; then
-      stopped "the vault could not be copied to ${backup}, so nothing changed and Rootwell ${current} runs again. Make room there, then run this again"
-    fi
-    stopped "the vault could not be copied to ${backup}, so nothing changed, but Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
+  # The copy gets its last name at the very end, once the new release's
+  # compose file is in place. So a copy without it says that an upgrade was
+  # stopped half way: one beside the old compose file is made again, one
+  # beside the new one is whole.
+  if ! { cp -a "${data}/rootwell.db" "${copy}.part" && sync "${copy}.part"; }; then
+    rm -f -- "${copy}.part"
+    again "the vault could not be copied to ${backup}" "Make room there"
   fi
-  # The compose file of the release this server leaves, which going back starts again.
-  cp "${etc}/docker-compose.yml" "${etc}/docker-compose-${current}.yml"
-  install -m 0644 "${release_compose}" "${etc}/docker-compose.yml"
-  printf '%s\n' "${version}" >"${etc}/release"
+  # The compose file of the release this server leaves is what going back starts again.
+  if ! { beside "docker-compose-${current}.yml" <"${etc}/docker-compose.yml" &&
+    beside docker-compose.yml <"${release_compose}" && printf '%s\n' "${version}" | beside release; }; then
+    rm -f -- "${copy}.part"
+    again "${etc} could not be written" "Make room there"
+  fi
+  swap "docker-compose-${current}.yml" docker-compose.yml release
+  mv -- "${copy}.part" "${copy}"
   say "Starting Rootwell ${version}"
   start
-  started || stopped "Rootwell ${version} did not start on the vault; the copy from before is ${copy} (docs/install.md, Going back)"
+  started || stopped "Rootwell ${version} did not start on the vault. To go back to ${current}, on the copy from before (${copy}): sudo sh install.sh --back"
   remove_unused_images
-  # Only this upgrade's copy is kept: going back starts from it. An earlier
-  # one holds the vault as it was then, with every key deleted since (ADR
-  # 0104). Only Rootwell's own copies go, never a link, nor another file.
-  for old in "${backup}"/rootwell-before-v*.db; do
+  # Only this upgrade's copy is kept: going back starts from it, with the
+  # compose file of the release it left. An earlier one holds the vault as it
+  # was then, with every key deleted since (ADR 0104). Only Rootwell's own
+  # files go, never a link, nor another file.
+  for old in "${backup}"/rootwell-before-v*.db "${backup}"/rootwell-before-v*.db.part "${etc}"/docker-compose-v*.yml; do
     test -f "${old}" && ! test -L "${old}" || continue
-    was=${old##*/}
+    was=${old##*/} stays=${version}
+    case "${was}" in docker-compose-*) stays=${current} ;; esac
     was=${was#rootwell-before-}
+    was=${was#docker-compose-}
+    was=${was%.part}
     was=${was%.db}
-    is_release "${was}" && [ "${was}" != "${version}" ] || continue
+    was=${was%.yml}
+    is_release "${was}" && [ "${was}" != "${stays}" ] || continue
     rm -f -- "${old}"
-    say "Removed ${old}, the copy an earlier upgrade made"
+    case "${old}" in "${backup}"/*) say "Removed ${old}, the copy an earlier upgrade made" ;; esac
   done
   since_start | grep -A1 'fingerprint is'
   say "Rootwell ${version} runs. Everyone signs in again: sessions live in memory."

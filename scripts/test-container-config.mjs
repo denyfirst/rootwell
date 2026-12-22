@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { checkContainerConfig } from './check-container-config.mjs';
+import { checkContainerConfig as check } from './check-container-config.mjs';
+
+const directories = { ROOTWELL_DATA_DIR: '/srv/rootwell/data', ROOTWELL_KEY_DIR: '/etc/rootwell/key', ROOTWELL_BACKUP_DIR: '/srv/rootwell/backup' };
+const checkContainerConfig = (config, environment = directories) => check(config, environment);
 
 // What Docker Compose 2.26 to 5.8 print for deploy/docker-compose.yml, but
 // for the order of the keys. CI checks both compose files as they are.
@@ -110,7 +113,8 @@ for (const [what, mount] of [
   ['a named volume', { type: 'volume', source: 'vault', target: '/data' }],
   ['memory', { type: 'tmpfs', target: '/data' }],
   ['a path that is not whole', bind('data', '/data')],
-  ['the whole host', bind('/', '/data')],
+  ...['/', '//', '/.', '/..', '/./', '/srv/..', '/srv/../', '/srv/./data', '/srv//data', '/srv/rootwell/data/', '/etc', '/srv/rootwell/da ta', '/srv/a:b', '']
+    .map((source) => [`${JSON.stringify(source)} of the host`, bind(source, '/data')]),
   ['a mount shared back to the host', bind('/srv/rootwell/data', '/data', { bind: { propagation: 'shared' } })],
   ['the Docker socket', bind('/var/run/docker.sock', '/var/run/docker.sock')],
 ]) {
@@ -118,6 +122,24 @@ for (const [what, mount] of [
   changed.services.rootwell.volumes[0] = mount;
   assert.throws(() => checkContainerConfig(changed), /server\.volumes/, what);
 }
+// What is mounted is what the variables name, in both services alike: a
+// compose file that says a path itself, or adds to one, is refused, whatever
+// the path is (re-review of 22 December 2026, R2E-8).
+for (const source of ['/var/run/docker.sock', '/srv/rootwell', '/srv/rootwell/data/inner', '/var/lib/docker']) {
+  for (const [service, at, label] of [['rootwell', 0, 'data'], ['rootwell', 1, 'key'], ['maintenance', 2, 'backup']]) {
+    const elsewhere = structuredClone(valid);
+    elsewhere.services[service].volumes[at].source = source;
+    if (service === 'rootwell') elsewhere.services.maintenance.volumes[at].source = source;
+    assert.throws(() => checkContainerConfig(elsewhere), new RegExp(`maintenance\\.volumes /${label} is not ROOTWELL_`), `${source} at /${label}`);
+  }
+}
+for (const missing of Object.keys(directories)) {
+  for (const value of [undefined, '', '/', '//', 'data']) {
+    assert.throws(() => checkContainerConfig(valid, { ...directories, [missing]: value }), new RegExp(`${missing} does not name a directory`), `${missing}=${value}`);
+  }
+}
+assert.throws(() => check(valid), /ROOTWELL_DATA_DIR does not name a directory/);
+
 const socket = structuredClone(valid);
 socket.services.rootwell.volumes.push(bind('/var/run/docker.sock', '/var/run/docker.sock'));
 assert.throws(() => checkContainerConfig(socket), /server\.volumes/);
