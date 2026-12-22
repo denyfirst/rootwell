@@ -6,8 +6,9 @@ Accepted on 22 December 2026, for the findings of the second re-review: five
 fresh readers of the fixes made after the first one, in ADR 0108 to ADR 0114.
 They found nothing of high severity, one of medium (R2B-1) and fifteen of
 low. Each section below amends the record it names. A sixth fresh reader then
-read the fixes for sign-in, the installer and the vault file; the last section
-has what that one found and what changed again.
+read the fixes for sign-in, the installer and the vault file, and a seventh the
+installer alone; the last two sections have what they found and what changed
+again. Where a later section differs from an earlier one, the later one holds.
 
 ## Sign-in (R2B-1 to R2B-3; amends ADR 0112)
 
@@ -135,7 +136,8 @@ code, each bent in one place, all fail a test.
 - **Keep the vault of the newer release in place and convert it back.** There
   is no way back in the format, and guessing one loses keys.
 - **A file that says how far an upgrade came.** It is one more file that can
-  be half written. The names of the files say it already.
+  be half written. The names of the files say it already. (They do not say
+  enough: the last section takes this back.)
 
 ### Verified by
 
@@ -502,3 +504,108 @@ left, and follows a killed way back with the newer release's line too;
 `scripts/test-install-settings.sh`; `scripts/test-rootwelld-auth.mjs`; and
 tests in `internal/vault` and `cmd/rootwelld`. Fifteen versions of the code and
 forty-two of `install.sh`, each bent in one place, all fail a test.
+
+## What a reader of the installer alone found (G1 to G17)
+
+### Context
+
+A seventh reader, who had seen none of this, read `install.sh` as it stood
+after the fixes above. They ran it with a stand-in vault that remembers which
+releases opened it, whole and killed before each file it puts in place, from
+every state they reached, and in random orders with starts by hand and with
+the lines it prints pasted.
+
+- **A printed line could still remove the vault in use (G1, High).** With the
+  data directory a bind mount of the directory beside it, that one looked like
+  another vault: where a path leads does not show a mount.
+- **After a stopped way back, the newer release went on with the older vault,
+  and did not say so (G2, Medium).** Its line then named the vault with
+  everything saved since the upgrade as one to remove.
+- **A release file left behind lost the way back (G3, Medium).** After a way
+  back and an upgrade that were each stopped before their last file, the
+  release that had been left was taken for the one that runs.
+- **A power cut could bring old files back beside a newer vault (G4,
+  Medium).** The new files were on the disk before their renames, but nothing
+  waited for the renames themselves.
+- **Where Docker was missing, an override was never looked at (G5, Medium).**
+- **Two upgrades in a row that did not start left the release that worked out
+  of reach (G6, Medium).** The way back led to the first of them.
+- **Low.** A run waiting in a terminal that was lost kept the next one out for
+  hours, and nothing said how to end it (G7). Going back over an upgrade that
+  had changed nothing was refused, with advice that lost the way back (G8).
+  Without Docker, the line of the release that runs said its image could not
+  be pulled (G9). Where Docker itself could not start the container, the
+  script ended without a word of its own (G10). A backup restored by hand, or
+  a directory with a release in its name, changed how far `--back` went (G11).
+  Nothing asked whether something else held the vault before it was copied
+  (G12). An override with another image was not noticed (G13). The line that
+  removes a vault took everything beside it along (G14).
+- **Notes.** The copy was written through a link put in its place (G15). A
+  first install over a `.env` that was there dropped a person's own lines
+  (G16). A killed run left its copy of the image in `/var/tmp` (G17).
+
+### Decision
+
+1. **What was begun is written down, not worked out.** Findings G2, G3, G8 and
+   G11 have one cause: the script read what an earlier run had done from which
+   files were there and what they were called. `/etc/rootwell/last-step` is one
+   line, put in place before the first file that matters: an upgrade from one
+   release to another, the same once it is done, or a way back, with the
+   directory it restored into and the one it left. The line from before stays
+   under it, and holds until that first file has changed. A rename puts it in
+   place whole, so it is never half written. A file that holds anything else is
+   refused.
+   When the release that runs starts again by its own line, a line above the
+   one that holds goes, before anything else does: that its run changed nothing
+   shows only by a file that is tidied away then.
+2. **What was begun comes first.** Until an upgrade has started its release,
+   only its own line and `--back` go on, so the way back always leads to the
+   last release that started here (G6). Until the older release is in place
+   again, only `--back` goes on (G2). From then on each line that goes on says
+   which vault it goes on with, and where the one is that holds what was saved
+   under the newer release: a way back can be stopped with its last words
+   unsaid.
+3. **Each rename is on the disk before the next**, and all of them are before a
+   release opens the vault (G4).
+4. **The vault in use is known by the file itself**, not by its path, and a
+   printed line names one vault file, never a directory (G1, G14).
+5. **The release's image, and nothing else in its place.** Compose's account of
+   each service has to name the image of the release's compose file. The image
+   there has to say it is the release that is written down, before another one
+   is placed after it. All of this is asked again once Docker is installed (G5,
+   G13), and the line of the release that runs installs Docker too (G9).
+6. **The vault is copied under its own lock**, the one a running Rootwell and
+   the maintenance commands take. If something holds it, nothing changes
+   (G12).
+7. **A refusal says how to go on.** The lock file holds the process group of
+   the run that has it, and the refusal the line that ends it (G7). Every start
+   that fails is told in the script's own words (G10).
+8. **Nothing left over, nothing lost.** The unfinished copy replaces what is in
+   its place, a killed run's folder goes with the next run, and a first install
+   keeps a person's own lines in `.env` and its rights (G15 to G17).
+
+### Rejected alternatives
+
+- **Let `--back` go one release further when the one before never started.**
+  It would need every copy and compose file since the last good release. That
+  a release has to start before the next one is put over it needs none.
+- **Look at the image label alone to know what runs.** The image may be gone,
+  and it does not say which vault is whose.
+- **End a waiting run without asking.** It may be somebody's first install,
+  with the recovery code on their screen.
+- **Refuse every other line until the older release has started, too.** If it
+  does not start, no line would be left that works.
+
+### Verified by
+
+`scripts/test-install-script.sh`, with each finding as a case, the order in
+which files reach the disk, and three more lines run after each kill: a later
+release after a killed upgrade, the release that ran before a second one, and
+the newer release after a killed way back. On the first version of all this,
+the reader's own walk and random orders found one more fault: after a second
+upgrade stopped before it changed anything, the line of the release that ran
+tidied away the file that showed so, and from then on neither `--back` nor that
+line went on. On this version they find nothing.
+`scripts/test-install-settings.sh` holds the image against Docker Compose
+itself. Seventy-two versions of `install.sh`, each bent in one place, all fail a
+test.

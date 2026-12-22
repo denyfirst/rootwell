@@ -102,7 +102,9 @@ the backups must never carry the key that opens them.
 Stopped before the setup link, by a lost connection say? Run the last line
 again: `install.sh` finds the vault, starts Rootwell again and, while no
 account is made, prints the setup link. The same holds for an upgrade and for
-going back: the same line, run again, finishes what it began.
+going back: the same line, run again, finishes what it began. If it says that
+it is running already, a run in the terminal you lost still waits there; it
+gives the line that ends that one.
 
 Every `docker` command runs with `sudo`. Adding yourself to the `docker`
 group instead is root without a password: anyone with your login could start
@@ -294,8 +296,10 @@ moving to. `install.sh` finds the vault and upgrades it instead:
    a full disk say, nothing else changes and the release it stopped starts
    again;
 3. it keeps the compose file of the release it leaves, as
-   `/etc/rootwell/docker-compose-OLD.yml`, puts the new one in its place and
-   starts it. If these cannot be written, nothing else changes either;
+   `/etc/rootwell/docker-compose-OLD.yml`, writes down in
+   `/etc/rootwell/last-step` which upgrade this is, puts the new compose file
+   in place and starts it. If these cannot be written, nothing else changes
+   either;
 4. once the new release runs, it removes every Rootwell image no container
    uses, picked by the label each one carries, so no other image on the
    server is touched, and the vault copies and compose files earlier upgrades
@@ -311,6 +315,11 @@ release older than the one running: go back as below instead. It also refuses
 to go on, and changes nothing, if the data directory holds no vault although
 Rootwell has run there, such as when its disk is not mounted, or if
 `/etc/rootwell/release` does not say which release runs.
+
+If the new release does not start, or the upgrade was stopped, run its lines
+again or go back as below. Until one of these is done, `install.sh` refuses
+every other release: put over this one, it would take the way back to the
+release that worked.
 
 ## Going back
 
@@ -346,8 +355,10 @@ more first; they start it again and change nothing else.
 - The data directory the newer release used stays, with every key in it.
   `install.sh` prints the line that removes it, for once you are sure.
 - Stopped half way, by a lost connection say? Run the last line again, in the
-  same folder. Run again after it is done, it starts the same release: it never
-  goes back a second one.
+  same folder. Until the older release is in place again, `install.sh` refuses
+  every other line; from then on each line says which vault it goes on with.
+  Run again after it is done, `--back` starts the same release: it never goes
+  back a second one.
 
 ## Removing it
 

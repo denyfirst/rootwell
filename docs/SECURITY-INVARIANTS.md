@@ -258,13 +258,17 @@ upgrade left and the copy that upgrade made, checks them and the image before
 it stops anything, restores the copy with that release into a new directory,
 and names that directory in `.env` before it puts the older compose file in
 place. It reaches one release: run again, it starts the one it went back to.
-Of the vaults that stay, it prints a line that removes each, and no such line
-reaches the vault, the key or the backups in use, by where the paths lead. New
-files are written beside the old ones and put in place by a rename, and a copy
-of the vault has its last name only once they are, so a first install, an
-upgrade or a way back stopped at any step is finished by the same line; until
-an upgrade is, another release and the way back are refused. One run works at
-a time. A first
+Of the vaults that stay, it prints a line that removes each; such a line names
+the vault file alone, and never the one in use, by the file itself. New files
+are written beside the old ones and put in place by a rename, each on the disk
+before the next and all before a release opens the vault. What was begun is
+written down first, in `/etc/rootwell/last-step`, and never worked out from the
+names of files, so a first install, an upgrade or a way back stopped at any
+step is finished by the same line. Until an upgrade has started its release,
+only its own line and the way back go on; until the older release is in place
+again, only the way back does, and from then on each line says which vault it
+goes on with. One run works at a time, and an upgrade copies the vault only
+while nothing else holds it. A first
 install needs a terminal for its input and its output, so the recovery code
 and the setup link never land in a file; a key directory that is, holds or
 lies in the data or the backup directory, where its links lead, is refused
@@ -281,8 +285,10 @@ after it; any other form is refused, and so is a compose file that Compose
 would take before the release's. Where Docker and an installation are there,
 Compose's own
 account of each service's mounts has to be exactly the directories `.env`
-names, so an override cannot put the vault elsewhere, or anything over it,
-unseen; the command an override sets is not checked. Nothing of Rootwell's or
+names, and its image the release's, so an override cannot put the vault
+elsewhere, anything over it, or another image in its place, unseen; where
+Docker was missing, this is asked once it is installed. The command an
+override sets is not checked. Nothing of Rootwell's or
 Compose's is taken from the environment. A key without its vault, a server Rootwell has run on without
 either, and an upgrade from a release nobody wrote down are refused with
 nothing changed. `install.sh` checks copies of the release's files that only

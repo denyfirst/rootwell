@@ -100,15 +100,17 @@ refuse|another compose file|ROOTWELL_DATA_DIR=/srv/new\nCOMPOSE_FILE=other.yml
 EOF
 [ "${forms}" = 35 ] || wrong "only ${forms} forms were tried"
 
-# What an override makes of each service's mounts, by Compose's own account.
+# What an override makes of each service's mounts and image, by Compose's own
+# account.
 # shellcheck disable=SC2059 # as above
 printf "${apart}ROOTWELL_DATA_DIR=/srv/rootwell/data\n" >"${etc}/.env"
 own='/data /srv/rootwell/data\n/key /etc/rootwell/key\n'
-override() { # with override $2 (as printf takes it), service $3 mounts the lines $4 (also so)
+template=$(sed -n 's/^    image: //p' "${etc}/docker-compose.yml" | sort -u)
+override() { # with override $2 (as printf takes it), service $3 mounts the lines $4 (also so), and starts the release's image unless $5 says otherwise
 	# shellcheck disable=SC2059 # as above
 	printf "$2" >"${etc}/docker-compose.override.yml"
 	# shellcheck disable=SC2059 # as above
-	if config=$(resolved "$3") && [ "$(mounted "${config}")" = "$(printf "$4" | LC_ALL=C sort)" ]; then ok "$1: seen in $3"; else
+	if config=$(resolved "$3") && [ "$(mounted "${config}")" = "$(printf "$4${5:-image ${template}\\n}" | LC_ALL=C sort)" ]; then ok "$1: seen in $3"; else
 		wrong "$1: $3 is seen to mount '$(mounted "${config}" | tr '\n' ',')'"
 	fi
 }
@@ -129,13 +131,17 @@ override 'a secret over the vault' "${service}    secrets:\n      - source: othe
 override 'a setting file put somewhere' "${service}    configs:\n      - other\nconfigs:\n  other:\n    file: /mnt/other\n" rootwell "${own}somewhere other\n"
 override 'the way to Docker itself' "${service}    use_api_socket: true\n" rootwell "${own}use_api_socket\n"
 override "another container's places" "${service}    volumes_from:\n      - container:other\n" rootwell "${own}volumes_from \"container:other\"\n"
+override 'another image' "${service}    image: example.org/other:1\n" rootwell "${own}" 'image example.org/other:1\n'
+override 'and not for the maintenance commands' "${service}    image: example.org/other:1\n" maintenance "${own}/backup /srv/rootwell/backup\n"
+override 'an image built here' "${service}    build: .\n" rootwell "${own}" "build\nimage ${template}\n"
+override 'another service beside it' 'services:\n  other:\n    image: example.org/other:1\n    volumes:\n      - /mnt/other:/data\n' rootwell "${own}"
 
 # Going back restores into a directory .env does not name yet: the one in
 # the environment counts, with the kept compose file and the override given.
 cp "${etc}/docker-compose.yml" "${etc}/docker-compose-v1.0.0.yml"
 printf 'services:\n  maintenance:\n    user: "1:1"\n' >"${etc}/docker-compose.override.yml"
 config=$(cd "${etc}" && ROOTWELL_DATA_DIR=/srv/rootwell/data-v1.0.0 docker compose -f docker-compose-v1.0.0.yml -f docker-compose.override.yml --profile maintenance config --format json maintenance)
-if [ "$(mounted "${config}")" = "$(printf '/backup /srv/rootwell/backup\n/data /srv/rootwell/data-v1.0.0\n/key /etc/rootwell/key')" ] && printf '%s\n' "${config}" | grep -q '"user": "1:1"'; then
+if [ "$(mounted "${config}")" = "$(printf '/backup /srv/rootwell/backup\n/data /srv/rootwell/data-v1.0.0\n/key /etc/rootwell/key\nimage %s' "${template}")" ] && printf '%s\n' "${config}" | grep -q '"user": "1:1"'; then
 	ok 'going back restores into the new directory, with the override'
 else
 	wrong 'going back would restore elsewhere, or without the override'
