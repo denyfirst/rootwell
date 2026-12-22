@@ -33,7 +33,7 @@ stands as `vX.Y.Z`. For another release, write that one's number, as the
 ```sh
 V=vX.Y.Z
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
-for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml || { rm -f install.sh docker-compose.yml; echo 'STOP: the download did not verify and was removed'; }
 rm -f allowed_signers SHA256SUMS SHA256SUMS.sig
@@ -46,6 +46,9 @@ SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y`, then
 `docker-compose.yml: OK` and `install.sh: OK`. Otherwise it prints `STOP` and
 removes what it downloaded, so the last line has nothing to run. Each line is
 safe to paste on its own: one runs whether or not the one before it worked.
+Each file is tried three times: a `curl:` error above a good check is a try
+that was repeated. `STOP` below such errors means that a download kept
+failing, or that `V` names no release.
 
 - The key is written out, not fetched: a key fetched from GitHub comes from
   the same place as the release, and whoever could replace one could replace
@@ -156,7 +159,7 @@ older than 29, do [one thing first](#the-store-docker-keeps-images-in).
 ```sh
 V=vX.Y.Z
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
-for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml && test -f "rootwell-image_${V}.tar" || { rm -f install.sh docker-compose.yml "rootwell-image_${V}.tar"; echo 'STOP: the download did not verify and was removed'; }
 rm -f allowed_signers SHA256SUMS SHA256SUMS.sig

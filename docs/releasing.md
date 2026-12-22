@@ -1,10 +1,17 @@
 # Cutting a release
 
-The maintainer's procedure, the same as Porch's (ADR 0094). Two parties make
-a release and neither can do it alone: a workflow builds from the tagged
+The maintainer's procedure, the same for every Denyfirst product (ADR 0094,
+ADR 0116). Two parties make a release: a workflow builds from the tagged
 source on a machine the maintainer does not control, in a public log, and
 cannot sign; the maintainer signs on their own machine and does not build.
 Do not collapse the two because one is inconvenient.
+
+The two are not worth the same to an attacker. Whoever takes over the
+workflow gets nothing signed. The maintainer's machine holds the key that
+signs commits and tags, a GitHub login that administers this repository, and
+the release key behind its passphrase. Whoever controls it while that
+passphrase is typed can sign what they like, though not in secret:
+`reproduce.yml` rebuilds every release in public.
 
 Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
@@ -79,7 +86,8 @@ exist and exits, because none is queued yet. Wait a few seconds.
   that pushes to GitHub, at
   `%USERPROFILE%\.ssh\id_ed25519_denyfirst_release` or wherever `-SigningKey`
   points. Its public half is in `.allowed_signers`. It is never a GitHub
-  secret.
+  secret. It has a passphrase and is never added to `ssh-agent`: any program
+  that runs as the same user could sign with a key loaded there.
 - **`gh`**, signed in as somebody who can edit releases.
 - **Go**, any recent version: `go.mod` names the toolchain and Go fetches it,
   which is what makes a build on Windows match the runner's.
@@ -157,6 +165,12 @@ git pull
 # check would refuse the tag, and the tag exists for ever.
 Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
 
+# What the scheduled checks say today, not on the day they last ran. Read
+# them; a known vulnerability is a stop, and so is a fuzzing failure.
+gh workflow run security-watch.yml
+gh workflow run fuzz.yml
+gh run list --event workflow_dispatch --limit 2
+
 # Nothing may be waiting. Any output here is a stop: Porch has three times
 # cut a release one merge early. The build workflow refuses such a tag as
 # well, but by then the tag exists for ever and the cure is the next number.
@@ -179,7 +193,9 @@ do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --b
 gh run watch $id
 ```
 
-Always give `gh run watch` the run's id; without one it opens a menu.
+Always give `gh run watch` the run's id; without one it opens a menu. The run
+can wait in GitHub's queue for several minutes, with one job listed and no
+steps. That is no error: do not push the tag again, and do not cancel it.
 
 The workflow builds every artifact, runs `go vet`, `go test` and
 `govulncheck` against the tagged source, pushes the image by digest and reads
@@ -217,8 +233,8 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 The script needs the tag checked out, with nothing changed or added, and
 asks git again before it rebuilds. Files git ignores count too, since the
 build could read them. Only what lies in `dist`, `dist-local`, `bin`,
-`scratch`, `tmp`, `local`, `.claude`, `.vscode` and `.idea` may stay, and the
-browser engine a development build left.
+`scratch`, `tmp`, `local` and a folder whose name begins with a dot, `.github`
+apart, may stay, and the browser engine a development build left.
 
 It checks the tag first, with the tag's own `scripts/check-release-tag.sh`:
 signed by a key in the default branch's `.github/commit-signers`, carrying its
@@ -296,11 +312,21 @@ Runs are found by `--branch` and the tag, never by a `jq` filter with quotes
 in it, which Windows PowerShell 5.1 strips. `.[].databaseId`, not
 `.[0].databaseId`, which prints `null` before the run exists.
 
+Nobody is told of a release, and no server gets it, before that run is green.
+
 ### Afterwards
 
 Release notes say what an upgrader has to be told. `--notes-file` is read
 from the current directory; check the published page, not that the command
-ran.
+ran. `NOTES.md` is UTF-8 without a byte-order mark.
+
+Then look at the release as a stranger would, from an empty folder that is
+deleted after, with what `docs/verify.md` says: the signature, every file
+against the list, `BUILD`'s tag and commit, the tag's own signature
+(`git verify-tag`), the image's digest, both runs, and the notes on the page.
+
+If something is wrong after publishing, make the next number. A published
+release and its tag never change.
 
 ---
 
@@ -324,6 +350,8 @@ No one of these is enough alone.
 
 - **Merge commits only.** Squash and rebase merging are disabled: a rebase
   cannot keep a commit signature, and GitHub does not re-sign.
+- **Every CI job that always runs is a required check of `main`.** One that
+  is not named there can fail and still be merged.
 - **Nobody can delete or move a `v*` tag, and only an administrator can
   create one**, in two separate rulesets, because a bypass applies to every
   rule in its ruleset. Otherwise a signature over a tag says nothing about

@@ -16,7 +16,10 @@
 //     character a tag does not hold, so a line break cannot pass on its
 //     first line;
 //   - build.sh turns Go workspaces off, so a go.work file that git status
-//     does not show cannot point the build at other copies of its modules.
+//     does not show cannot point the build at other copies of its modules;
+//   - one build of a tag runs at a time, and none that has begun is cancelled;
+//   - what CI builds on Windows is compared with what it builds on Linux, and
+//     release.ps1 is run there to its signature (ADR 0116).
 //
 //   node scripts/check-release-workflows.mjs
 //
@@ -137,6 +140,28 @@ for (const name of workflows) {
       }
       from = at + 1;
     }
+  }
+}
+
+const build = code(read('.github/workflows/build-release.yml').split('\n'));
+if (!build.includes('\nconcurrency:\n  group: build-release-${{ inputs.tag || github.ref_name }}\n  cancel-in-progress: false\n')) {
+  problems.push('build-release.yml lets two builds of one tag run at once, or cancels one that has begun');
+}
+
+const ci = jobs(read('.github/workflows/ci.yml'));
+const hashed = ['bash scripts/build.sh v0.0.0-ci ', '&& sha256sum --text -- * | LC_ALL=C sort -k2)"'];
+for (const [name, needs] of [
+  ['build-command', ['      sums: ${{ steps.release.outputs.sums }}', '        id: release',
+    'echo "sums=$(printf \'%s\\n\' "${sums}" | sha256sum | cut -d\' \' -f1)" >> "${GITHUB_OUTPUT}"']],
+  ['release-windows', ['    needs: build-command', '    runs-on: windows-2025',
+    '          LINUX: ${{ needs.build-command.outputs.sums }}',
+    'have="$(printf \'%s\\n\' "${sums}" | sha256sum | cut -d\' \' -f1)"',
+    'if [ -z "${LINUX}" ] || [ "${have}" != "${LINUX}" ]; then', '            exit 1',
+    '        run: sh scripts/test-release-script.sh']],
+]) {
+  const text = code(ci.get(name) ?? []);
+  for (const need of [...hashed, ...needs].filter((need) => !text.includes(need))) {
+    problems.push(`ci.yml: job ${name} no longer holds: ${need.trim()}`);
   }
 }
 

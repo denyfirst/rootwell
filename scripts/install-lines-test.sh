@@ -8,7 +8,8 @@
 #   sh scripts/install-lines-test.sh <build dir>
 #     Every case, with a stand-in for sudo that keeps what the lines hand to
 #     root and runs nothing. A good release reaches it with exactly the checked
-#     files. A changed file, another key, a signature made for another use,
+#     files, also when each download drops twice and is tried again. A changed
+#     file, another key, a signature made for another use,
 #     another release's or another product's list, a list that does not name a
 #     file exactly once and as plain text, no signature or a missing file makes
 #     the lines print STOP and remove the download, so root is handed nothing
@@ -138,11 +139,34 @@ printf '%s\n' "$*" >"${STUB}/command"
 mkdir "${STUB}/files" && cp -R . "${STUB}/files/"
 EOF
 chmod 755 "${tmp}/bin/sudo"
+# The lines wait before they try a download again. Not here: a file that is
+# missing is asked for three times in each of the cases below.
+printf '#!/bin/sh\n' >"${tmp}/bin/sleep"
+chmod 755 "${tmp}/bin/sleep"
+# Stands in for a connection that drops: the first try of each file fails as a
+# reset does and leaves a part of it, the second one of install.sh too, and the
+# next goes to curl. Nothing is asked for once more after that.
+mkdir "${tmp}/flaky"
+cat >"${tmp}/flaky/curl" <<EOF
+#!/bin/sh
+for a in "\$@"; do last=\$a; done
+name=\$(basename "\${last}")
+printf x >>"\${FLAKY}/\${name}"
+case "\${name} \$(cat "\${FLAKY}/\${name}")" in
+*' x') printf 'a part' >"\${name}" ;;
+'install.sh xx') ;;
+*) exec '$(command -v curl)' "\$@" ;;
+esac
+echo 'curl: (35) Recv failure: Connection reset by peer' >&2
+exit 35
+EOF
+chmod 755 "${tmp}/flaky/curl"
+front=''
 lines() { # $1 block, [$2 the shell that runs it, with its options]
 	rm -rf "${tmp:?}/home" "${tmp:?}/stub"
 	mkdir "${tmp}/home" "${tmp}/stub"
 	# shellcheck disable=SC2086 # the shell's name and its options, split
-	(cd "${tmp}/home" && PATH="${tmp}/bin:${PATH}" STUB="${tmp}/stub" ${2:-sh} "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
+	(cd "${tmp}/home" && PATH="${front}${tmp}/bin:${PATH}" STUB="${tmp}/stub" ${2:-sh} "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
 }
 handed() { (cd "${tmp}/stub/files" 2>/dev/null && ls -A | LC_ALL=C sort | tr '\n' ' '); }
 same() { # the files root was handed are the build's
@@ -182,6 +206,30 @@ elif [ "$(cat "${tmp}/stub/command")" != "sh install.sh --version=${version} --i
 else
 	echo 'ok    without a registry, a good release reaches the install with its checked files and image'
 fi
+
+for kind in online offline; do
+	rm -rf "${tmp}/tries"
+	mkdir "${tmp}/tries"
+	front="${tmp}/flaky:"
+	export FLAKY="${tmp}/tries"
+	lines "${kind}"
+	front=''
+	files='install.sh docker-compose.yml'
+	[ "${kind}" = online ] || files="${files} ${image}"
+	asked='' came=''
+	for f in ${files} SHA256SUMS SHA256SUMS.sig; do
+		asked="${asked} ${f}:$(cat "${tmp}/tries/${f}" 2>/dev/null || true)"
+		if [ "${f}" = install.sh ]; then came="${came} ${f}:xxx"; else came="${came} ${f}:xx"; fi
+	done
+	# shellcheck disable=SC2086 # the names, split: none holds a space
+	if [ "${asked}" != "${came}" ]; then
+		wrong "${kind}: a file was not asked for until it came, and no more"
+	elif ! verified || ! same ${files}; then
+		wrong "${kind}: a download that dropped twice was not tried again"
+	else
+		echo "ok    ${kind}: a download that drops twice is tried again and verifies"
+	fi
+done
 
 # Both blocks, unless the case names one: each block checks the list itself.
 # A third argument names the shell that runs them.

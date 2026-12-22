@@ -76,7 +76,7 @@ done
 EOF
 printf 'maintainer@example.invalid namespaces="git" %s\n' "$(cut -d' ' -f1,2 "${tmp}/maintainer.pub")" >.github/commit-signers
 printf 'releases@denyfirst.dev namespaces="%s" %s\n' "${namespace}" "$(cut -d' ' -f1,2 "${tmp}/release.pub")" >.allowed_signers
-printf '/dist/\n/dist-local/\n/scratch/\n*.log\n*.exe\n' >.gitignore
+printf '/dist/\n/dist-local/\n/scratch/\n/.editor/\n*.log\n*.exe\n' >.gitignore
 git add scripts .github docs .allowed_signers .gitignore
 git commit -q -m 'the release'
 git -c user.signingkey="${tmp}/maintainer" tag -s -m "${tag}" "${tag}"
@@ -194,7 +194,7 @@ else
 fi
 git checkout -q -- .gitignore
 
-for stray in scripts/build.log git.exe; do
+for stray in scripts/build.log .github/build.log git.exe; do
 	: >"${stray}"
 	run none
 	if [ "${status}" = 0 ] || ! has 'has changes before anything runs' || ! has "!! ${stray}" || has 'Checking the tag'; then
@@ -204,8 +204,9 @@ for stray in scripts/build.log git.exe; do
 	fi
 	rm "${stray}"
 done
-mkdir scratch
+mkdir scratch .editor
 : >scratch/notes
+: >.editor/settings
 
 git checkout -q main
 run none
@@ -243,7 +244,7 @@ if [ "${status}" = 0 ] || ! has "release tag ${tag}: annotated, named ${tag}" ||
 elif ran_main; then
 	wrong "it ran the default branch's copy of the check"
 else
-	echo "ok    the tag's own check runs, and nothing of the default branch's; a folder of notes git ignores may stay"
+	echo "ok    the tag's own check runs, and nothing of the default branch's; folders of notes and of an editor git ignores may stay"
 fi
 
 if [ "${windows}" = no ]; then

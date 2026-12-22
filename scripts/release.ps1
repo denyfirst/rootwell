@@ -15,8 +15,9 @@
 
     Splitting it means two separate parties are involved: a workflow that
     builds but cannot sign, and this machine, which signs but does not build.
-    Compromising either alone yields nothing, and the build is visible to
-    everyone while it happens.
+    Whoever takes over the workflow gets nothing signed. This machine is worth
+    more, since both keys are used on it: whoever takes it over could sign,
+    but not in secret, because reproduce.yml rebuilds every release in public.
 
     Before it signs, it checks the tag (signed by a key in the default
     branch's .github/commit-signers, on the default branch, named as it was
@@ -157,10 +158,12 @@ try {
     #
     # Files git ignores count too: rootwelld embeds whole folders of pages,
     # an ignored log in one of them included, and an ignored git.exe could be
-    # run in git's place (re-review of 22 December 2026). The folders below are the ones the build and this
-    # script write or never read, and build.sh makes the two engine files
-    # again and drops the ones that lie there.
-    $ignoredAndUnread = '^!! (dist|dist-local|bin|scratch|tmp|local|\.claude|\.vscode|\.idea)/|^!! web/workbench/(rootwell\.wasm|wasm_exec\.js)$'
+    # run in git's place (re-review of 22 December 2026). The folders below are
+    # the ones the build and this script write or never read. Go passes over a
+    # folder whose name begins with a dot, and nothing else reads one but
+    # .github. build.sh makes the two engine files again and drops the ones
+    # that lie there.
+    $ignoredAndUnread = '^!! (dist|dist-local|bin|scratch|tmp|local|\.(?!github/)[A-Za-z0-9_-]+)/|^!! web/workbench/(rootwell\.wasm|wasm_exec\.js)$'
     function Assert-TagCheckout([string]$when) {
         $changes = @(git status --porcelain --untracked-files=all --ignored=matching)
         if ($LASTEXITCODE -ne 0) { throw "git status could not read the checkout $($when). Nothing was signed." }

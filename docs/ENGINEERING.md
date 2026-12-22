@@ -60,7 +60,7 @@ self-review are development gates, not a claim that the change was
 independently audited. PR notes must identify residual risks and the tests run.
 
 Before the first public release, arrange an independent security audit of the
-release candidate, for example with Claude outside the implementation session.
+release candidate, by somebody who did not write it.
 Provide the exact commit, threat model, security invariants, relevant diffs,
 and test evidence. Track findings to resolution, rerun affected checks, and
 re-audit material fixes. Do not label a release audited or publish it while
