@@ -3,11 +3,15 @@
 //
 //   - the default branch's copy of the tag check runs only in a job called
 //     tag, which holds no token, and every other job of a release workflow
-//     waits for it, reads nothing of the default branch, and works only on
-//     the commit the tag job checked;
-//   - release.ps1 reads no file of the default branch, checks the tag with
-//     the checkout's own check, and asks git for changed and added files
-//     before anything runs and again before the rebuild;
+//     waits for it, runs nothing of the default branch, and stops unless its
+//     checkout is the commit the tag job checked. Each of their lines that
+//     can bring something in from outside is written down below, so another
+//     way to the default branch, or to anywhere else, is not missed because
+//     nobody thought of its name (re-review of 22 December 2026);
+//   - release.ps1 reads no file of the default branch, fetches that branch by
+//     its full name, checks the tag with the checkout's own check, and asks
+//     git for changed, added and ignored files before anything runs and again
+//     before the rebuild;
 //   - every workflow that matches a tag line by line first refuses any
 //     character a tag does not hold, so a line break cannot pass on its
 //     first line;
@@ -52,6 +56,43 @@ const code = (lines) => lines.filter((line) => !/^\s*#/.test(line)).join('\n');
 const guard = "'' | *[!A-Za-z0-9.-]*)";
 const lineMatch = "grep -Eqx 'v[0-9]+";
 
+// The lines that reach outside in the jobs that build, reproduce or hold a
+// token, all of them, in their order. git may only say where it is without
+// being listed.
+const reaches = /\bgit\b(?! rev-parse HEAD\))|\bgh\b|\b(curl|wget|docker|podman|npx?|pip3?)\b|\bgo (run|install|get)\b|https?:|github\.event\.repository|^(- )?uses:|\b(origin|FETCH_HEAD|heads)\b/;
+const checkout = [
+  'git init -q',
+  'git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"',
+  'git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"',
+  'git checkout -q --detach "refs/tags/${TAG}"',
+];
+const outside = {
+  '.github/workflows/build-release.yml': {
+    build: [
+      ...checkout,
+      'open="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main \\',
+      'GOTOOLCHAIN="${toolchain:?the toolchain go.mod names could not be fetched}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0',
+      'go run ./internal/ociimage/rootwell-image push -archive "${archive}"',
+      'go run ./internal/ociimage/rootwell-image check -archive "${archive}"',
+      'if gh release view "${TAG}" > /dev/null 2>&1; then',
+      'if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then',
+      'gh release delete "${TAG}" --yes',
+      'gh release create "${TAG}" dist/* \\',
+    ],
+  },
+  '.github/workflows/reproduce.yml': {
+    reproduce: [
+      ...checkout,
+      'gh release download "${TAG}" --dir published --clobber',
+      // The default branch's release keys, compared with the tag's and never run.
+      'curl -fsSL \\',
+      '"https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/.allowed_signers" \\',
+      'go run ./internal/ociimage/rootwell-image check -archive "rebuilt/rootwell-image_${TAG}.tar"',
+    ],
+  },
+};
+const stopsOnAnother = /if \[ "\$\(git rev-parse HEAD\)" != "\$\{CHECKED\}" \]; then\n(?:\s+echo [^\n]*\n)*\s+exit 1\n\s+fi\n/;
+
 for (const file of ['.github/workflows/build-release.yml', '.github/workflows/reproduce.yml']) {
   const all = jobs(read(file));
   const tag = all.get('tag');
@@ -70,12 +111,16 @@ for (const file of ['.github/workflows/build-release.yml', '.github/workflows/re
   for (const [name, lines] of all) {
     if (name === 'tag') continue;
     if (!lines.includes('    needs: tag')) problems.push(`${file}: job ${name} does not wait for the tag job`);
-    if (/origin\/main|refs\/heads\/main/.test(code(lines))) {
-      problems.push(`${file}: job ${name} reads the default branch`);
+    const found = code(lines).split('\n').map((line) => line.trim()).filter((line) => reaches.test(line));
+    const listed = outside[file][name] ?? [];
+    for (const line of found.filter((line) => !listed.includes(line))) {
+      problems.push(`${file}: job ${name} brings in something this check does not list: ${line}`);
     }
-    if (!lines.includes('          CHECKED: ${{ needs.tag.outputs.commit }}') ||
-      !code(lines).includes('if [ "$(git rev-parse HEAD)" != "${CHECKED}" ]; then')) {
-      problems.push(`${file}: job ${name} does not build only the commit the tag job checked`);
+    if (found.length !== listed.length || found.some((line, i) => line !== listed[i])) {
+      problems.push(`${file}: job ${name} does not reach outside in the ${listed.length} lines listed here, in their order`);
+    }
+    if (!lines.includes('          CHECKED: ${{ needs.tag.outputs.commit }}') || !stopsOnAnother.test(code(lines))) {
+      problems.push(`${file}: job ${name} does not stop unless it is on the commit the tag job checked`);
     }
   }
 }
@@ -101,8 +146,11 @@ if (/origin\/main:/.test(ps)) problems.push('release.ps1 reads a file of the def
 if (!ps.includes('& $bash.Source scripts/check-release-tag.sh $Tag refs/remotes/origin/main')) {
   problems.push("release.ps1 does not check the tag with the checkout's own check");
 }
-if (!ps.includes('git status --porcelain --untracked-files=all')) {
-  problems.push('release.ps1 does not ask git for added files');
+if (!ps.includes('git status --porcelain --untracked-files=all --ignored=matching')) {
+  problems.push('release.ps1 does not ask git for added and ignored files');
+}
+if (!ps.includes("git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'")) {
+  problems.push('release.ps1 does not fetch the default branch by its full name');
 }
 const asked = ps.split('\n').filter((line) => /^\s*Assert-TagCheckout '/.test(line)).length;
 if (asked !== 2) problems.push(`release.ps1 checks the checkout ${asked} time(s), not before anything runs and before the rebuild`);

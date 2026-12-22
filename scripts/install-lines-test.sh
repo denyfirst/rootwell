@@ -70,7 +70,10 @@ once() {
 # shellcheck disable=SC2016 # the lines' own text, ${V} and all
 for lines in "${tmp}/online" "${tmp}/offline"; do
 	once "${lines}" "echo 'releases@denyfirst.dev ${key}' > allowed_signers"
-	once "${lines}" 'V=vX.Y.Z'
+	# The release the lines install: none yet, or the newest. A release's own
+	# pages have to name it (check-release-tag.sh).
+	grep -Eqx 'V=v(X\.Y\.Z|[0-9]+\.[0-9]+\.[0-9]+)' "${lines}" || fail "install.md's lines do not name a release"
+	once "${lines}" 'V=v'
 	once "${lines}" 'https://github.com/denyfirst/rootwell/releases/download/${V}/'
 	once "${lines}" 'sudo sh install.sh --version="${V}"'
 	once "${lines}" "-n ${namespace} "
@@ -99,7 +102,7 @@ served="${tmp}/served"
 here=$(mkdir -p "${served}" && cd "${served}" && { pwd -W 2>/dev/null || pwd; })
 case "${here}" in /*) ;; *) here="/${here}" ;; esac
 for kind in online offline; do
-	sed -e "s|^V=vX\.Y\.Z\$|V=${version}|" \
+	sed -e "s|^V=v.*\$|V=${version}|" \
 		-e "s|https://github\.com/denyfirst/rootwell/releases/download/|file://${here}/|" \
 		-e "s|${key}|$(cut -d' ' -f1,2 "${tmp}/key.pub")|" "${tmp}/${kind}" >"${tmp}/${kind}.sh"
 	! grep -q 'github\.com' "${tmp}/${kind}.sh" || fail 'the lines would still reach GitHub'

@@ -24,8 +24,10 @@ built byte for byte the same wherever it is built.
 
 ## Install
 
-On the server, paste these lines. First set `V` to the release, as it is
-written on the [releases page](https://github.com/denyfirst/rootwell/releases):
+On the server, paste these lines. `V` is the newest release: the change made
+just before a release writes its number here, and until the first one it
+stands as `vX.Y.Z`. For another release, write that one's number, as the
+[releases page](https://github.com/denyfirst/rootwell/releases) shows it:
 
 <!-- scripts/install-lines-test.sh runs these lines as they are here. -->
 ```sh

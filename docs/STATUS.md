@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-20 December 2026. Rootwell is in development and has not been released: use
+22 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -36,8 +36,10 @@ latest version. A second review of those fixes ran on 18 December; what it
 found is being fixed the same way: the release chain and the installer, then
 the vault file, then the sign-in limits (ADR 0112), then what a certificate or
 key file may cost (ADR 0113), then what an alert says and how often
-(ADR 0114). All of it comes before any release. Renewal through ACME and
-delivery to servers come after the first one.
+(ADR 0114). Those fixes were read again in the same way: five fresh readers
+found nothing of high severity, one finding of medium and fifteen of low, and
+all of them are fixed together (ADR 0115). All of it comes before any release.
+Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists
 

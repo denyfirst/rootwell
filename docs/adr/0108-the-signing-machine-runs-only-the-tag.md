@@ -6,6 +6,10 @@ Accepted on 18 December 2026, for findings RE-B1, RE-B2 and RE-B6 of the
 fresh re-review of the fixes made for the independent review of 16 December.
 It amends [ADR 0094](0094-releases-the-porch-way.md), which made every
 release step run the default branch's copy of the tag check.
+Amended on 22 December 2026 by
+[ADR 0115](0115-what-the-second-re-review-changed.md): files git ignores count
+as changes too, and two sentences on what the workflows' jobs read of the
+default branch are corrected here.
 
 ## Context
 
@@ -63,7 +67,9 @@ the two places where code matters most.
    default branch's copy of the check, still never the tag's own. It has
    `permissions: {}`: no token, and no checkout. It fetches the tag and the
    default branch as data. The build and reproduce jobs wait for it
-   (`needs: tag`) and read nothing of the default branch. Code a commit to
+   (`needs: tag`) and run nothing of the default branch. The reproduce job
+   reads one file of it, as data and on purpose: `.allowed_signers`, to say
+   whether the tag trusts the same release keys. Code a commit to
    the default branch brings can at most get the answer wrong there, and
    `release.ps1` asks again before anything is signed.
 
@@ -76,10 +82,12 @@ the two places where code matters most.
    letters, digits, dots and hyphens, before the name check. The build and
    reproduce jobs check again themselves rather than trust another job.
 4. **The checkout is the tag and nothing else.** `release.ps1` asks
-   `git status --porcelain --untracked-files=all`, which sees changed and
-   added files. It asks before anything runs, and again before the rebuild,
-   so a file added while it runs is caught too. Ignored folders that
-   `release.ps1` writes itself, `dist` and `dist-local`, are not counted.
+   `git status --porcelain --untracked-files=all --ignored=matching`, which
+   sees changed, added and ignored files. It asks before anything runs, and
+   again before the rebuild, so a file added while it runs is caught too.
+   Only what neither the build nor the script reads is not counted: nine
+   folders by name, `dist` and `dist-local` among them, and the browser
+   engine, which `build.sh` always makes again.
    `build.sh` sets `GOWORK=off`, so only `go.mod` and `go.sum` say which
    modules are built, wherever it runs.
 5. **The install lines remove files by name.** The offline block's STOP
@@ -100,8 +108,7 @@ the two places where code matters most.
   The workflows still run the newest check.
 - A release workflow runs one more short job before it builds.
 - The maintainer's checkout has to hold the tag with no added files, not
-  only no changed ones. Ignored files, such as editor settings and local
-  builds, may stay.
+  only no changed ones, and no ignored file outside the folders named above.
 - Publishing downloads the draft a second time, the image included.
 - `release.ps1` changed, so [`releasing.md`](../releasing.md) asks for a
   dry run before the next release: `v0.1.0-rc7`.
@@ -118,9 +125,10 @@ the two places where code matters most.
 - **Check the published release after the fact only.** `reproduce.yml` does,
   but once a release is published it cannot change. A wrong file found then
   stays public under the signature.
-- **Count ignored files as changes too.** That would ask the maintainer to
-  clean every local build and editor file before each release, for files the
-  build does not read. `GOWORK=off` covers the one ignored file that does.
+- **Leave ignored files alone.** This record did at first, for files "the
+  build does not read". It does read some: `rootwelld` embeds whole folders
+  of pages, and `cmd`, which `release.ps1` used, ran an ignored `git.exe` that
+  lay in the checkout (ADR 0115).
 
 ## Verified by
 
@@ -138,9 +146,9 @@ the two places where code matters most.
   - Run against `release.ps1` as it was, five of its checks fail.
 - `scripts/check-release-workflows.mjs` reads what the test cannot run:
   - the `tag` jobs have no token and run the default branch's check;
-  - every other job of a release workflow waits for them, reads nothing of
-    the default branch, and stops unless its checkout is the commit the tag
-    job checked;
+  - every other job of a release workflow waits for them, reaches outside
+    only in the lines the check writes down, and stops unless its checkout is
+    the commit the tag job checked;
   - every tag match is preceded by the character check;
   - `release.ps1` reads no file of the default branch and asks git twice;
   - `build.sh` sets `GOWORK=off`.

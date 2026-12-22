@@ -142,9 +142,20 @@ gh release delete v0.1.0-rc1 --yes
 
 ## The release
 
+First a pull request that names the release on the pages people paste from:
+both `V=` lines of `docs/install.md`, the one of `docs/verify.md`, and what
+those pages say about the newest release. The tag check refuses a release
+whose own pages name another one, or none; a dry run's tag may stand on any.
+Between that merge and the publish, the lines on `main` print `STOP`: there is
+nothing to download yet.
+
 ```powershell
 git checkout main
 git pull
+
+# Every line here has to say V=v0.1.0. Another number is a stop: the tag
+# check would refuse the tag, and the tag exists for ever.
+Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
 
 # Nothing may be waiting. Any output here is a stop: Porch has three times
 # cut a release one merge early. The build workflow refuses such a tag as
@@ -204,15 +215,21 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
 
 The script needs the tag checked out, with nothing changed or added, and
-asks git again before it rebuilds. It checks the tag first, with the tag's
-own `scripts/check-release-tag.sh`: signed by a key in the default branch's
-`.github/commit-signers`, carrying its own name, and on the default branch.
+asks git again before it rebuilds. Files git ignores count too, since the
+build could read them. Only what lies in `dist`, `dist-local`, `bin`,
+`scratch`, `tmp`, `local`, `.claude`, `.vscode` and `.idea` may stay, and the
+browser engine a development build left.
+
+It checks the tag first, with the tag's own `scripts/check-release-tag.sh`:
+signed by a key in the default branch's `.github/commit-signers`, carrying its
+own name, on the default branch and, for a release, named by its own pages.
 The default branch's signers and history are read as data; none of its files
 runs here, on the machine that holds the key (ADR 0108).
 It reads `SHA256SUMS` line by line against the draft's files: each listed
 once with its hash, the release's own files named, nothing in the draft off
-the list. Then it rebuilds every artifact from the checked-out tag and
-compares, the image and the compose file included. All of this always runs;
+the list, and `BUILD` exactly the eight lines the workflow writes. Then it
+rebuilds every artifact from the checked-out tag and compares, the image and
+the compose file included. All of this always runs;
 `-Compare`, which made the comparison optional, is accepted and changes
 nothing. **Expect every artifact to match,
 on Windows too.** If the Go on your PATH is the version `go.mod` names, the

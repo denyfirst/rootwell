@@ -346,5 +346,69 @@ than 200,000 in all; `TestTheAlertLogKeepsOneLineForTheSameFailure`,
 `TestTwoAlertsThatCannotBeRecordedAreBothRemembered`,
 `TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
 `TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
-`TestAWatchMessageSaysWhatChanged` and `scripts/test-alerts.mjs`. Thirty-two
+`TestAWatchMessageSaysWhatChanged` and `scripts/test-alerts.mjs`. Thirty-three
 versions of the code, each bent in one place, all fail a test.
+
+## The release (R2E-5 to R2E-7; amends ADR 0094 and ADR 0108)
+
+### Context
+
+- **Ignored files reached the signing machine's run (R2E-5, Info).** ADR 0108
+  let them stay as "files the build does not read". `rootwelld` embeds whole
+  folders of pages, an ignored `.log` in one of them included. And `cmd`,
+  which `release.ps1` uses to write git's bytes to a file, looks for a program
+  in the current folder first: an ignored `git.exe` in the checkout ran there.
+  Nothing on GitHub can put a file there, so this is a second lock, not a
+  hole.
+- **Two things from GitHub were taken too easily (R2E-6, Info).**
+  `release.ps1` fetched `main` by its short name. With a tag of that name on
+  the server, `origin/main` stayed where it was, and a tag passed whose signer
+  the default branch no longer trusts. And `BUILD`, which nothing rebuilds,
+  was printed before anything had checked it, and only three of its fields
+  were read: a second build script and terminal codes in it would have been
+  signed.
+- **The refusals that matter most had no test (R2E-7, Info).** With any one of
+  five checks taken out of `release.ps1`, its test still passed: the
+  comparison of the rebuilt files, the list, the commit in `BUILD`, the commit
+  checked out, and the build script. The check of the workflows knew two
+  spellings of the default branch, and took a comparison that stopped nothing.
+- **The install lines asked the reader to fill in a number.** `V=vX.Y.Z` has
+  to be edited before it is pasted, on a server, by the person least sure
+  what belongs there.
+
+### Decision
+
+1. **Ignored files count as changes**, except in nine folders that neither
+   the build nor the script reads, by name, and the browser engine, which
+   `build.sh` always makes again. `cmd` is told not to look in the current
+   folder.
+2. **The default branch is fetched by its full name**, as the workflows do.
+3. **`BUILD` holds exactly the eight lines the workflow writes**, in its order
+   and in printable characters. `check-release-list.sh` says so, for
+   `release.ps1` before it prints or reads it, and for `reproduce.yml`.
+4. **Every line of the release jobs that can bring something in is written
+   down** in `check-release-workflows.mjs`, and another one fails it, whatever
+   it is called.
+5. **A release names itself.** The number is written into the lines of
+   `install.md` and `verify.md` by the pull request before the release, and
+   `check-release-tag.sh` refuses a release whose own pages name another, or
+   none. A candidate may stand on any.
+
+### Rejected alternatives
+
+- **Print the lines with the number in the release's notes.** GitHub lets
+  notes be edited after a release is published, without a signature, a review
+  or a trace. The pages in the repository change only by a signed commit that
+  passed its checks, and the lines carry the key a person trusts.
+- **Build in a fresh copy of the tag instead of the checkout.** Nothing
+  ignored would lie there, but `release.ps1` itself runs from the checkout,
+  and two folders are two things to look at when a build differs.
+
+### Verified by
+
+`scripts/test-release-script.sh`, run on Windows with eleven versions of
+`release.ps1`, each bent in one place; `scripts/test-release-list.sh` and
+`scripts/test-release-tag.sh`, with five of each check; and
+`scripts/check-release-workflows.mjs`, with seven of the workflows and the
+script: all fail. CI runs all four, and skips what needs Windows, as the
+first one says.

@@ -184,11 +184,15 @@ signature against `.allowed_signers`. The signing key is never in GitHub.
 Nothing is built, signed or called reproduced for a tag that
 `scripts/check-release-tag.sh` refuses: its name is `vX.Y.Z` or
 `vX.Y.Z-rcN`, it is annotated and carries that same name, it is signed by a
-key in the default branch's `.github/commit-signers`, and its commit is on
-the default branch. `build-release.yml` and `reproduce.yml` run the default
-branch's copy of it, never the tag's own, in a job of its own that holds no
-token; their other jobs wait for it, read nothing of the default branch,
-and build or reproduce only the commit it checked.
+key in the default branch's `.github/commit-signers`, its commit is on the
+default branch, and a release, not a candidate, is the one its own install and
+verify lines name (ADR 0115). `build-release.yml` and `reproduce.yml` run the
+default branch's copy of it, never the tag's own, in a job of its own that
+holds no token; their other jobs wait for it, run nothing of the default branch, and
+build or reproduce only the commit it checked. Every line in which they reach
+outside is written down in `scripts/check-release-workflows.mjs`; one of them
+reads the default branch's `.allowed_signers`, as data, to say whether the tag
+trusts the same release keys.
 `release.ps1` runs the tag's own copy, with the default branch's signers and
 history read as data: nothing the default branch holds runs on the machine
 that holds the key. Every workflow refuses a tag holding any character a tag
@@ -197,11 +201,15 @@ first line. `scripts/check-release-list.sh` requires `SHA256SUMS` to say
 exactly what the release holds: every line in sha256sum's own form, nothing
 listed twice, the release's own files named, every other name carrying its
 version, nothing in the folder off the list, every file there with its hash.
-`release.ps1` runs it on the draft, and `reproduce.yml` on the published
-release. `release.ps1` needs the tag checked out with nothing changed or
-added, asks git again before the rebuild, takes the build script only from
-the tag, always rebuilds and compares, and stops if
-`.allowed_signers` is missing. Nobody can move or delete a `v*` tag, only an
+It also requires `BUILD`, which nothing rebuilds, to be the eight lines the
+workflow writes, in printable characters.
+`release.ps1` runs it on the draft before it prints or reads any of it, and
+`reproduce.yml` on the published release. `release.ps1` needs the tag checked
+out with nothing changed or added, ignored files the build could read
+included, and asks git again before the rebuild. It takes no program named
+`git` or `ssh-keygen` from the checkout and the build script only from the
+tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
+Nobody can move or delete a `v*` tag, only an
 administrator can create one, and a published release cannot change
 (repository settings).
 CI refuses a second copy of the build command. The browser engine and its
@@ -301,7 +309,7 @@ it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
 `scripts/test-release-list.sh`, `scripts/test-release-script.sh`
 and `scripts/check-release-workflows.mjs`.
 
-## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114)
+## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114, ADR 0115)
 
 `POST /api/watch/add` needs a signed-in session, the exact Origin and the
 page header, and takes only a target, read as Website check reads one; an
@@ -358,7 +366,7 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
 
-## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102, ADR 0114)
+## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102, ADR 0114, ADR 0115)
 
 `rootwelld serve` checks a minute after it starts and every hour, and sends
 an alert 30, 14 and 7 days before a saved certificate ends and on the day it

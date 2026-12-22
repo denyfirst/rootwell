@@ -8,7 +8,9 @@
 #   - its signature verifies against .github/commit-signers as the default
 #     branch has it, the keys every commit on that branch is checked against;
 #   - its commit is in the default branch's history, so a release is cut
-#     from what was reviewed and merged, never from a side branch.
+#     from what was reviewed and merged, never from a side branch;
+#   - a release, not a candidate, is the one its own install and verify lines
+#     name, so what a person pastes from its pages is this release.
 #
 #   sh scripts/check-release-tag.sh TAG MAIN
 #
@@ -68,6 +70,19 @@ good=$(grep '^Good "git" signature for ' "${work}/out" || true)
 commit=$(git rev-parse "${ref}^{commit}")
 git merge-base --is-ancestor "${commit}" "${main}" ||
 	refuse "${tag} is on ${commit}, which is not in ${main}'s history: a release is cut from the default branch"
+
+# Pasted as they stand: a page that still names another release, or none,
+# would hand a person an older one or nothing.
+case "${tag}" in
+*-rc*) ;;
+*)
+	for page in docs/install.md docs/verify.md; do
+		lines=$(git show "${commit}:${page}" 2>/dev/null | tr -d '\r' | sed -n 's/^V=//p' | LC_ALL=C sort -u)
+		[ "${lines}" = "${tag}" ] ||
+			refuse "${tag}'s own ${page} does not set V=${tag} in its lines, and nothing else"
+	done
+	;;
+esac
 
 printf 'release tag %s: annotated, named %s, on %s, which %s holds\n  %s\n' \
 	"${tag}" "${tag}" "${commit}" "${main}" "${good}"

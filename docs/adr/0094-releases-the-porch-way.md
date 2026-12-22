@@ -7,6 +7,9 @@ PRODUCT-PLAN section 7. The owner asked for Rootwell's releases to be made
 exactly as Porch's are, signed with the same Denyfirst release key, as
 Keybash's will be. The install on a clean host, the other half of Phase 3e,
 follows on this.
+Amended on 22 December 2026 by
+[ADR 0115](0115-what-the-second-re-review-changed.md): the number in the
+install and verify lines is written before the release, not by the reader.
 
 ## Context
 

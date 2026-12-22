@@ -66,12 +66,36 @@ signed() { # $1 key, $2 tag, [$3 commit]
 	git -c user.signingkey="${tmp}/$1" tag -s -m "$2" "$2" "${3:-HEAD}"
 }
 
+pages() { # $1 the release install.md's two blocks name, $2 the one verify.md names
+	mkdir -p docs
+	printf 'Paste:\nV=%s\nand:\nV=%s\n' "$1" "${3-$1}" >docs/install.md
+	printf 'V=%s\n' "$2" >docs/verify.md
+	git add docs
+}
+
 commit 'before any signers'
 before=$(git rev-parse HEAD)
 signers maintainer
+pages v1.0.0 v1.0.0
 commit 'the maintainer signs'
 signed maintainer v1.0.0
 signed maintainer v1.0.1-rc1
+# Releases whose pages name another one, in one place or in none.
+pages v1.1.0 v1.0.0
+commit 'verify.md still names the release before'
+signed maintainer v1.1.0
+pages v1.1.1 v1.1.1 v1.1.0
+commit "install.md's second block still names the release before"
+signed maintainer v1.1.1
+pages vX.Y.Z v1.1.2
+commit 'install.md names no release yet'
+signed maintainer v1.1.2
+git rm -q docs/install.md
+commit 'no install.md'
+signed maintainer v1.1.3
+pages v1.1.4 v1.1.4
+commit 'the pages name the next release'
+signed maintainer v1.1.4
 git tag v1.0.2
 git tag -a -m 'not signed' v1.0.3
 signed stranger v1.0.4
@@ -124,6 +148,11 @@ refused() { # $1 tag, $2 what, $3 the reason it has to give, [$4 main]
 
 passes v1.0.0
 passes v1.0.1-rc1
+passes v1.1.4
+refused v1.1.0 'a release its verify page does not name' "v1.1.0's own docs/verify.md does not set V=v1.1.0"
+refused v1.1.1 'a release one of its install blocks does not name' "v1.1.1's own docs/install.md does not set V=v1.1.1"
+refused v1.1.2 'a release whose install page names none' "v1.1.2's own docs/install.md does not set V=v1.1.2"
+refused v1.1.3 'a release without an install page' "v1.1.3's own docs/install.md does not set V=v1.1.3"
 refused v1.0.2 'a lightweight tag' 'not an annotated tag'
 refused v1.0.3 'an annotated tag nobody signed' 'not signed by a key in'
 refused v1.0.4 'a tag signed by a key nobody trusts' 'not signed by a key in'
