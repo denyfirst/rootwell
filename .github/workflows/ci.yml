@@ -293,6 +293,12 @@ jobs:
         shell: bash
         run: sh scripts/test-release-script.sh
 
+      # The block of docs/releasing.md that makes a release public, pasted line
+      # by line as the maintainer does.
+      - name: The publish block publishes only what was signed
+        shell: bash
+        run: sh scripts/test-publish-block.sh
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04

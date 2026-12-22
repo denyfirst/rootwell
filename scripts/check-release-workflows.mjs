@@ -19,7 +19,7 @@
 //     does not show cannot point the build at other copies of its modules;
 //   - one build of a tag runs at a time, and none that has begun is cancelled;
 //   - what CI builds on Windows is compared with what it builds on Linux, and
-//     release.ps1 is run there to its signature (ADR 0116).
+//     release.ps1 and the publish block are run there (ADR 0116).
 //
 //   node scripts/check-release-workflows.mjs
 //
@@ -157,7 +157,7 @@ for (const [name, needs] of [
     '          LINUX: ${{ needs.build-command.outputs.sums }}',
     'have="$(printf \'%s\\n\' "${sums}" | sha256sum | cut -d\' \' -f1)"',
     'if [ -z "${LINUX}" ] || [ "${have}" != "${LINUX}" ]; then', '            exit 1',
-    '        run: sh scripts/test-release-script.sh']],
+    '        run: sh scripts/test-release-script.sh', '        run: sh scripts/test-publish-block.sh']],
 ]) {
   const text = code(ci.get(name) ?? []);
   for (const need of [...hashed, ...needs].filter((need) => !text.includes(need))) {

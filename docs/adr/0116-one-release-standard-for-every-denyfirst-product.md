@@ -20,7 +20,7 @@ signed, and a release is published and reproduced already held. These did not:
   tampering.
 - **Nothing in CI built or signed on Windows,** where the maintainer does
   both. `scripts/test-release-script.sh` skipped the rebuild and the signature
-  everywhere but there.
+  everywhere but there, and nothing ran the block that makes a release public.
 - **Two builds of one tag could run at once,** one from the push and one
   started by hand, and replace each other's draft half way.
 - **A dropped download was not tried again.** The install lines printed `STOP`
@@ -38,7 +38,9 @@ signed, and a release is published and reproduced already held. These did not:
    `go.mod` names, whatever is on PATH.
 2. **A CI job on Windows builds the release and compares it with the one built
    on Linux,** then runs `release.ps1` to its signature in Windows PowerShell,
-   with throwaway keys. Only the hash of the list of hashes crosses from one
+   with throwaway keys, and the publish block of `docs/releasing.md` line by
+   line, as it is pasted, against a stand-in for `gh`. Only the hash of the list
+   of hashes crosses from one
    job to the other.
 3. **One build of a tag at a time.** The second waits. None that has begun is
    cancelled: it could stop between deleting a draft and staging the next.
@@ -70,7 +72,9 @@ signed, and a release is published and reproduced already held. These did not:
 `scripts/test-reproducible-build.sh`, whose second build has such settings;
 `scripts/install-lines-test.sh`, with a connection that drops for every file,
 and twice for one; `scripts/test-release-script.sh`;
+`scripts/test-publish-block.sh`, as Porch has one;
 `scripts/check-release-workflows.mjs`; and the CI job "The same release bytes on
 Windows, and a release script that signs". Each setting of `build.sh`, left to
-the machine, changes the bytes or stops the build, and thirteen bent versions
-of the lines, the workflows and `release.ps1` all fail a test.
+the machine, changes the bytes or stops the build, and twenty-one bent versions
+of the lines, the workflows, `release.ps1` and the publish block all fail a
+test.

@@ -282,6 +282,10 @@ Remove-Item NOTES.md
 The signature comes from the directory named for the tag, which only
 `release.ps1` writes, so a signature made for another tag cannot be uploaded.
 
+CI pastes the block into Windows PowerShell line by line, against a stand-in
+for `gh` and a draft in every state it can be in
+(`scripts/test-publish-block.sh`).
+
 The block is one statement. PowerShell reads it to the last brace before it
 runs any of it, so no step that fails can be followed by the publish, and the
 release is published only once everything downloaded back from it is, by name
