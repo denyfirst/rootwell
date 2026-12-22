@@ -441,6 +441,8 @@
       case "pfx-not-pfx": return "This file is not a PFX Rootwell can read.";
       case "pfx-key-too-large": return "The private key in this PFX is too large. " + keyTooLarge;
       case "pfx-too-much-checking": return "The certificates in this PFX take too long to check together.";
+      case "pfx-certificate-value-limit": return "A certificate in this PFX lists more names than Rootwell reads.";
+      case "pfx-certificate-key-too-large": return "This PFX holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads.";
       default: return "This PFX could not be opened. Try again.";
     }
   }

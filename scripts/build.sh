@@ -9,7 +9,7 @@
 # worth running if a mismatch means something. This is Porch's build script
 # with Rootwell's commands (ADR 0094).
 #
-# The toolchain is not arranged here either: the go directive in go.mod names
+# The toolchain is not installed here either: the go directive in go.mod names
 # the version and Go's own mechanism fetches it. Installing one elsewhere
 # gives a different GOROOT, which -trimpath does not reach.
 #
@@ -25,6 +25,17 @@ out=${2:?usage: build.sh TAG OUTPUT_DIR}
 # checkout, which .gitignore hides from git status, or in any folder above
 # it, would otherwise point the build at other copies of them (ADR 0108).
 export GOWORK=off
+
+# Nor does this machine's own Go have a say, in the environment or kept by
+# `go env -w`. Each of these settings can change the bytes or stop the build:
+# the rebuild before a signature would then differ from the runner's for a
+# reason that looks like tampering (ADR 0116). The toolchain is the one go.mod
+# names, also where the Go on PATH is a newer one.
+export GOENV=off GOFLAGS='' GOEXPERIMENT='' GOFIPS140=off
+export GOAMD64=v1 GOARM64=v8.0 GOWASM=''
+unset GOOS GOARCH
+GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod | tr -d '\r')"
+export GOTOOLCHAIN
 
 mkdir -p "$out"
 
@@ -53,9 +64,9 @@ servers="linux/amd64 linux/arm64"
 # still produce identical bytes and a reproduction still compares like with
 # like.
 #
-# Together they make the output depend on the source, the compiler and the tag
-# and nothing else. Any flag added here has to be added for every caller at
-# once, which is now automatic.
+# Together with the settings above they make the output depend on the source,
+# the compiler and the tag and nothing else. Any flag added here has to be
+# added for every caller at once, which is now automatic.
 stamp="-X github.com/denyfirst/rootwell/internal/version.value=${tag}"
 
 for target in $targets; do

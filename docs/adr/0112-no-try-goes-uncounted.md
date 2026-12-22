@@ -5,7 +5,9 @@
 Accepted on 20 December 2026, for findings RB-N1 to RB-N5 of the re-review of
 18 December. It changes the sign-in limits of
 [ADR 0088](0088-keybash-foundation.md), as the review of 16 December left
-them.
+them. [ADR 0115](0115-what-the-second-re-review-changed.md) lets a setup under
+way outlast every change to its account, and lets known browsers pass a line
+of unknown ones.
 
 ## Context
 

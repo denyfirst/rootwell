@@ -72,11 +72,12 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 		needFresh(w)
 		return
 	}
-	if !g.slot(r) {
+	release, ok := g.slot(r, true)
+	if !ok {
 		http.Error(w, "Another key or password check is running. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	defer g.release()
+	defer release()
 	if r.URL.Path == "/api/certificates/key/check" || r.URL.Path == "/api/certificates/key/save" {
 		g.attachCertificateKey(w, r, s, input)
 		return

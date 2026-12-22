@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"strings"
@@ -141,10 +142,13 @@ func TestExistingKeyCSRFormatsAndEncryptedInput(t *testing.T) {
 			})
 		}
 	}
-	for _, password := range [][]byte{nil, []byte("wrong")} {
-		output, err := FromKey(encrypted, password, params(), "pem")
-		if err != ErrInvalid || len(output.Bytes) != 0 {
-			t.Fatal("unauthenticated key produced CSR")
+	for _, refused := range []struct {
+		password []byte
+		want     error
+	}{{nil, browserprivateconvert.ErrInputPasswordRequired}, {[]byte("wrong"), browserprivateconvert.ErrInputPasswordWrong}} {
+		output, err := FromKey(encrypted, refused.password, params(), "pem")
+		if !errors.Is(err, refused.want) || len(output.Bytes) != 0 || len(output.CSR) != 0 {
+			t.Fatalf("unauthenticated key: %v, want %v", err, refused.want)
 		}
 	}
 	if output, err := FromKey(plain, []byte(syntheticPassword), params(), "pem"); err != ErrInvalid || len(output.Bytes) != 0 {

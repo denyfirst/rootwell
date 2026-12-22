@@ -125,7 +125,7 @@ func watchMessage(c watchstore.Change, link func(string) string) (string, string
 		}
 		b.WriteString(".")
 		if before := dayOf(c.PreviousEnd); before != "" {
-			b.WriteString(" The one it served before ended " + before + ".")
+			b.WriteString(" The one it served before was valid until " + before + ".")
 		}
 		b.WriteString("\n")
 		switch len(c.Problems) {

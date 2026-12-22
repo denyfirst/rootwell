@@ -6,6 +6,11 @@ Accepted on 19 December 2026, for findings RE-B3, RE-B4 and RE-B5 of the
 fresh re-review of the fixes made for the independent review of 16 December.
 It amends the install script of [ADR 0094](0094-releases-the-porch-way.md)
 and [ADR 0104](0104-install-keeps-secrets-on-the-terminal-and-one-upgrade-copy.md).
+[ADR 0115](0115-what-the-second-re-review-changed.md) amends points 1, 2, 5 and
+7: a directory counts only in its shortest form, each service has exactly its
+directories and the release's image, also once Docker is installed where it was
+missing, the image says which release it is, and the check of the compose files
+knows the directories.
 
 ## Context
 

@@ -255,13 +255,18 @@ func stillSignedIn(s session, revision uint64) session {
 	return session{stage: stageReady, name: s.name, revision: revision, created: s.created, fresh: s.fresh}
 }
 
-// endAccount ends every session of an account: its password, phone or
-// recovery codes changed.
-func (g *gate) endAccount(name string) {
+// endOthers ends an account's sessions once how it signs in changed, at
+// revision: all but keep, the session that changed it, and any that began
+// after the change.
+//
+// A setup under way stays. It rests on its setup code alone, which is checked
+// again and spent when it finishes, and it is the way back when someone else
+// holds the account: nothing they change there may end it.
+func (g *gate) endOthers(name string, revision uint64, keep [32]byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for id, s := range g.sessions {
-		if s.name == name {
+		if s.name == name && id != keep && s.stage != stageSetup && s.revision < revision {
 			delete(g.sessions, id)
 		}
 	}
@@ -295,6 +300,9 @@ type failures struct {
 	count int
 	last  time.Time
 	until time.Time
+	// tries numbers the tries counted here, so that one given back knows
+	// whether a later one followed it.
+	tries uint64
 }
 
 // limitKind is the table a key is counted in.
@@ -356,16 +364,18 @@ func sourceLimit(r *http.Request) limitKey {
 	return limitKey{key: "source:" + addr.String(), allowed: sourceFailures}
 }
 
-// attempt is one try that was counted: when, and where. The zero attempt was
+// attempt is one try that was counted, and where. The zero attempt was
 // counted nowhere.
 type attempt struct {
-	at     time.Time
 	counts []counted
 }
 
 type counted struct {
 	limitKey
 	in *failures
+	// try is its number there, and before when the last one before it was.
+	try    uint64
+	before time.Time
 }
 
 // forgotten says whether f's failures no longer count: its last was an hour
@@ -391,7 +401,7 @@ func (g *gate) waitLocked(now time.Time, keys []limitKey) time.Duration {
 
 // countLocked counts one failure against each key.
 func (g *gate) countLocked(now time.Time, keys []limitKey) attempt {
-	a := attempt{at: now}
+	var a attempt
 	for _, k := range keys {
 		t := &g.limits[k.kind]
 		f, ok := t.counts[k.key]
@@ -413,12 +423,14 @@ func (g *gate) countLocked(now time.Time, keys []limitKey) attempt {
 		if forgotten(now, f) {
 			f.count = 0
 		}
+		c := counted{limitKey: k, in: f, try: f.tries + 1, before: f.last}
 		f.count++
+		f.tries++
 		f.last = now
 		if f.count >= k.allowed {
 			f.until = now.Add(min(maxWait, time.Minute<<min(f.count-k.allowed, 4)))
 		}
-		a.counts = append(a.counts, counted{k, f})
+		a.counts = append(a.counts, c)
 	}
 	return a
 }
@@ -464,8 +476,10 @@ func (g *gate) tryCode(id [32]byte, keys ...limitKey) (a attempt, wait time.Dura
 }
 
 // refund gives back a counted attempt, once it succeeded or failed for a
-// reason that was not the person's guess. The wait it started ends with it;
-// one that a later failure started stays while the failures left call for it.
+// reason that was not the person's guess. The wait it started ends with it,
+// and so does the hour it began; those that a later try started stay while the
+// failures left call for them. Of two tries under way at once, the earlier
+// given back first, its hour stays: longer than it had to be, never shorter.
 func (g *gate) refund(a attempt) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -473,8 +487,12 @@ func (g *gate) refund(a attempt) {
 		// The count may have left its table meanwhile. Then this changes
 		// nothing, and whatever counts the key now keeps its own.
 		c.in.count = max(0, c.in.count-1)
-		if c.in.count < c.allowed || c.in.last.Equal(a.at) {
+		last := c.in.tries == c.try
+		if c.in.count < c.allowed || last {
 			c.in.until = time.Time{}
+		}
+		if last {
+			c.in.tries, c.in.last = c.try-1, c.before
 		}
 		if t := &g.limits[c.kind]; c.in.count == 0 && t.counts[c.key] == c.in {
 			delete(t.counts, c.key)

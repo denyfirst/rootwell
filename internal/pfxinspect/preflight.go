@@ -30,7 +30,11 @@ const (
 	// The most one key may take, encrypted. An RSA key of 8,192 bits, the
 	// largest Rootwell reads, takes under 5 KiB. The decoder calculates with
 	// the key as it reads it, so a longer one is refused before the password
-	// is tried; what fits costs it a fraction of a second.
+	// is tried. A key a tool wrote costs it a fraction of a second. One made
+	// for it, without its CRT values and with a factor that fills the bag,
+	// costs far more, as a key hidden in the encrypted safe does: that is
+	// accepted, for a PFX is opened only where a deadline ends it (ADR 0113,
+	// ADR 0115).
 	maxKeyBytes = 8 << 10
 	// One key and at most 16 certificates, as in Inspect.
 	maxBags       = 17

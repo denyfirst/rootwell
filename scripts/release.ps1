@@ -15,8 +15,9 @@
 
     Splitting it means two separate parties are involved: a workflow that
     builds but cannot sign, and this machine, which signs but does not build.
-    Compromising either alone yields nothing, and the build is visible to
-    everyone while it happens.
+    Whoever takes over the workflow gets nothing signed. This machine is worth
+    more, since both keys are used on it: whoever takes it over could sign,
+    but not in secret, because reproduce.yml rebuilds every release in public.
 
     Before it signs, it checks the tag (signed by a key in the default
     branch's .github/commit-signers, on the default branch, named as it was
@@ -154,13 +155,28 @@ try {
     # build compiles a file nobody committed as readily as one somebody did
     # (re-review of 18 December 2026). Asked again just before the rebuild,
     # after every check has run from this checkout.
+    #
+    # Files git ignores count too: rootwelld embeds whole folders of pages,
+    # an ignored log in one of them included, and an ignored git.exe could be
+    # run in git's place (re-review of 22 December 2026). The folders below are
+    # the ones the build and this script write or never read. Go passes over a
+    # folder whose name begins with a dot, and nothing else reads one but
+    # .github. build.sh makes the two engine files again and drops the ones
+    # that lie there.
+    $ignoredAndUnread = '^!! (dist|dist-local|bin|scratch|tmp|local|\.(?!github/)[A-Za-z0-9_-]+)/|^!! web/workbench/(rootwell\.wasm|wasm_exec\.js)$'
     function Assert-TagCheckout([string]$when) {
-        $changes = @(git status --porcelain --untracked-files=all)
+        $changes = @(git status --porcelain --untracked-files=all --ignored=matching)
         if ($LASTEXITCODE -ne 0) { throw "git status could not read the checkout $($when). Nothing was signed." }
+        $changes = @($changes | Where-Object { $_ -cnotmatch $ignoredAndUnread })
         if ($changes.Count -gt 0) {
-            throw "The checkout of $Tag has changes $($when):`n  $($changes -join "`n  ")`nThe checks and the build this script runs are read from it, so it has to hold the tag and nothing else. Nothing was signed."
+            throw "The checkout of $Tag has changes $($when):`n  $($changes -join "`n  ")`nThe checks and the build this script runs are read from it, so it has to hold the tag and nothing else. A line with !! is a file git ignores and the build may not: move it or delete it. Nothing was signed."
         }
     }
+
+    # cmd, used below for its redirection, looks for a program in the current
+    # folder before it looks on PATH, and the current folder is the checkout.
+    $env:NoDefaultCurrentDirectoryInExePath = '1'
+
     $head = (git rev-parse HEAD).Trim()
     if ($head -ne $tagged) {
         throw "HEAD is $head but $Tag points at $tagged. Check out the tag first:`n  git checkout $Tag`nNothing was signed."
@@ -218,7 +234,10 @@ Nothing was signed.
     # data. The release workflows still run the default branch's copy, in a
     # job of its own that holds no token and hands the build only its answer.
     Write-Host "Checking the tag" -ForegroundColor Cyan
-    git fetch --quiet --no-tags origin main
+    # By its full name, as the workflows do. "main" alone would fetch a tag
+    # of that name if the server had one, leave origin/main where it was, and
+    # check against signers the default branch no longer trusts.
+    git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
     if ($LASTEXITCODE -ne 0) { throw "Could not fetch the default branch to check $Tag against. Nothing was signed." }
     & $bash.Source scripts/check-release-tag.sh $Tag refs/remotes/origin/main
     if ($LASTEXITCODE -ne 0) { throw "$Tag is not a tag this script signs for, as said above. Nothing was signed." }
@@ -271,8 +290,20 @@ Nothing was signed.
     # ── Check what is about to be signed ───────────────────────────────────
     #
     # A signature over a file nobody read is a signature over whatever was in
-    # it. The commit is checked against the tag, and every listed file has to
-    # be present with the hash the list claims.
+    # it.
+    #
+    # The list first, line by line, as sha256sum writes it, against every file
+    # in the draft: nothing skipped or trimmed, nothing listed twice, nothing
+    # in the draft off the list, every file there with its hash, and the
+    # release's own files named. The loop this replaces skipped lines it could
+    # not read and trimmed names, so it would have signed a list that left
+    # install.sh out (review of 16 December 2026). It also holds BUILD, which
+    # nothing rebuilds, to the eight lines the workflow writes, for this tag:
+    # it is printed here and read by field only after that. reproduce.yml runs
+    # the same script.
+    Write-Host "`nChecking the list against the draft's files" -ForegroundColor Cyan
+    & $bash.Source scripts/check-release-list.sh "dist/$Tag" $Tag
+    if ($LASTEXITCODE -ne 0) { throw "The draft's list does not say exactly what the draft holds, as said above. Nothing was signed." }
 
     Write-Host "`nBuild record" -ForegroundColor Cyan
     Get-Content $buildInfo | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
@@ -292,12 +323,7 @@ Nothing was signed.
 
     $recordedCommit = Read-BuildField 'commit'
     if ($recordedCommit -ne $tagged) {
-        throw "The build records commit $recordedCommit but $Tag points at $tagged."
-    }
-
-    $recordedTag = Read-BuildField 'tag'
-    if ($recordedTag -ne $Tag) {
-        throw "The build records tag $recordedTag rather than $Tag."
+        throw "The build records commit $recordedCommit but $Tag points at $tagged. Nothing was signed."
     }
 
     # ── The procedure, not only the source ─────────────────────────────────
@@ -345,21 +371,11 @@ The release was not built by $Tag's own scripts/build.sh.
   the tag's script:  $(if ($tagScript) { $tagScript } else { 'absent' })
 
 scripts/build.sh decides the build flags and therefore the bytes, so a
-procedure other than the tag's is a binary nobody can account for. Nothing
-was signed.
+procedure other than the tag's is a binary nobody can account for.
+Nothing was signed.
 "@
     }
     Write-Host "  build script matches the tag's" -ForegroundColor DarkGray
-
-    # Line by line, as sha256sum writes it, against every file in the draft:
-    # nothing skipped or trimmed, nothing listed twice, nothing in the draft
-    # off the list, every file there with its hash, and the release's own
-    # files named. The loop this replaces skipped lines it could not read and
-    # trimmed names, so it would have signed a list that left install.sh out
-    # (review of 16 December 2026). reproduce.yml runs the same script.
-    Write-Host "`nChecking the list against the draft's files" -ForegroundColor Cyan
-    & $bash.Source scripts/check-release-list.sh "dist/$Tag" $Tag
-    if ($LASTEXITCODE -ne 0) { throw "The draft's list does not say exactly what the draft holds, as said above. Nothing was signed." }
 
     # ── Rebuild and compare, always ────────────────────────────────────────
     #

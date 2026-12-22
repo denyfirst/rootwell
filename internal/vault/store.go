@@ -56,10 +56,13 @@ const rewriteName = dbName + ".compact"
 // of the file. The store rewrites the file with its live records only when a
 // write removed or replaced one, on every open, and on Close (ADR 0103).
 type Store struct {
-	mu       sync.RWMutex
-	closed   bool
-	root     *os.Root
-	db       *bolt.DB
+	mu     sync.RWMutex
+	closed bool
+	root   *os.Root
+	db     *bolt.DB
+	// sound says db's file is as bbolt writes one, so that bbolt may write
+	// into it. One that is not is rewritten before the vault is used.
+	sound    bool
 	instance string
 	wrap     cipher.AEAD
 	indexKey []byte
@@ -73,6 +76,8 @@ type Store struct {
 	owed atomic.Bool
 	// syncDir makes a rename in the vault's directory last a power cut.
 	syncDir func(*os.Root) error
+	// checkFile is checkStructure: whether a file is whole, and sound.
+	checkFile func(io.ReaderAt, int64) (bool, error)
 }
 
 type storeMeta struct {
@@ -119,7 +124,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	if err != nil {
 		return nil, ErrRefused
 	}
-	s := &Store{root: root, syncDir: syncRoot}
+	s := &Store{root: root, syncDir: syncRoot, checkFile: checkStructure}
 	var stored storeMeta
 	ok := false
 	defer func() {
@@ -137,7 +142,7 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 	case !create && (statErr != nil || !before.Mode().IsRegular()):
 		return nil, ErrRefused
 	}
-	if s.db, err = s.openFile(dbName, before, create); errors.Is(err, ErrDamaged) {
+	if s.db, s.sound, err = s.openFile(dbName, before, create); errors.Is(err, ErrDamaged) {
 		return nil, ErrDamaged
 	} else if err != nil {
 		return nil, ErrRefused
@@ -185,13 +190,16 @@ func open(dir string, key []byte, create bool) (*Store, error) {
 		s.sweep()
 		s.mu.Lock()
 		_ = s.rewrite()
-		closed := s.closed
+		closed, sound := s.closed, s.sound
 		s.mu.Unlock()
 		if closed {
 			// Only where the vault is closed to be rewritten: it did not open
 			// again, and the store has already let go of it.
 			ok = true
 			return nil, ErrRefused
+		}
+		if !sound {
+			return nil, ErrNotRewritten
 		}
 	}
 	ok = true
@@ -203,9 +211,9 @@ const lockWait = time.Second
 
 // openFile opens the bbolt file name in the vault's directory. The root keeps
 // it inside the pinned directory. bbolt gets the file only once admit let it
-// in.
-func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB, error) {
-	return bolt.Open(name, 0o600, &bolt.Options{Timeout: lockWait, MaxSize: 512 << 20,
+// in, and admit says whether it is sound.
+func (s *Store) openFile(name string, before os.FileInfo, create bool) (db *bolt.DB, sound bool, err error) {
+	db, err = bolt.Open(name, 0o600, &bolt.Options{Timeout: lockWait, MaxSize: 512 << 20,
 		OpenFile: func(_ string, flags int, mode os.FileMode) (*os.File, error) {
 			if create {
 				flags |= os.O_EXCL
@@ -216,12 +224,13 @@ func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB
 			if err != nil {
 				return nil, err
 			}
-			if err := s.admit(f, name, before, create); err != nil {
+			if sound, err = s.admit(f, name, before, create); err != nil {
 				_ = f.Close()
 				return nil, err
 			}
 			return f, nil
 		}})
+	return db, sound, err
 }
 
 // admit takes the lock of the file f, opened as name, and only then looks at
@@ -232,22 +241,22 @@ func (s *Store) openFile(name string, before os.FileInfo, create bool) (*bolt.DB
 // every rewrite. One that waited for the lock of the replaced file gets it
 // when that file is let go, and holds a vault nobody else sees any more: it
 // must not read it as the vault, nor put it back over the one in use.
-func (s *Store) admit(f *os.File, name string, before os.FileInfo, create bool) error {
+func (s *Store) admit(f *os.File, name string, before os.FileInfo, create bool) (sound bool, err error) {
 	if lockFile(f, lockWait) != nil {
-		return ErrRefused
+		return false, ErrRefused
 	}
 	now, nowErr := s.root.Lstat(name)
 	actual, actualErr := f.Stat()
 	if nowErr != nil || actualErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, actual) {
-		return ErrRefused
+		return false, ErrRefused
 	}
 	if create {
-		return nil
+		return true, nil
 	}
 	if !os.SameFile(before, actual) {
-		return ErrRefused
+		return false, ErrRefused
 	}
-	return checkStructure(f, actual.Size())
+	return s.checkFile(f, actual.Size())
 }
 
 // verify checks that db is this vault and opens with its key.
@@ -358,8 +367,8 @@ func strictDecode(data []byte, v any, limit int) error {
 
 // Close closes the database; later calls refuse. If a write since the last
 // rewrite freed pages, the file is rewritten first, so a copy of the closed
-// vault holds its live records only; Close reports a rewrite that failed,
-// and the vault is closed either way.
+// vault holds its live records only; Close reports a rewrite that failed as
+// ErrNotRewritten, and the vault is closed either way.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -367,15 +376,16 @@ func (s *Store) Close() error {
 		return nil
 	}
 	var err error
-	if s.left.Load() || s.owed.Load() {
-		err = s.rewrite()
+	if (s.left.Load() || s.owed.Load()) && s.rewrite() != nil {
+		err = ErrNotRewritten
+	}
+	if s.closed {
+		// Only where the vault is closed to be rewritten: it did not open again.
+		return ErrRefused
 	}
 	s.closed = true
-	if closeErr := s.db.Close(); err == nil {
-		err = closeErr
-	}
-	if rootErr := s.root.Close(); err == nil {
-		err = rootErr
+	if closeErr := errors.Join(s.db.Close(), s.root.Close()); closeErr != nil {
+		return closeErr
 	}
 	return err
 }
@@ -849,11 +859,17 @@ func (s *Store) rewrite() error {
 	}
 	before, err := s.root.Lstat(rewriteName)
 	var next *bolt.DB
+	var sound bool
 	if err == nil {
-		next, err = s.openFile(rewriteName, before, false)
+		next, sound, err = s.openFile(rewriteName, before, false)
 	}
 	if err == nil {
-		if err = s.verify(next); err == nil {
+		if err = s.verify(next); err == nil && !sound {
+			// bbolt has just written it, so this does not happen; but the next
+			// write would go into it, and the file it replaces is good.
+			err = ErrRefused
+		}
+		if err == nil {
 			err = s.root.Rename(rewriteName, dbName)
 		}
 		if err != nil {
@@ -866,7 +882,7 @@ func (s *Store) rewrite() error {
 	}
 	syncErr := s.syncDir(s.root)
 	_ = s.db.Close()
-	s.db = next
+	s.db, s.sound = next, sound
 	if syncErr != nil {
 		return ErrRefused
 	}
@@ -883,8 +899,9 @@ func (s *Store) reopenRewritten() error {
 	_ = s.root.Remove(rewriteName)
 	before, err := s.root.Lstat(dbName)
 	var db *bolt.DB
+	var sound bool
 	if err == nil {
-		db, err = s.openFile(dbName, before, false)
+		db, sound, err = s.openFile(dbName, before, false)
 	}
 	if err == nil {
 		if err = s.verify(db); err != nil {
@@ -896,8 +913,8 @@ func (s *Store) reopenRewritten() error {
 		_ = s.root.Close()
 		return ErrRefused
 	}
-	s.db = db
-	if closeErr != nil || renameErr != nil {
+	s.db, s.sound = db, sound
+	if closeErr != nil || renameErr != nil || !sound {
 		return ErrRefused
 	}
 	s.left.Store(false)

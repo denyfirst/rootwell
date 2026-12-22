@@ -8,7 +8,7 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111)
+## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111, ADR 0115)
 
 After a write that deletes a record or replaces one, the vault rewrites
 `rootwell.db` with its live records only before the write returns: it
@@ -36,8 +36,14 @@ file it locked: one that waited through a rewrite is refused, and never puts
 the old vault back over the one in use. With the lock held, and before bbolt
 reads the file, it also checks that the file is whole. A file that was cut
 short, overwritten in part or never a vault is refused as damaged, never a
-crash, and left as it was with nothing beside it. Every command that opens
-the vault then says that `rootwell.db` is damaged, not that the key is wrong.
+crash, and left as it was with nothing beside it; so is one whose records or
+keys share their bytes, which would fill the disk as they are copied out. Every
+command that opens the vault then says that `rootwell.db` is damaged, not that
+the key is wrong. A file that can be read but is not as bbolt writes one is
+never written into: the open writes it anew, or, where that fails, does not
+open it, changes nothing and says to make room on the disk. Where only the
+rewrite as the vault closes fails, the offline commands finish what they do
+and say so.
 
 `rootwelld serve` ends normally on SIGTERM and on an interrupt: it takes no
 new connection, lets requests under way finish for up to five seconds,
@@ -50,12 +56,18 @@ still hold the key.
 Guarded by `TestWhatAWriteRemovesLeavesTheVaultFileAtOnce`,
 `TestARoutineWriteWaitsForCloseOrTheNextOpen`,
 `TestARewriteThatCouldNotBeMadeIsTriedAgain`,
+`TestACopyThatIsNotSoundIsNotPutInPlace`,
 `TestWhatAKilledRewriteOrBackupLeftGoesAtTheNextOpen`,
 `TestReadersAndWritersGoOnWhileTheFileIsRewritten`,
 `TestLinuxARewriteKeepsTheVaultLockedAndPrivate`,
 `TestLinuxAnOpenWaitingThroughARewriteIsRefused`,
 `TestLinuxAnOpenWaitingForAClosingVaultGoesOn`,
 `TestLinuxTheVaultAndBboltHoldOneLock`,
+`TestEachRuleOfTheStructureCheckStandsAlone`,
+`TestIntoWhatIsSoundBboltWrites`, `TestWhateverBboltWroteIsSound`,
+`TestAnOddFileIsRewrittenOrTheVaultStaysShut`,
+`TestLinuxAFullDiskTakesNothingFromWhatACommandDid`,
+`TestLinuxAFileThatMustBeWrittenAnewIsNamed`,
 `TestLinuxARewriteTheDirectoryDidNotKeepIsMadeAgain`,
 `TestADeleteUnderWayWhenTheVaultClosesLeavesNoRecordBehind`,
 `TestWhatBboltWritesPassesTheStructureCheck`,
@@ -113,16 +125,19 @@ before the rest are decoded.
 An RSA private key is measured before anything calculates with it, and every
 number of it counts, not the modulus alone: a plain key, an encrypted PKCS#8
 key and an old-style key after they are opened. What cannot be measured is
-refused. The key in a PFX is refused before a password is tried when its bag
+refused, and so is a key that leaves out a number, which would have to be
+calculated, or has more than five primes. The key in a PFX is refused before a
+password is tried when its bag
 is longer than 8 KiB. What a certificate or request is made of is counted
 before it is read, at most 16,384 DER elements, and it lists at most 4,096
 names, uses and extensions. The signatures checked among one set of
 certificates may cost at most `signaturecost.Limit`, about two seconds in the
 pages' engine; past it the set is refused and no part of an answer is given.
 The pages and the server name each refusal, and never call a key that is too
-large a wrong password. One cost stays without a limit and is accepted: a
-second key, or a certificate with too many names, hidden inside a PFX's
-encrypted safe, opened only in a page worker stopped at its deadline or in the
+large a wrong password. One cost stays without a limit and is accepted: what a
+PFX's decoder reads by itself, which is a second key or a certificate with too
+many names hidden inside the encrypted safe, or a key without its CRT values.
+A PFX is opened only in a page worker stopped at its deadline or in the
 one-shot command line, never on the server.
 
 Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateIsRead`,
@@ -136,11 +151,13 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `TestTheBundleReaderChecksSignaturesInOnePlace`,
 `TestABundleOfManyElementsIsRefusedBeforeTheyAreRead`,
 `TestEveryNumberOfAnRSAKeyIsMeasured`, `TestNothingUnmeasuredPasses`,
+`TestAKeyWithoutAllItsNumbersOrWithManyPrimesIsRefused`,
 `FuzzWhatCryptoX509ReadsIsMeasured`,
 `TestAKeyTooLargeIsNamedAndNeverCalledAWrongPassword`,
 `TestAKeyTooLargeIsNamed`, `TestAPrivateKeyTooLargeIsNamed`,
-`TestAKeyBagTooLongIsRefusedBeforeThePassword`,
+`TestAKeyBagTooLongIsRefusedBeforeThePassword`, `TestAKeyBagHoldsEightKiB`,
 `TestAKeyJustTooLargeIsNamedAfterThePassword`,
+`TestACertificateTooCostlyInAPFXIsNamed`,
 `TestACheckIsNeverCountedBelowWhatItTook`,
 `TestABudgetStopsAtItsLimitAndStaysStopped`, `TestALargeHonestFileFits`,
 `TestProcessBoundsSignatureWork`, `TestInspectNamesTooMuchChecking`,
@@ -151,10 +168,11 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `FuzzEveryListedValueWasCounted`,
 `TestSplitNamesACertificateWithTooManyValues`,
 `TestLinuxWhatIsTooLargeIsRefusedByName`, `scripts/test-browser-wasm.mjs`,
+`scripts/test-browser-csr.mjs`, `scripts/test-request.mjs`,
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image
@@ -167,11 +185,15 @@ signature against `.allowed_signers`. The signing key is never in GitHub.
 Nothing is built, signed or called reproduced for a tag that
 `scripts/check-release-tag.sh` refuses: its name is `vX.Y.Z` or
 `vX.Y.Z-rcN`, it is annotated and carries that same name, it is signed by a
-key in the default branch's `.github/commit-signers`, and its commit is on
-the default branch. `build-release.yml` and `reproduce.yml` run the default
-branch's copy of it, never the tag's own, in a job of its own that holds no
-token; their other jobs wait for it, read nothing of the default branch,
-and build or reproduce only the commit it checked.
+key in the default branch's `.github/commit-signers`, its commit is on the
+default branch, and a release, not a candidate, is the one its own install and
+verify lines name (ADR 0115). `build-release.yml` and `reproduce.yml` run the
+default branch's copy of it, never the tag's own, in a job of its own that
+holds no token; their other jobs wait for it, run nothing of the default branch, and
+build or reproduce only the commit it checked. Every line in which they reach
+outside is written down in `scripts/check-release-workflows.mjs`; one of them
+reads the default branch's `.allowed_signers`, as data, to say whether the tag
+trusts the same release keys.
 `release.ps1` runs the tag's own copy, with the default branch's signers and
 history read as data: nothing the default branch holds runs on the machine
 that holds the key. Every workflow refuses a tag holding any character a tag
@@ -180,11 +202,15 @@ first line. `scripts/check-release-list.sh` requires `SHA256SUMS` to say
 exactly what the release holds: every line in sha256sum's own form, nothing
 listed twice, the release's own files named, every other name carrying its
 version, nothing in the folder off the list, every file there with its hash.
-`release.ps1` runs it on the draft, and `reproduce.yml` on the published
-release. `release.ps1` needs the tag checked out with nothing changed or
-added, asks git again before the rebuild, takes the build script only from
-the tag, always rebuilds and compares, and stops if
-`.allowed_signers` is missing. Nobody can move or delete a `v*` tag, only an
+It also requires `BUILD`, which nothing rebuilds, to be the eight lines the
+workflow writes, in printable characters.
+`release.ps1` runs it on the draft before it prints or reads any of it, and
+`reproduce.yml` on the published release. `release.ps1` needs the tag checked
+out with nothing changed or added, ignored files the build could read
+included, and asks git again before the rebuild. It takes no program named
+`git` or `ssh-keygen` from the checkout and the build script only from the
+tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
+Nobody can move or delete a `v*` tag, only an
 administrator can create one, and a published release cannot change
 (repository settings).
 CI refuses a second copy of the build command. The browser engine and its
@@ -216,31 +242,54 @@ then the hashes of the files downloaded; otherwise they remove the download
 by its exact names, never a pattern, so root is handed nothing to run in any
 shell: in one where a pattern that matches nothing stops the command, as in
 zsh or bash with failglob, a pattern stopped the removal and left the
-unchecked `install.sh` for the last line. `release.ps1` signs for that namespace and
-no other, and `docs/verify.md` writes out the same key.
+unchecked `install.sh` for the last line. `release.ps1` signs for that
+namespace and no other, and `docs/verify.md` writes out the same key.
 
 `install.sh` changes nothing before its checks pass. It takes
 Docker only from the system's own packages, adds nobody to the `docker`
 group, makes the data, key and backup directories private to the container's
 user, starts only the image the checked compose file names by digest (an
 image file only if it holds that digest, and only where Docker can load it and
-find it by that digest, ADR 0110), copies the vault before an upgrade,
-and refuses an older release on a vault a newer one has opened. A first
+find it by that digest, ADR 0110), and only if that image says itself, in the
+part its digest covers, that it is the release named. It copies the vault
+before an upgrade, and refuses an older release on a vault a newer one has
+opened. `install.sh --back` is the way back: it finds the release the last
+upgrade left and the copy that upgrade made, checks them and the image before
+it stops anything, restores the copy with that release into a new directory,
+and names that directory in `.env` before it puts the older compose file in
+place. It reaches one release: run again, it starts the one it went back to.
+Of the vaults that stay, it prints a line that removes each; such a line names
+the vault file alone, and never the one in use, by the file itself. New files
+are written beside the old ones and put in place by a rename, each on the disk
+before the next and all before a release opens the vault. What was begun is
+written down first, in `/etc/rootwell/last-step`, and never worked out from the
+names of files, so a first install, an upgrade or a way back stopped at any
+step is finished by the same line. Until an upgrade has started its release,
+only its own line and the way back go on; until the older release is in place
+again, only the way back does, and from then on each line says which vault it
+goes on with. One run works at a time, and an upgrade copies the vault only
+while nothing else holds it. A first
 install needs a terminal for its input and its output, so the recovery code
 and the setup link never land in a file; a key directory that is, holds or
 lies in the data or the backup directory, where its links lead, is refused
 (ADR 0104). A start counts only by lines written after it began; a vault
-copy that cannot be made changes nothing else and starts the old release
-again; after an upgrade only its own copy stays, as a plain file named for a
-release, and only images with Rootwell's label that no container uses go;
-run again with the release a server runs, it gives the setup link,
-on a terminal while no account is made. The three directories in
+copy that cannot be made, a copy that cannot be restored or a full
+`/etc/rootwell` changes nothing else and starts the release that ran
+again; after an upgrade only its own copy and the compose file it kept stay
+of those named for a release, and only images with Rootwell's label that no
+container uses go; run again with the release a server runs, it gives the
+setup link, on a terminal while no account is made. The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
-Docker Compose read the same, each once, with nothing after it; any other
-form is refused. Where Docker and an installation are there, Compose's own
-account of the mounts has to agree, so an override cannot put the vault
-elsewhere unseen, and nothing of Rootwell's or Compose's is taken from the
-environment. A key without its vault, a server Rootwell has run on without
+Docker Compose read the same, each once, in its shortest form, with nothing
+after it; any other form is refused, and so is a compose file that Compose
+would take before the release's. Where Docker and an installation are there,
+Compose's own
+account of each service's mounts has to be exactly the directories `.env`
+names, and its image the release's, so an override cannot put the vault
+elsewhere, anything over it, or another image in its place, unseen; where
+Docker was missing, this is asked once it is installed. The command an
+override sets is not checked. Nothing of Rootwell's or
+Compose's is taken from the environment. A key without its vault, a server Rootwell has run on without
 either, and an upgrade from a release nobody wrote down are refused with
 nothing changed. `install.sh` checks copies of the release's files that only
 root can open, and uses those copies; `sh` reads the whole script before it
@@ -268,12 +317,13 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
 `scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
 it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
-`scripts/test-install-settings.sh`, `scripts/test-ssh-rule.sh`,
+`scripts/test-install-settings.sh`, `scripts/test-container-config.mjs`,
+`scripts/test-ssh-rule.sh`,
 `scripts/test-release-tag.sh`,
 `scripts/test-release-list.sh`, `scripts/test-release-script.sh`
 and `scripts/check-release-workflows.mjs`.
 
-## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114)
+## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114, ADR 0115)
 
 `POST /api/watch/add` needs a signed-in session, the exact Origin and the
 page header, and takes only a target, read as Website check reads one; an
@@ -293,11 +343,15 @@ kept, and a name an older version kept is dropped (ADR 0100). What failed
 comes first, then a server whose key was not seen, then the rest. A change is
 told through the alert channels (C117): another certificate than the one last
 told, or a problem not told yet, also on a site that has another one; a
-problem that is gone is told again if it comes back (ADR 0114). It counts as
+problem that is gone is told again if it comes back (ADR 0114). A certificate
+that ends soon, is outside its dates or is weak is told for itself, also when
+another one of the chain was told for the same; a check that got no answer
+forgets no problem, since it saw none (ADR 0115). It counts as
 told only once a channel delivered it, or when none is set up, and then also
 when the vault cannot record it; otherwise the next check that still finds it
 says it again. Trouble with one site's alert keeps no other site from its
-check. The message holds the target, dates and Rootwell's sentences. The
+check, and is named on the daemon's log. The message holds the target, dates
+and Rootwell's sentences. The
 first check after watching tells nothing.
 
 Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`,
@@ -306,8 +360,15 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestNotifySaysWhenNothingArrived`,
 `TestANewProblemIsToldOnASiteThatHasOneAlready`,
 `TestAnOlderToldProblemIsSaidOnceMore`,
+`TestWhatIsToldOfASiteCheckByCheck`,
+`TestAPersonIsToldExactlyWhatTheyDoNotKnow`,
+`TestTheSameProblemOfAnotherCertificateIsTold`,
+`TestAProblemOfOneCertificateNamesIt`,
+`TestLinuxEachCertificateThatEndsSoonIsTold`,
 `TestTheMostImportantProblemOfAWatchedSiteComesFirst`,
 `TestAlertTroubleIsNamed`,
+`TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
+`TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
 `TestLinuxACopiedChainIsToldOnASiteThatEndsSoon`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
@@ -319,14 +380,18 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
 
-## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102, ADR 0114)
+## C117 — Alerts reach only the mail server named, over verified TLS, and Telegram; their secrets are sealed apart and changed only after a fresh code (ADR 0092, ADR 0101, ADR 0102, ADR 0114, ADR 0115)
 
 `rootwelld serve` checks a minute after it starts and every hour, and sends
 an alert 30, 14 and 7 days before a saved certificate ends and on the day it
 ends, once per step and certificate, the nearest step only; a replaced
 certificate gets none. A step counts as sent only when a channel delivered
 it, and then also when the vault cannot record it: it is remembered and
-recorded by a later run, not sent again every hour (ADR 0114). All due
+recorded by a later run, not sent again every hour (ADR 0114), and until then
+every run says so on the daemon's log. The page lists the last 60 sends; a
+try that fails as one before it did takes its line, and so does a test of the
+same channel, so no channel that is down and nobody who tests one pushes other
+lines out (ADR 0115). All due
 certificates go in one message, which names at most ten of them and three
 places for each and counts the rest; text from a certificate loses its
 control, format, line and paragraph separator characters and the `=?` that
@@ -386,6 +451,9 @@ Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
 `TestAMailSubjectIsFoldedAndBounded`,
 `TestANameIsNeverReadAsAnEncodedWord`, `TestEveryRecipientHasItsOwnLine`,
 `TestAnAlertThatArrivedIsNotRepeatedWhenItCannotBeRecorded`,
+`TestTwoAlertsThatCannotBeRecordedAreBothRemembered`,
+`TestTheAlertLogKeepsOneLineForTheSameFailure`,
+`TestWhichLineOfTheLogRepeatsAnother`,
 `TestOneMessageListsABoundedNumberOfCertificates`,
 `TestLinuxTestMessagesAreBoundedADay`,
 `TestLinuxAlertSettingsNeedAFreshCodeAndNeverShowSecrets`,
@@ -754,7 +822,7 @@ Guarded by `TestAFreshCodeGuardsChangesToHowTheAccountSignsIn`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `scripts/test-certificates.mjs` and `scripts/test-rootwelld-auth.mjs`.
 
-## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112)
+## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112, ADR 0115)
 
 A wrong password, phone code, recovery code or passkey answer counts against
 the account name, which allows 5, and against the source address, which
@@ -766,7 +834,10 @@ address or device gets 429 with `Retry-After`, and nothing is checked.
 
 Each try counts as a failure before it is checked, under one lock, and is
 given back when it fails for a reason that is not the guess, such as a busy
-server. A right password stays counted until a code follows it: the password
+server, a full session table, an account that changed meanwhile or a vault
+that cannot be read; the hour it began goes with it. A right code that could not be saved is not a wrong one, in a
+setup or for a new phone either, and the page says what happened. A right
+password stays counted until a code follows it: the password
 step's try then pays for the first code, which goes on without a wait and
 without a second count, and a complete sign-in gives it back. So someone who
 has only the password gets no more tries than someone who guesses it (review
@@ -780,7 +851,8 @@ passkey after the password, also gets the cookie `__Host-rootwell_device`:
 256 random bits, Secure, HttpOnly, SameSite=Strict, path `/`, for 30 days.
 The account keeps only its SHA-256, for at most ten devices, in its sealed
 record. Every complete sign-in replaces the browser's device cookie, and a
-password change or a setup forgets every device. While a request carries a
+password change or a setup forgets every device but the browser that made it,
+which has just shown as much as a sign-in does. While a request carries a
 device cookie the account knows, its failures count against that device
 alone, which allows 5, and not against the name or the address. So guesses at
 the name from anywhere, or failures from the owner's own address (everyone on
@@ -798,7 +870,10 @@ ones end.
 A complete sign-in costs nothing (audit RW-07): it forgets the name's
 failures, and so does a fresh code. Failures are forgotten an hour after the
 last. One password check (Argon2id, 64 MiB) runs at a time; a request waits
-up to five seconds for it, and a busy answer is not a failure.
+up to five seconds for it, and a busy answer is not a failure. Browsers that
+have shown nothing yet queue among themselves first, and only the one in front
+joins the rest. So however many of them come at once, a known device, a
+signed-in session and a right setup code wait for one of them at most.
 
 **Floods.** Addresses, names and known devices are counted in three tables
 of their own, each of at most 4,096 entries, so a flood in one never pushes
@@ -807,8 +882,9 @@ counts that are forgotten anyway. The address table then drops the address
 whose last failure is oldest among those not waiting. The name and device
 tables never drop a count before its hour is up: no flood of other names or
 addresses can start a name's or a device's count again. Every valid name is
-treated alike, whether an account has it or not, so the limits never tell
-which names exist. Only complete sign-ins make known devices, so nobody else
+counted alike, whether an account has it or not. One thing tells them apart: a
+complete sign-in forgets its name's failures, so someone who keeps trying a
+name can see that its owner signed in meanwhile. Only complete sign-ins make known devices, so nobody else
 can fill their table.
 
 No name and no device ever goes uncounted. Those a full table has no room for
@@ -818,8 +894,8 @@ shared count until it is forgotten, so its own is never lower than what was
 tried at it. Only an address goes uncounted, when every address in a full
 table waits: whoever filled it has more addresses than it holds, and the
 names still count. So a flood keeps the owner out only of a browser that
-never signed in, and only while it lasts; a known device, a fresh code, a
-setup code and a restart all still work.
+never signed in, while it lasts and up to an hour after; a known device, a
+fresh code, a setup code and a restart all still work.
 
 Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestAFullNameTableCountsTheRestTogether`,
@@ -832,6 +908,15 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestARightCodeDoesNotReviveAnEndedSession`,
 `TestTheOwnerSignsInAsSoonAsAWaitEnds`,
 `TestAKnownDeviceIsNotLockedOutByOthers`,
+`TestAPasswordChangeKeepsThisBrowserKnown`,
+`TestSomeoneKnownWaitsForOneStrangerAtMost`,
+`TestAFloodOfPasswordChecksHoldsBackNoOneKnown`,
+`TestLinuxAFloodOfPasswordChecksHoldsBackNoCertificateWork`,
+`TestATryTheServerCouldNotCheckIsGivenBack`,
+`TestASignInTheAccountChangedUnderLeavesNoCounts`,
+`TestATryGivenBackDoesNotBeginTheHourAgain`,
+`TestACodeThatCouldNotBeSavedIsNotAWrongOne`,
+`TestAPasswordChangeLeavesNoCounts`,
 `TestWrongSetupCodesHoldNobodyBack`,
 `TestFiveWrongNewPhoneCodesEndTheSession`,
 `TestDevicesAreKnownForAWhileAndForgottenWithThePassword`,
@@ -842,7 +927,7 @@ Guarded by `TestOnlyFailuresCountPerNameAndPerSource`,
 `TestNothingHoldsBackASetupOrAFreshCode` and
 `scripts/test-rootwelld-auth.mjs`.
 
-## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088)
+## C109 — Sign-in takes a password and a one-time code, and sessions stay short and in memory (ADR 0088, ADR 0115)
 
 Sign-in has two steps: the name and password, then, within five minutes, a
 six-digit phone code (RFC 6238: SHA-1, 30 seconds, one step of drift either
@@ -879,8 +964,11 @@ stop at the password too few to push out one that waits for its code.
 Sign-out ends only its own session. A password change ends every session of
 the account, this one too. Moving to a new phone, making new recovery codes,
 adding or removing a passkey, or using a setup code for an existing account
-ends every other session and gives this one a new token. The cookie travels
-only over HTTPS (C112).
+ends every other session and gives this one a new token. A setup under way is
+the one exception: it rests on its setup code alone and is the way back when
+someone else holds the account, so nothing they change there ends it. A
+session that a setup ended is not brought back by a change that was being
+answered meanwhile. The cookie travels only over HTTPS (C112).
 
 Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestCodesMatchRFC6238AndAreNeverAcceptedTwice`,
@@ -890,6 +978,8 @@ Guarded by `TestSignInTakesThePasswordThenACode`,
 `TestTheSessionTableIsBoundedWithoutEndingOtherAccounts`,
 `TestSignInsThatStopAtThePasswordEndNoSignedInSession`,
 `TestASetupFindsRoomAmongSignedInSessions`,
+`TestNothingChangedInTheAccountEndsASetup`,
+`TestAChangeDoesNotBringBackASessionASetupEnded`,
 `TestAChangeKeepsTheEightHoursFromTheSignIn`,
 `TestAPasswordChangeEndsEverySession`,
 `TestANewPhoneKeepsThisSessionAndEndsTheOthers`,
@@ -1333,7 +1423,9 @@ or SEC1 private key. Private-key files are bounded to 64 KiB, every number of
 an RSA key is measured before it is used (C120), encrypted/unsupported/malformed/mixed/trailing objects and extra DER
 fields fail closed, and input paths or bytes never appear in output. Only
 canonical public-key
-material is compared; result models contain no private values. Clearing a
+material is compared; result models contain no private values. An RSA key of
+more than two primes must also sign once before it counts as a match, because
+Go does not compare its primes with its modulus (ADR 0115). Clearing a
 parsed key zeroes every word of its exported values, the ECDSA scalar
 included; it is best effort, so the browser parses keys only in one-shot
 workers (ADR 0106). A mismatch is
@@ -1342,6 +1434,8 @@ The command states that trust and algorithm policy were not evaluated and that
 the network is disabled.
 
 Guarded by `TestMatchSupportedPrivateKeyEncodings`,
+`TestAMadeUpKeyOfThreePrimesDoesNotMatch`, `TestAPFXWithAMadeUpKeyIsRefused`,
+`TestWhatComesOutOfALockedKeyIsCleared`,
 `TestMatchReportsMismatchAsVerdict`,
 `TestMatchRejectsUnsafePrivateKeyInputs`,
 `TestMatchRejectsInvalidCertificateWithoutParsingKey`,
@@ -2362,10 +2456,14 @@ Guarded by `TestComparisonTracksAllNamesKeyAndDatesWithoutTrust`,
 Since 24 November 2026 the sign-in, setup and Account pages share one client
 (`auth.js`). Each request is JSON to the same origin, with one fifteen-second
 deadline for the whole exchange and at most 16 KiB of answer read. The pages
-act on the status alone, and accept only the shapes the server sends on
+act on the status, and on whether a refusal says that the session ended, and
+accept only the shapes the server sends on
 success: a phone key of 32 base32 letters with its QR rows, and exactly ten
 recovery codes in their printed form. They show fixed messages, never server
-text. Each form runs one operation at a time. Sign-in takes the password and
+text. Where a change was saved although its session ended, the sign-in page
+says which: a word in its address picks one of five fixed sentences, and
+anything else there shows nothing (ADR 0115). Each form runs one operation at a
+time. Sign-in takes the password and
 the code out of their fields once read; setup empties its fields when the
 phone step starts, and Account empties its fields when the page is left. A
 timeout or a broken answer never counts as success, and cancelling cannot

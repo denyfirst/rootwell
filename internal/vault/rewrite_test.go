@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -227,6 +228,37 @@ func TestARewriteThatCouldNotBeMadeIsTriedAgain(t *testing.T) {
 	}
 	if !os.SameFile(before, fileInfo(t, dir)) {
 		t.Fatal("a rewrite that was made stayed owed")
+	}
+}
+
+// A copy the check does not call sound never takes the vault's place: the
+// next write would go into it. The rewrite counts as one that failed.
+func TestACopyThatIsNotSoundIsNotPutInPlace(t *testing.T) {
+	s, dir := newTestVault(t, testKey(t))
+	defer s.Close()
+	gone := s.Index("certificate-key", "a")
+	put(t, s, "certificate-key", gone, "a key deleted meanwhile")
+	before := fileInfo(t, dir)
+	s.checkFile = func(f io.ReaderAt, size int64) (bool, error) {
+		_, err := checkStructure(f, size)
+		return false, err
+	}
+	if err := s.Update(func(tx *Tx) error { return tx.Delete("certificate-key", gone) }); err != nil {
+		t.Fatalf("the delete was made but reported: %v", err)
+	}
+	if !s.owed.Load() {
+		t.Fatal("a rewrite whose copy was refused is not owed any more")
+	}
+	if renameOverOpen && (!os.SameFile(before, fileInfo(t, dir)) || !s.sound) {
+		t.Fatal("a copy that is not sound took the vault's place")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, rewriteName)); !os.IsNotExist(err) {
+		t.Fatalf("the refused copy stayed: %v", err)
+	}
+	s.checkFile = checkStructure
+	put(t, s, "certificate-key", s.Index("certificate-key", "b"), "another key")
+	if s.owed.Load() || !s.sound || os.SameFile(before, fileInfo(t, dir)) {
+		t.Fatal("the next write did not make the rewrite that was owed")
 	}
 }
 

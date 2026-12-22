@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-20 December 2026. Rootwell is in development and has not been released: use
+22 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -36,8 +36,17 @@ latest version. A second review of those fixes ran on 18 December; what it
 found is being fixed the same way: the release chain and the installer, then
 the vault file, then the sign-in limits (ADR 0112), then what a certificate or
 key file may cost (ADR 0113), then what an alert says and how often
-(ADR 0114). All of it comes before any release. Renewal through ACME and
-delivery to servers come after the first one.
+(ADR 0114). Those fixes were read again in the same way: five fresh readers
+found nothing of high severity, one finding of medium and fifteen of low, and
+all of them are fixed together (ADR 0115). A sixth reader of these last fixes
+found one of high severity in the new way back to an older release, one of
+medium and five of low. A seventh then read the installer alone, killed it at
+every step in more than two thousand orders, and found one more of high
+severity, five of medium and eight of low, most of them from one cause: the
+script worked out what an earlier run had begun from the names of files. It now
+writes that down first. All of these were fixed before any of it was merged,
+and all of it comes before any release.
+Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists
 
@@ -408,6 +417,13 @@ delivery to servers come after the first one.
     uses. Docker's own clean-up, on 25 and 26 with the newer store, also took
     the one Rootwell runs. Installed, upgraded and started again on Debian 13
     with its own Docker, with and without a registry.
+  - Since 22 December, `install.sh --back` returns to the release before the
+    last upgrade, on the vault from before it, in a directory of its own.
+    `/etc/rootwell/last-step` says what was begun, so a run stopped anywhere
+    is finished by the same line, and a line that would do something else is
+    refused. Its test kills it before every step of a first install, of an
+    upgrade and of going back (ADR 0115). Not yet done with a real Docker:
+    that is part of the next dry run.
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image

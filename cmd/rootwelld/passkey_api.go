@@ -171,6 +171,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That passkey was not accepted.", http.StatusUnauthorized)
 		return
 	case errors.Is(err, accountstore.ErrChanged):
+		g.refund(tried)
 		g.end(w, id)
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
@@ -275,11 +276,7 @@ func (g *gate) passkeysEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "This passkey is added already, or the account has ten.", http.StatusConflict)
 		return
 	}
-	if !g.changed(w, id, s, err) {
-		return
-	}
-	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
-		http.Error(w, "The passkey is added. Sign in again.", http.StatusServiceUnavailable)
+	if !g.changed(w, id, s, a, err, "The passkey is added.") {
 		return
 	}
 	writeJSON(w, http.StatusCreated, passkeyList(a))
@@ -357,11 +354,7 @@ func (g *gate) passkeyRemoveEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That passkey is not on this account.", http.StatusNotFound)
 		return
 	}
-	if !g.changed(w, id, s, err) {
-		return
-	}
-	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
-		http.Error(w, "The passkey is removed. Sign in again.", http.StatusServiceUnavailable)
+	if !g.changed(w, id, s, a, err, "The passkey is removed.") {
 		return
 	}
 	writeJSON(w, http.StatusOK, passkeyList(a))

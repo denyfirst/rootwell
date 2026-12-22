@@ -34,6 +34,17 @@ func openVault(dir, keyFile string) (*vault.Store, []byte, error) {
 	return v, key, nil
 }
 
+// closeVault closes the vault. A file that could not be written anew on the
+// way out, as on a full disk, takes nothing from what the command did, so it
+// is said and the command goes on.
+func closeVault(v *vault.Store, out io.Writer) error {
+	err := v.Close()
+	if errors.Is(err, vault.ErrNotRewritten) {
+		_, err = io.WriteString(out, "Note: the vault's file could not be written anew; the disk of the data directory may be full. Nothing is lost, but what was removed from the vault can still be in its file until that succeeds: make room, and the next start does it.\n\n")
+	}
+	return err
+}
+
 // exportKey prints the recovery code of the key that opens this vault again.
 func exportKey(args []string, out io.Writer) error {
 	if len(args) != 3 {
@@ -44,7 +55,7 @@ func exportKey(args []string, out io.Writer) error {
 		return err
 	}
 	defer clear(key)
-	if err := v.Close(); err != nil {
+	if err := closeVault(v, out); err != nil {
 		return errors.New("the vault could not be closed cleanly")
 	}
 	code, err := vault.RecoveryCode(key)
@@ -131,11 +142,16 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 // vault: a failed commit may still have reached the disk. It returns nil when
 // the new key opens the vault. It removes the new key only when the old one
 // does: the vault may also not open because something else holds it now, and
-// then neither key may go.
+// then neither key may go. A full disk, the likeliest reason for a rotation
+// to fail, also fails the rewrite at Close; the key opened the vault all the
+// same.
 func settleRotation(dir, keyFile, pending string, old, next []byte) error {
 	opens := func(key []byte) bool {
 		v, err := vault.Open(dir, key)
-		return err == nil && v.Close() == nil
+		if err == nil {
+			_ = v.Close()
+		}
+		return err == nil
 	}
 	if opens(next) {
 		return nil
@@ -145,7 +161,7 @@ func settleRotation(dir, keyFile, pending string, old, next []byte) error {
 	}
 	// #nosec G703 -- pending is derived from a local operator CLI path.
 	_ = os.Remove(pending)
-	return errors.New("the vault could not move to the new key; nothing was changed")
+	return errors.New("the vault could not move to the new key; nothing was changed. If the disk of the data directory is full, make room and rotate again")
 }
 
 func syncDir(dir string) {
@@ -219,6 +235,9 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 	if errors.Is(err, vault.ErrDamaged) {
 		return errors.New("that backup is damaged: it is cut short, was changed, or is not a backup of Rootwell. Nothing was kept; restore another backup")
 	}
+	if errors.Is(err, vault.ErrNotRewritten) {
+		return errors.New("that backup has a flaw that writing it anew mends, and there was no room for that, or it failed: nothing was kept. Make room on the disk of the data directory, then restore it again, or restore another backup")
+	}
 	if err != nil {
 		return errors.New("that backup does not open with this key; nothing was kept. A backup opens with the key the vault had when it was made")
 	}
@@ -229,7 +248,7 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 		return errors.New("that backup opens with this key, but not every record in it does: it is damaged or was changed. Nothing was kept; restore another backup")
 	}
 	kept = true
-	if err := v.Close(); err != nil {
+	if err := closeVault(v, out); err != nil {
 		return errors.New("the restored vault could not be closed cleanly")
 	}
 	if writeKey {
@@ -261,7 +280,7 @@ func copyBackup(backup string, root *os.Root) error {
 	closeErr := f.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil || n == 0 || n > maxBackup {
 		_ = root.Remove(part)
-		return errors.New("the backup could not be copied: it is empty, too large, or unreadable")
+		return errors.New("the backup could not be copied: it is empty, too large or unreadable, or the disk of the data directory is full")
 	}
 	if err := root.Rename(part, "rootwell.db"); err != nil {
 		_ = root.Remove(part)

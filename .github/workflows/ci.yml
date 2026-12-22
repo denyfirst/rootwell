@@ -148,9 +148,11 @@ jobs:
   build-command:
     name: One build command, and a release script that parses
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      sums: ${{ steps.release.outputs.sums }}
     steps:
       - name: Check out the commit under test
         run: |
@@ -159,6 +161,17 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
+
+      # What a release of this commit would hold, for the Windows job to
+      # compare its own with. Only the hash of the list crosses between them.
+      - name: Build what a release holds
+        id: release
+        run: |
+          set -eu
+          bash scripts/build.sh v0.0.0-ci "${RUNNER_TEMP}/release"
+          sums="$(cd "${RUNNER_TEMP}/release" && sha256sum --text -- * | LC_ALL=C sort -k2)"
+          printf '%s\n' "${sums}"
+          echo "sums=$(printf '%s\n' "${sums}" | sha256sum | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
 
       - name: Only scripts/build.sh carries the release build command
         run: |
@@ -237,6 +250,59 @@ jobs:
         run: |
           sh scripts/test-release-script.sh
           node scripts/check-release-workflows.mjs
+
+  # The maintainer rebuilds and signs on Windows. A build that came out
+  # otherwise there, or a release.ps1 that did not work there, would show on
+  # the day of a release (ADR 0116).
+  release-windows:
+    name: The same release bytes on Windows, and a release script that signs
+    needs: build-command
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit under test
+        shell: bash
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - name: Build it here and compare with the Linux build
+        shell: bash
+        env:
+          LINUX: ${{ needs.build-command.outputs.sums }}
+        run: |
+          set -eu
+          bash scripts/build.sh v0.0.0-ci dist-local
+          sums="$(cd dist-local && sha256sum --text -- * | LC_ALL=C sort -k2)"
+          printf '%s\n' "${sums}"
+          have="$(printf '%s\n' "${sums}" | sha256sum | cut -d' ' -f1)"
+          if [ -z "${LINUX}" ] || [ "${have}" != "${LINUX}" ]; then
+            echo "::error::Windows built other bytes than Linux. Compare the two lists of hashes." >&2
+            exit 1
+          fi
+          echo "Windows and Linux built the same bytes."
+
+      # In Windows PowerShell, as on the maintainer's machine, with throwaway
+      # keys: the rebuild, the comparison and the signature run only there.
+      - name: release.ps1 signs a draft only if it is what the tag builds
+        shell: bash
+        run: sh scripts/test-release-script.sh
+
+      # The block of docs/releasing.md that makes a release public, pasted line
+      # by line as the maintainer does.
+      - name: The publish block publishes only what was signed
+        shell: bash
+        run: sh scripts/test-publish-block.sh
+
+      # The statement that pushes a release tag, which stays for ever.
+      - name: A release tag goes only to its own repository
+        shell: bash
+        run: sh scripts/test-tag-push.sh
 
   build:
     name: Build and test

@@ -473,10 +473,17 @@ assert.match(text((await save()).bytes), /^-----BEGIN PRIVATE KEY-----\n/);
     assert.equal($("convert-unlock-error").textContent, "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.", name);
     assert.equal($("convert-formats").hidden, true);
   }
-  again();
-  await drop(file("tangled.pfx", "pfx_tangled"));
-  await unlock(fixture.pfx_password);
-  assert.equal($("convert-unlock-error").textContent, "The certificates in this PFX take too long to check together.");
+  for (const [name, words] of [
+    ["pfx_tangled", "The certificates in this PFX take too long to check together."],
+    ["pfx_many_names", "A certificate in this PFX lists more names than Rootwell reads."],
+    ["pfx_large_cert", "This PFX holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads."],
+  ]) {
+    again();
+    await drop(file("costly.pfx", name));
+    await unlock(fixture.pfx_password);
+    assert.equal($("convert-unlock-error").textContent, words, name);
+    assert.equal($("convert-formats").hidden, true);
+  }
   again();
   await drop(file("tangled.pem", "tangled"));
   assert.equal($("convert-error").textContent, "These certificates take too long to check together. Choose fewer of them at a time.");

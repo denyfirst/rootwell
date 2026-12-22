@@ -112,8 +112,8 @@ func TestWhatBboltWritesPassesTheStructureCheck(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", c.name, pageSize), func(t *testing.T) {
 				t.Parallel()
 				raw := boltFile(t, pageSize, c.writes...)
-				if err := checkStructure(bytes.NewReader(raw), int64(len(raw))); err != nil {
-					t.Fatalf("a whole file: %v", err)
+				if sound, err := checkStructure(bytes.NewReader(raw), int64(len(raw))); err != nil || !sound {
+					t.Fatalf("a whole file is sound %v: %v", sound, err)
 				}
 			})
 		}
@@ -197,8 +197,8 @@ func TestAVeryLongFreelistPassesTheStructureCheck(t *testing.T) {
 	for i := range free {
 		order.PutUint64(list[8+8*i:], uint64(3+listPages+i))
 	}
-	if err := checkStructure(bytes.NewReader(raw), int64(len(raw))); err != nil {
-		t.Fatalf("a whole file: %v", err)
+	if sound, err := checkStructure(bytes.NewReader(raw), int64(len(raw))); err != nil || !sound {
+		t.Fatalf("a whole file is sound %v: %v", sound, err)
 	}
 	// bbolt reads this file as whole too, so the one above is no invention.
 	path := filepath.Join(t.TempDir(), "long.db")
@@ -214,7 +214,7 @@ func TestAVeryLongFreelistPassesTheStructureCheck(t *testing.T) {
 	}
 	_ = db.Close()
 	order.PutUint64(list, free+1)
-	if err := checkStructure(bytes.NewReader(raw), int64(len(raw))); !errors.Is(err, ErrDamaged) {
+	if _, err := checkStructure(bytes.NewReader(raw), int64(len(raw))); !errors.Is(err, ErrDamaged) {
 		t.Fatalf("a freelist longer than its pages: %v", err)
 	}
 }
@@ -489,7 +489,7 @@ func TestWhatPassesTheStructureCheckBboltReads(t *testing.T) {
 		}
 		changed := bytes.Clone(raw)
 		changed[at] = value
-		if checkStructure(bytes.NewReader(changed), int64(len(changed))) != nil {
+		if _, err := checkStructure(bytes.NewReader(changed), int64(len(changed))); err != nil {
 			refused++
 			return
 		}
@@ -521,7 +521,8 @@ func TestWhatPassesTheStructureCheckBboltReads(t *testing.T) {
 }
 
 // FuzzCheckStructure changes a whole file in two places. The check must
-// refuse or bbolt must read it; neither may panic or run on.
+// refuse it, or bbolt must read it, and write into it where the check calls it
+// sound; nothing may panic or run on.
 func FuzzCheckStructure(f *testing.F) {
 	raw := smallFile(f)
 	read := asTheVaultReads(f)
@@ -536,9 +537,15 @@ func FuzzCheckStructure(f *testing.F) {
 		// The metas are made whole again, so a change to them is reached too.
 		sealMeta(file[headerSize:])
 		sealMeta(file[1024+headerSize:])
-		if checkStructure(bytes.NewReader(file), int64(len(file))) != nil {
+		sound, err := checkStructure(bytes.NewReader(file), int64(len(file)))
+		if err != nil {
 			return
 		}
 		read(t, file)
+		if sound {
+			if err := writtenInto(t, file); err != nil {
+				t.Errorf("a file called sound: %v", err)
+			}
+		}
 	})
 }

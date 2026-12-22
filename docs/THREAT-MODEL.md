@@ -260,7 +260,9 @@ before it is read. The
 comparison canonicalizes both public keys as SubjectPublicKeyInfo and uses a
 constant-time comparison. A mismatch is a completed negative verdict: it is
 printed as `match: false` and returns exit code 1. A match proves only that the
-two inputs encode the same public key. It does not prove certificate trust,
+two inputs encode the same public key, and that a private key of more than two
+primes, which Go does not compare with it, signs for it. It does not prove
+certificate trust,
 algorithm acceptability, private-key provenance, uncompromised custody, or
 live-server deployment.
 

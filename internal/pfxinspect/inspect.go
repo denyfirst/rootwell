@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,6 +27,12 @@ var (
 	// ErrInvalid means the PFX opened but does not hold exactly one RSA or EC
 	// key and the one non-CA certificate it belongs to.
 	ErrInvalid = errors.New("PFX could not be authenticated or contains unsupported material")
+	// ErrTooManyValues is a PFX with a certificate that lists more names than
+	// Rootwell reads.
+	ErrTooManyValues = fmt.Errorf("%w: a certificate lists too many names", ErrInvalid)
+	// ErrCertificateKeyTooLarge is a PFX with a certificate whose RSA key is
+	// larger than Rootwell reads.
+	ErrCertificateKeyTooLarge = fmt.Errorf("%w: a certificate's RSA key is too large", ErrInvalid)
 )
 
 // The pinned decoder's strict lister names only these three bag attributes.
@@ -50,8 +57,24 @@ func Code(err error) string {
 		return "key-too-large"
 	case errors.Is(err, ErrUnsupported):
 		return "unsupported"
+	case errors.Is(err, ErrTooManyValues):
+		return "certificate-value-limit"
+	case errors.Is(err, ErrCertificateKeyTooLarge):
+		return "certificate-key-too-large"
 	default:
 		return "contents"
+	}
+}
+
+// refusedCertificate names why a certificate in the PFX was not read.
+func refusedCertificate(err error) error {
+	switch {
+	case errors.Is(err, certinspect.ErrResourceLimit):
+		return ErrTooManyValues
+	case errors.Is(err, certinspect.ErrKeyTooLarge):
+		return ErrCertificateKeyTooLarge
+	default:
+		return ErrInvalid
 	}
 }
 
@@ -165,12 +188,13 @@ func fromBlocks(blocks []*pem.Block) (crypto.Signer, []*x509.Certificate, error)
 	}
 	var key crypto.Signer
 	var certificates []*x509.Certificate
-	fail := func() (crypto.Signer, []*x509.Certificate, error) {
+	refuse := func(err error) (crypto.Signer, []*x509.Certificate, error) {
 		if key != nil {
 			keymatch.ClearParsedKey(key)
 		}
-		return nil, nil, ErrInvalid
+		return nil, nil, err
 	}
+	fail := func() (crypto.Signer, []*x509.Certificate, error) { return refuse(ErrInvalid) }
 	for _, block := range blocks {
 		if block == nil {
 			return fail()
@@ -202,7 +226,7 @@ func fromBlocks(blocks []*pem.Block) (crypto.Signer, []*x509.Certificate, error)
 			// cleared when decode returns: parse a copy.
 			certificate, _, parseErr := certinspect.Parse(bytes.Clone(block.Bytes))
 			if parseErr != nil {
-				return fail()
+				return refuse(refusedCertificate(parseErr))
 			}
 			certificates = append(certificates, certificate)
 		default:
@@ -268,7 +292,7 @@ func match(key crypto.Signer, certificates []*x509.Certificate) (Result, error) 
 		seen[digest] = true
 		report, inspectErr := certinspect.Inspect(certificate.Raw)
 		if inspectErr != nil {
-			return Result{}, ErrInvalid
+			return Result{}, refusedCertificate(inspectErr)
 		}
 		result.publicDER[report.SHA256Fingerprint] = bytes.Clone(certificate.Raw)
 		certificateSPKI, marshalErr := x509.MarshalPKIXPublicKey(certificate.PublicKey)
@@ -276,7 +300,7 @@ func match(key crypto.Signer, certificates []*x509.Certificate) (Result, error) 
 			return Result{}, ErrInvalid
 		}
 		if len(keySPKI) == len(certificateSPKI) && subtle.ConstantTimeCompare(keySPKI, certificateSPKI) == 1 {
-			if certificate.IsCA {
+			if certificate.IsCA || !keymatch.Works(key) {
 				return Result{}, ErrInvalid
 			}
 			matches++

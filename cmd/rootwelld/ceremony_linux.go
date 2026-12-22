@@ -60,7 +60,7 @@ func restoreKeyFile(args []string, read secretReader, out io.Writer) error {
 	if err != nil {
 		return openRefused(err, "that recovery code does not open the vault in this data directory, or rootwelld is still running; nothing was written")
 	}
-	if err := v.Close(); err != nil {
+	if err := closeVault(v, out); err != nil {
 		return errors.New("the vault could not be closed cleanly; nothing was written")
 	}
 	if err := vault.WriteKeyFile(keyFile, key); err != nil {

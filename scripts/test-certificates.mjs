@@ -743,6 +743,8 @@ $("add-close").listeners.click();
     ["pfx_large", "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads."],
     ["pfx_far_large", "The private key in this PFX is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads."],
     ["pfx_tangled", "The certificates in this PFX take too long to check together."],
+    ["pfx_many_names", "A certificate in this PFX lists more names than Rootwell reads."],
+    ["pfx_large_cert", "This PFX holds a certificate whose RSA key is larger than 8,192 bits, the most Rootwell reads."],
   ]) {
     await dropAdd(new File([bytesOf(name)], "big.pfx"));
     $("add-password").value = fixture.pfx_password;

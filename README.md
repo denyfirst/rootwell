@@ -133,6 +133,7 @@ checked as Porch's are: [releasing](docs/releasing.md) and
   - [website check](docs/WEBSITE-CHECK-THREAT-MODEL.md)
 - [Architecture decisions](docs/adr/)
 - [Security policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## Licence
 

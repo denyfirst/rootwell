@@ -1,10 +1,17 @@
 # Cutting a release
 
-The maintainer's procedure, the same as Porch's (ADR 0094). Two parties make
-a release and neither can do it alone: a workflow builds from the tagged
+The maintainer's procedure, the same for every Denyfirst product (ADR 0094,
+ADR 0116). Two parties make a release: a workflow builds from the tagged
 source on a machine the maintainer does not control, in a public log, and
 cannot sign; the maintainer signs on their own machine and does not build.
 Do not collapse the two because one is inconvenient.
+
+The two are not worth the same to an attacker. Whoever takes over the
+workflow gets nothing signed. The maintainer's machine holds the key that
+signs commits and tags, a GitHub login that administers this repository, and
+the release key behind its passphrase. Whoever controls it while that
+passphrase is typed can sign what they like, though not in secret:
+`reproduce.yml` rebuilds every release in public.
 
 Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
@@ -79,7 +86,8 @@ exist and exits, because none is queued yet. Wait a few seconds.
   that pushes to GitHub, at
   `%USERPROFILE%\.ssh\id_ed25519_denyfirst_release` or wherever `-SigningKey`
   points. Its public half is in `.allowed_signers`. It is never a GitHub
-  secret.
+  secret. It has a passphrase and is never added to `ssh-agent`: any program
+  that runs as the same user could sign with a key loaded there.
 - **`gh`**, signed in as somebody who can edit releases.
 - **Go**, any recent version: `go.mod` names the toolchain and Go fetches it,
   which is what makes a build on Windows match the runner's.
@@ -119,7 +127,11 @@ change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
 git checkout main
 git pull
 git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release."
-git push origin v0.1.0-rc1
+if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
+} elseif ("$(git rev-parse 'v0.1.0-rc1^{commit}')" -cne "$(git rev-parse main)") {
+Write-Host 'STOP: v0.1.0-rc1 is not on the commit main is on; nothing was pushed'
+} else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 git checkout v0.1.0-rc1
@@ -128,7 +140,8 @@ git checkout main
 ```
 
 The tags `v0.1.0-rc1` to `v0.1.0-rc6` are used; the next dry run takes the
-next free number in every line above.
+next free number in every line above. After a `STOP`, end the wait for a build
+with Ctrl+C: there will be none.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
 `-rc1` tag stays for ever; that is the rule working. Delete the draft, without
@@ -142,9 +155,26 @@ gh release delete v0.1.0-rc1 --yes
 
 ## The release
 
+First a pull request that names the release on the pages people paste from:
+both `V=` lines of `docs/install.md`, the one of `docs/verify.md`, and what
+those pages say about the newest release. The tag check refuses a release
+whose own pages name another one, or none; a dry run's tag may stand on any.
+Between that merge and the publish, the lines on `main` print `STOP`: there is
+nothing to download yet.
+
 ```powershell
 git checkout main
 git pull
+
+# Every line here has to say V=v0.1.0. Another number is a stop: the tag
+# check would refuse the tag, and the tag exists for ever.
+Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
+
+# What the scheduled checks say today, not on the day they last ran. Read
+# them; a known vulnerability is a stop, and so is a fuzzing failure.
+gh workflow run security-watch.yml
+gh workflow run fuzz.yml
+gh run list --event workflow_dispatch --limit 2
 
 # Nothing may be waiting. Any output here is a stop: Porch has three times
 # cut a release one merge early. The build workflow refuses such a tag as
@@ -155,20 +185,27 @@ git log --oneline -1              # the commit this will release
 
 git tag -s v0.1.0 -m "rootwell v0.1.0"
 
-# The tag has to be new, and on the commit just read.
-# An existing tag means either that this version is already released or that
-# something older than you think is about to be published. Both are a stop:
-# cut the next number.
-# Quoted, or PowerShell eats {commit}.
-git rev-parse "v0.1.0^{commit}"
-git rev-parse main
-
-git push origin v0.1.0
+# Pushed only from this repository, and only on the commit just read: a pushed
+# tag stays for ever. On 22 December 2026 a tag meant for Porch went into
+# another product's repository, because the window was open in its folder.
+# A tag that is there already means either that this version is released or
+# that something older than you think is about to be: cut the next number.
+if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
+} elseif ("$(git rev-parse 'v0.1.0^{commit}')" -cne "$(git rev-parse main)") {
+Write-Host 'STOP: v0.1.0 is not on the commit main is on; nothing was pushed'
+} else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 ```
 
-Always give `gh run watch` the run's id; without one it opens a menu.
+After a `STOP`, end the wait for a build with Ctrl+C. CI runs the statement that
+pushes the tag from this repository and from others
+(`scripts/test-tag-push.sh`).
+
+Always give `gh run watch` the run's id; without one it opens a menu. The run
+can wait in GitHub's queue for several minutes, with one job listed and no
+steps. That is no error: do not push the tag again, and do not cancel it.
 
 The workflow builds every artifact, runs `go vet`, `go test` and
 `govulncheck` against the tagged source, pushes the image by digest and reads
@@ -204,15 +241,21 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ```
 
 The script needs the tag checked out, with nothing changed or added, and
-asks git again before it rebuilds. It checks the tag first, with the tag's
-own `scripts/check-release-tag.sh`: signed by a key in the default branch's
-`.github/commit-signers`, carrying its own name, and on the default branch.
+asks git again before it rebuilds. Files git ignores count too, since the
+build could read them. Only what lies in `dist`, `dist-local`, `bin`,
+`scratch`, `tmp`, `local` and a folder whose name begins with a dot, `.github`
+apart, may stay, and the browser engine a development build left.
+
+It checks the tag first, with the tag's own `scripts/check-release-tag.sh`:
+signed by a key in the default branch's `.github/commit-signers`, carrying its
+own name, on the default branch and, for a release, named by its own pages.
 The default branch's signers and history are read as data; none of its files
 runs here, on the machine that holds the key (ADR 0108).
 It reads `SHA256SUMS` line by line against the draft's files: each listed
 once with its hash, the release's own files named, nothing in the draft off
-the list. Then it rebuilds every artifact from the checked-out tag and
-compares, the image and the compose file included. All of this always runs;
+the list, and `BUILD` exactly the eight lines the workflow writes. Then it
+rebuilds every artifact from the checked-out tag and compares, the image and
+the compose file included. All of this always runs;
 `-Compare`, which made the comparison optional, is accepted and changes
 nothing. **Expect every artifact to match,
 on Windows too.** If the Go on your PATH is the version `go.mod` names, the
@@ -249,6 +292,10 @@ Remove-Item NOTES.md
 The signature comes from the directory named for the tag, which only
 `release.ps1` writes, so a signature made for another tag cannot be uploaded.
 
+CI pastes the block into Windows PowerShell line by line, against a stand-in
+for `gh` and a draft in every state it can be in
+(`scripts/test-publish-block.sh`).
+
 The block is one statement. PowerShell reads it to the last brace before it
 runs any of it, so no step that fails can be followed by the publish, and the
 release is published only once everything downloaded back from it is, by name
@@ -279,11 +326,21 @@ Runs are found by `--branch` and the tag, never by a `jq` filter with quotes
 in it, which Windows PowerShell 5.1 strips. `.[].databaseId`, not
 `.[0].databaseId`, which prints `null` before the run exists.
 
+Nobody is told of a release, and no server gets it, before that run is green.
+
 ### Afterwards
 
 Release notes say what an upgrader has to be told. `--notes-file` is read
 from the current directory; check the published page, not that the command
-ran.
+ran. `NOTES.md` is UTF-8 without a byte-order mark.
+
+Then look at the release as a stranger would, from an empty folder that is
+deleted after, with what `docs/verify.md` says: the signature, every file
+against the list, `BUILD`'s tag and commit, the tag's own signature
+(`git verify-tag`), the image's digest, both runs, and the notes on the page.
+
+If something is wrong after publishing, make the next number. A published
+release and its tag never change.
 
 ---
 
@@ -307,6 +364,8 @@ No one of these is enough alone.
 
 - **Merge commits only.** Squash and rebase merging are disabled: a rebase
   cannot keep a commit signature, and GitHub does not re-sign.
+- **Every CI job that always runs is a required check of `main`.** One that
+  is not named there can fail and still be merged.
 - **Nobody can delete or move a `v*` tag, and only an administrator can
   create one**, in two separate rulesets, because a bypass applies to every
   rule in its ruleset. Otherwise a signature over a tag says nothing about

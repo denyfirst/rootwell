@@ -6,7 +6,8 @@ set -euo pipefail
 # committed source, in different directories with independent caches, and
 # requires every artifact — binaries, image and compose file — to match. A
 # second copy of the build command here would be a second answer to what a
-# release hashes to, so there is none: CI refuses one.
+# release hashes to, so there is none: CI refuses one. The second build has the
+# Go settings a maintainer's machine might carry (ADR 0116).
 if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ||
       -z "${RUNNER_TEMP:-}" || ! -d "$RUNNER_TEMP" ]]; then
   echo "An isolated Linux amd64 runner with RUNNER_TEMP is required" >&2
@@ -63,6 +64,15 @@ for run in first second; do
     export GOPROXY=off GOSUMDB=off GOFLAGS=
     export GOCACHE="$proof_root/$run/cache" GOMODCACHE="$module_cache"
     "$go_tool" mod verify
+    if [[ "$run" == second ]]; then
+      # Each of these changes the bytes, or breaks the build, if let through.
+      # Go 1.21.0 stands for any Go but go.mod's.
+      mkdir -p "$proof_root/config/go"
+      printf 'GOARM64=v9.0\nGOFIPS140=latest\n' > "$proof_root/config/go/env"
+      unset GOENV
+      export XDG_CONFIG_HOME="$proof_root/config" GOAMD64=v3 GOARM64=v9.0 GOFIPS140=latest
+      export GOEXPERIMENT=cgocheck2 GOTOOLCHAIN=go1.21.0 CGO_ENABLED=1 GOFLAGS=-gcflags=-l GOOS=plan9
+    fi
     bash scripts/build.sh v0.0.0-ci ../output > /dev/null
   )
 done

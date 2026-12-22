@@ -110,9 +110,19 @@ func terminal(f *os.File) bool {
 //
 // Every command opens the paths as given, so what is judged here must be what
 // the system opens. A ".." after a link is not: cleaning the path drops both,
-// and the system goes up from where the link leads. So one is refused.
+// and the system goes up from where the link leads. So one is refused, also in
+// the name of the working directory, which the shell gives in PWD and a path
+// that is not whole starts from.
 func keyOutsideData(dir, keyFile string) error {
-	for _, path := range []string{dir, keyFile} {
+	paths := []string{dir, keyFile}
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(keyFile) {
+		here, err := os.Getwd()
+		if err != nil {
+			return errors.New("the working directory could not be found: give whole paths")
+		}
+		paths = append(paths, here)
+	}
+	for _, path := range paths {
 		if slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..") {
 			return errUpwardPath
 		}
@@ -177,8 +187,12 @@ func keyNotIn(data, key string) error {
 }
 
 // openRefused is what to say when the vault did not open: that its file is
-// damaged, which no key mends, or else otherwise.
+// damaged, which no key mends, that it needs room to be mended, or else
+// otherwise.
 func openRefused(err error, otherwise string) error {
+	if errors.Is(err, vault.ErrNotRewritten) {
+		return errors.New("the vault file rootwell.db has a flaw that writing it anew mends, and there was no room for that, or it failed: make room on the disk of the data directory, then try again. The file was not changed; if this stays, restore a backup into a new data directory")
+	}
 	if errors.Is(err, vault.ErrDamaged) {
 		return errors.New("the vault file rootwell.db is damaged, so no key opens it: restore a backup into a new data directory, and keep this one until that works")
 	}

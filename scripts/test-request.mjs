@@ -237,9 +237,24 @@ assert.match(statusText(), /Choose your key file/);
 $("request-own-file").files = [new File([bytesOf("locked_key")], "shop.test.key")];
 $("request-own-password").value = "not-the-password";
 await submit();
-assert.match(statusText(), /Check the key file and its password/);
+assert.equal(statusText(), "That password does not open this key.");
 assert.equal($("request-result").hidden, true, "a failed request shows nothing old");
 assert.equal($("request-own-password").value, "", "the key password field is emptied");
+await submit();
+assert.equal(statusText(), "This key has a password. Enter it.");
+// A key too large is named, however it is locked, so nobody looks for another
+// password; and what is no key is still only that.
+for (const name of ["private_large", "locked_large", "old_large"]) {
+  $("request-own-file").files = [new File([bytesOf(name)], "big.key")];
+  $("request-own-password").value = name === "private_large" ? "" : fixture.key_password;
+  await submit();
+  assert.equal(statusText(), "This key is too large. An RSA key can be up to 8,192 bits, the most Rootwell reads.", name);
+  assert.equal($("request-result").hidden, true);
+}
+$("request-own-file").files = [new File([bytesOf("leaf")], "shop.test.crt")];
+await submit();
+assert.match(statusText(), /Check the key file and its password/);
+$("request-own-file").files = [new File([bytesOf("locked_key")], "shop.test.key")];
 $("request-own-password").value = fixture.key_password;
 await submit();
 assert.equal(api.calls.length, sent, "your own key's request is made in the browser only");

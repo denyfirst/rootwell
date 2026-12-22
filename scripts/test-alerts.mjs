@@ -297,6 +297,19 @@ await $("email-test").listeners.click();
 await settle();
 assert.match($("log").text(), /Rootwell: shop\.test ends in 14 days .+ E-mail: The mail server did not accept the user name and password\. E-mail Telegram/);
 
+// The latest twenty are listed, and the older ones behind a button.
+for (let i = 1; i <= 21; i++) api.log.unshift({ at: "2026-11-27T12:00:00Z", subject: `Rootwell: site${i}.test has a problem`, results: { telegram: "Telegram could not be reached." } });
+const kept = api.log.length + 1;
+await $("email-test").listeners.click();
+await settle();
+assert.equal($("log").children.length, 21);
+assert.equal($("log").children[0].text().includes("a test alert"), true);
+assert.equal($("log").children[20].text(), `Show ${kept - 20} older`);
+$("log").children[20].listeners.click();
+assert.equal($("log").children.length, kept);
+assert.match($("log").text(), /site1\.test has a problem .+ends in 14 days/);
+assert.doesNotMatch($("log").text(), /Show \d+ older/);
+
 // Leaving the page forgets what was typed into the secret fields.
 $("email-password").value = "typed";
 $("telegram-token").value = "typed";

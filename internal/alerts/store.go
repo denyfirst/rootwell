@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -17,8 +18,10 @@ const (
 	kindSettings = "alert-settings"
 	kindSecrets  = "alert-secrets"
 	kindState    = "alert-state"
-	// maxLog is how many past sends the page lists.
-	maxLog = 20
+	// maxLog is how many past sends the page lists: more than the 50 websites
+	// that may be watched, so one line for each, and for the certificates,
+	// fits while no channel delivers.
+	maxLog = 60
 )
 
 // ErrUnavailable hides a vault refusal: a damaged or unreadable record.
@@ -79,6 +82,20 @@ func (e Entry) delivered() bool {
 		}
 	}
 	return false
+}
+
+// again says the entry tells nothing that the older one does not: the same
+// message failed again in the same way, or the same channel was tested again.
+// It then takes the older one's place, so neither a channel that is down for
+// days nor a person who tests one pushes other lines out of the log (ADR 0115).
+func (e Entry) again(older Entry) bool {
+	if e.Subject != older.Subject || e.Test != older.Test {
+		return false
+	}
+	if e.Test {
+		return maps.EqualFunc(e.Results, older.Results, func(string, string) bool { return true })
+	}
+	return !e.delivered() && maps.Equal(e.Results, older.Results)
 }
 
 // Store reads and changes the alert settings in the vault.
@@ -243,7 +260,7 @@ func (s *Store) Remove(channel string) error {
 }
 
 // record keeps what was sent: the steps per certificate, and one more line
-// in the log, which keeps the latest maxLog.
+// in the log, in place of the one it repeats. The log keeps the latest maxLog.
 func (s *Store) record(sent Sent, entry *Entry) error {
 	return s.v.Update(func(t *vault.Tx) error {
 		// What was sent holds no secret: the state it replaces leaves the
@@ -257,7 +274,7 @@ func (s *Store) record(sent Sent, entry *Entry) error {
 			state.Sent = sent
 		}
 		if entry != nil {
-			state.Log = append([]Entry{*entry}, state.Log...)
+			state.Log = append([]Entry{*entry}, slices.DeleteFunc(state.Log, entry.again)...)
 			if len(state.Log) > maxLog {
 				state.Log = state.Log[:maxLog]
 			}

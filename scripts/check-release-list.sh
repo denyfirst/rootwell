@@ -11,7 +11,9 @@
 #     rootwelld for both architectures, and every other name it holds carries
 #     this release's version;
 #   - every file in the folder is on it, except the list and its signature;
-#   - every file on it is there, with the hash it claims.
+#   - every file on it is there, with the hash it claims;
+#   - BUILD holds the eight lines the release workflow writes, once each, and
+#     nothing else.
 #
 #   sh scripts/check-release-list.sh DIR TAG
 #
@@ -85,5 +87,32 @@ done
 if ! (cd "${dir}" && sha256sum --strict --quiet -c SHA256SUMS) >&2; then
 	refuse 'a file on the list is missing or does not match its hash'
 fi
+
+# BUILD says how the release was built. release.ps1 prints it on the machine
+# that signs and reads it field by field, and nothing rebuilds it to compare,
+# so it holds what the workflow writes, in its order, and nothing else: no
+# second value for a field, and nothing a terminal would act on.
+record="${dir}/BUILD"
+[ "$(LC_ALL=C tr -d '\n -~' <"${record}" | wc -c | tr -d ' ')" = 0 ] ||
+	refuse 'BUILD holds characters that do not print'
+# Counted both ways: wc misses a last line that does not end.
+[ "$(wc -l <"${record}" | tr -d ' ') $(awk 'END { print NR }' "${record}")" = '8 8' ] ||
+	refuse 'BUILD is not the eight lines the workflow writes'
+n=0
+while read -r form; do
+	n=$((n + 1))
+	sed -n "${n}p" "${record}" | LC_ALL=C grep -qxE -- "${form}" ||
+		refuse "line ${n} of BUILD is not as the workflow writes it"
+done <<EOF
+tag $(printf '%s' "${tag}" | sed 's/\./\\./g')
+commit [0-9a-f]{40}
+toolchain go version go[0-9.]+ linux/(amd64|arm64)
+goroot /[A-Za-z0-9/@._-]+
+runner Linux [A-Z0-9]+
+buildscript [0-9a-f]{64}
+cgo disabled
+workflow [0-9]+
+EOF
+
 printf 'release list for %s: %s files, each listed once, each matching, nothing unlisted\n' \
 	"${tag}" "$(printf '%s\n' "${names}" | wc -l | tr -d ' ')"

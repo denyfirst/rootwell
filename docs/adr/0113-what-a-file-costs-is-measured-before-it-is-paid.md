@@ -6,6 +6,9 @@ Accepted on 20 December 2026, for findings RD-B1 to RD-B6 of the re-review of
 18 December. It completes [ADR 0098](0098-one-limit-for-rsa-keys.md), and
 changes how [ADR 0035](0035-browser-encrypted-key-import-and-plaintext-export.md)
 opens an encrypted key.
+[ADR 0115](0115-what-the-second-re-review-changed.md) amends it: a key without
+all of its numbers is refused too, and the sentences on PFX files and P-521
+authorities below are corrected.
 
 ## Context
 
@@ -72,9 +75,10 @@ two more costs without a limit:
 ## Consequences
 
 - A set of certificates that all share one name and P-521 keys may be refused
-  although each is valid: five fit, six do not. An ordinary P-521 chain asks
-  for one or two checks per certificate. The person is told to choose fewer at
-  a time.
+  although each is valid: five fit, six do not. So may a file with one P-521
+  authority and the certificates it issued, one check each: 31 of them fit, 33
+  do not. An ordinary P-521 chain asks for one or two checks per certificate.
+  The person is told to choose fewer at a time.
 - A certificate of more than 4,096 names cannot be kept or converted, which is
   far more than any public authority puts in one.
 - A private RSA key made with unusually long numbers, such as an unreduced
@@ -87,6 +91,9 @@ two more costs without a limit:
   at its deadline, 45 or 90 seconds, or in the command line's one run, 10
   seconds; never on the server. The same holds for a certificate in that safe
   that lists too many names: 1 MiB holds about a twelfth of the review's file.
+  And it holds for a key in the usual place that leaves out its CRT values: the
+  decoder calculates them, which 8 KiB does not keep cheap. A factor of 16,000
+  bits took 15 seconds, one that fills the bag runs into the deadline.
 - ML-DSA private keys cannot be cleared from memory after use: Go gives no way
   to. They live only in one-shot workers on the pages.
 

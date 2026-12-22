@@ -1,6 +1,11 @@
 package pfxinspect
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -65,6 +70,69 @@ func TestAKeyBagTooLongIsRefusedBeforeThePassword(t *testing.T) {
 	}
 }
 
+// The limit is what the documents say, in bytes of the file.
+func TestAKeyBagHoldsEightKiB(t *testing.T) {
+	c := newChain(t, false)
+	build := func(plain int) []byte {
+		p := pfxfixture.Modern()
+		spec := pfxfixture.OpenSSL(t, c.leaf, c.issuer, c.key, testPassword, p, pfxfixture.OIDSHA256)
+		spec.Safes[1].Bags = []pfxfixture.Bag{spec.RawKeyBag(t, make([]byte, plain), p, pfxfixture.LocalKeyID(t))}
+		return spec.Build(t)
+	}
+	if err := Preflight(build(8191)); err != nil {
+		t.Errorf("a key of 8,192 bytes with its padding: %v", err)
+	}
+	if err := Preflight(build(8192)); !errors.Is(err, ErrKeyTooLarge) {
+		t.Errorf("a key of 8,208 bytes with its padding: %v", err)
+	}
+}
+
+// A certificate in a PFX that lists too much or has a key too large is named,
+// not called contents that do not fit, by both of the decoder's readers.
+func TestACertificateTooCostlyInAPFXIsNamed(t *testing.T) {
+	c := newChain(t, false)
+	issue := func(serial int64, public any, extensions ...pkix.Extension) *x509.Certificate {
+		signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "costly.test"},
+			NotBefore: c.leaf.NotBefore, NotAfter: c.leaf.NotAfter, ExtraExtensions: extensions}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, public, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificate, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return certificate
+	}
+	names, err := asn1.Marshal(asn1.RawValue{Tag: asn1.TagSequence, IsCompound: true, Bytes: bytes.Repeat([]byte{0x82, 0}, 20_000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modulus := new(big.Int).SetBit(new(big.Int), limits.MaxRSAKeyBits, 1)
+	modulus.SetBit(modulus, 0, 1)
+	for _, costly := range []struct {
+		name, code string
+		want       error
+		extra      *x509.Certificate
+	}{
+		{"names", "certificate-value-limit", ErrTooManyValues, issue(92, c.issuer.PublicKey, pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: names})},
+		{"key", "certificate-key-too-large", ErrCertificateKeyTooLarge, issue(93, &rsa.PublicKey{N: modulus, E: 65537})},
+	} {
+		plain := pfxfixture.OpenSSL(t, c.leaf, costly.extra, c.key, testPassword, pfxfixture.Modern(), pfxfixture.OIDSHA256)
+		windows := pfxfixture.Windows(t, c.leaf, costly.extra, c.key, testPassword, pfxfixture.LocalKeyID(t), pfxfixture.Attr(pfxfixture.OIDMachineKeySet))
+		for reader, spec := range map[string]pfxfixture.Spec{"strict lister": plain, "Windows attributes": windows} {
+			_, err := Inspect(spec.Build(t), testPassword)
+			if !errors.Is(err, costly.want) || !errors.Is(err, ErrInvalid) || Code(err) != costly.code {
+				t.Errorf("%s, %s: %v, %q", costly.name, reader, err, Code(err))
+			}
+		}
+	}
+}
+
 // A key over 8,192 bits that is short enough to be decoded is refused for
 // its size all the same, by both of the decoder's readers.
 func TestAKeyJustTooLargeIsNamedAfterThePassword(t *testing.T) {
@@ -117,5 +185,34 @@ func TestTheLargestKeyFitsItsBag(t *testing.T) {
 	}
 	if _, err := x509.ParsePKCS8PrivateKey(pkcs8); err == nil {
 		t.Fatal("the fixture is a real key")
+	}
+}
+
+// A key of three primes written for the public key of a certificate reads as a
+// key, and signs nothing. A PFX that holds one is not opened as if it did.
+func TestAPFXWithAMadeUpKeyIsRefused(t *testing.T) {
+	c := newChain(t, true)
+	n := c.key.Public().(*rsa.PublicKey).N
+	small := func(value int64) *big.Int { return big.NewInt(value) }
+	pkcs1, err := asn1.Marshal(struct {
+		Version             int
+		N                   *big.Int
+		E                   int
+		D, P, Q, Dp, Dq, Qi *big.Int
+		More                []struct{ Prime, Exp, Coeff *big.Int }
+	}{1, n, 65537, small(65537), small(3), small(5), small(1), small(1), small(2), []struct{ Prime, Exp, Coeff *big.Int }{{small(7), small(5), small(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := x509.ParsePKCS1PrivateKey(pkcs1)
+	if err != nil {
+		t.Fatalf("crypto/x509 no longer reads such a key: %v", err)
+	}
+	plain := pfxfixture.OpenSSL(t, c.leaf, c.issuer, made, testPassword, pfxfixture.Modern(), pfxfixture.OIDSHA256)
+	windows := pfxfixture.Windows(t, c.leaf, c.issuer, made, testPassword, pfxfixture.LocalKeyID(t), pfxfixture.Attr(pfxfixture.OIDMachineKeySet))
+	for name, spec := range map[string]pfxfixture.Spec{"strict lister": plain, "Windows attributes": windows} {
+		if err := Open(spec.Build(t), testPassword, func(Result, crypto.Signer) error { t.Errorf("%s: lent", name); return nil }); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

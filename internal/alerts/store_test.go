@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -449,6 +450,178 @@ func TestAnAlertThatArrivedIsNotRepeatedWhenItCannotBeRecorded(t *testing.T) {
 	}
 	if err := service.Test(context.Background(), "telegram"); err == nil || err.Error() != Explain(ErrTelegramRefused) {
 		t.Fatalf("a test that did not arrive: %v", err)
+	}
+}
+
+// Alerts that arrive one after another while the vault takes no writes are all
+// remembered, none is sent again, and every run says that the record is
+// missing, also one that sends nothing (ADR 0115).
+func TestTwoAlertsThatCannotBeRecordedAreBothRemembered(t *testing.T) {
+	s, v := newTestStore(t)
+	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent++
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	listed := []Certificate{{Fingerprint: "AA", Name: "a.test", NotAfter: now.Add(13 * day)}, {Fingerprint: "BB", Name: "b.test", NotAfter: now.Add(16 * day)}}
+	full, restore := true, func() {}
+	service := &Service{store: s, roots: noRoots, link: func(string) string { return "" }, now: func() time.Time { return now }, telegram: testTelegram(server),
+		// The vault is read first and stops taking the record after.
+		certificates: func() ([]Certificate, error) {
+			if full {
+				restore = spoil(t, s, v)
+			}
+			return listed, nil
+		}}
+	run := func(messages int, want error) {
+		t.Helper()
+		before := sent
+		err := service.Run(context.Background())
+		restore()
+		restore = func() {}
+		if !errors.Is(err, want) || sent-before != messages {
+			t.Fatalf("%s: %v, %d messages; want %v, %d", now.Format(time.DateTime), err, sent-before, want, messages)
+		}
+		now = now.Add(time.Hour)
+	}
+	run(1, ErrNotRecorded) // both are due: one message
+	run(0, ErrNotRecorded)
+	now = now.Add(3 * day)
+	run(1, ErrNotRecorded) // the second reaches its 14 days
+	run(0, ErrNotRecorded)
+	run(0, ErrNotRecorded)
+	full = false
+	run(0, nil)
+	if _, state, err := s.Settings(); err != nil || state.Sent["AA"].Step != 14 || state.Sent["BB"].Step != 14 || service.unsaved != nil {
+		t.Fatalf("recorded later: %+v %v, held %v", state, err, service.unsaved)
+	}
+	run(0, nil)
+	// With nothing held back, a vault that takes no writes is only that.
+	full = true
+	if err := service.Run(context.Background()); err == nil || errors.Is(err, ErrNotRecorded) {
+		t.Fatalf("nothing was sent, and the run says %v", err)
+	}
+	restore()
+}
+
+// While nothing is delivered, the same try fails every hour. It keeps one line
+// of the log, with the last time, so a change of a watched website that no
+// channel delivered can still be read there days later (ADR 0115).
+func TestTheAlertLogKeepsOneLineForTheSameFailure(t *testing.T) {
+	s, _ := newTestStore(t)
+	if err := s.SetTelegram(Telegram{Token: testToken, ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	down := true
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	listed := []Certificate{{Fingerprint: "AA", Name: "shop.test", NotAfter: now.Add(13 * day)}}
+	service := &Service{store: s, certificates: func() ([]Certificate, error) { return listed, nil }, roots: noRoots,
+		link: func(string) string { return "" }, now: func() time.Time { return now }, telegram: testTelegram(server)}
+	const change = "Rootwell: site.example now serves another certificate"
+	if told, err := service.Notify(context.Background(), change, "x"); told || err != nil {
+		t.Fatalf("the change: %v %v", told, err)
+	}
+	for range 100 {
+		now = now.Add(time.Hour)
+		if err := service.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		_ = service.Test(context.Background(), "telegram")
+	}
+	subjects := func() (out []string) {
+		_, state, err := s.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, entry := range state.Log {
+			out = append(out, entry.Subject)
+			if i > 0 && entry.At.After(state.Log[i-1].At) {
+				t.Fatalf("the log is not the latest first: %+v", state.Log)
+			}
+		}
+		return out
+	}
+	// Five days of tries, a line for each number of days left, and one test.
+	want := []string{"Rootwell: a test alert", "Rootwell: shop.test ends in 9 days", "Rootwell: shop.test ends in 10 days", "Rootwell: shop.test ends in 11 days",
+		"Rootwell: shop.test ends in 12 days", "Rootwell: shop.test ends in 13 days", change}
+	if got := subjects(); !slices.Equal(got, want) {
+		t.Fatalf("after 100 hours the log has %q", got)
+	}
+	if _, state, _ := s.Settings(); !state.Log[0].At.Equal(now) || !state.Log[1].At.Equal(now) {
+		t.Fatalf("a repeated line keeps an older time: %+v", state.Log[:2])
+	}
+	// What arrives has a line of its own, each time.
+	down = false
+	for range 2 {
+		now = now.Add(time.Minute)
+		if told, err := service.Notify(context.Background(), change, "x"); !told || err != nil {
+			t.Fatalf("delivered: %v %v", told, err)
+		}
+	}
+	if got := subjects(); len(got) != len(want)+2 || got[0] != change || got[1] != change || got[len(got)-1] != change {
+		t.Fatalf("after two that arrived the log has %q", got)
+	}
+	// Every watched website can fail and leave its line.
+	down = true
+	for i := range 50 {
+		now = now.Add(time.Minute)
+		_, _ = service.Notify(context.Background(), fmt.Sprintf("Rootwell: site%d.example has a problem", i), "x")
+	}
+	got := subjects()
+	if len(got) != min(len(want)+2+50, maxLog) || got[0] != "Rootwell: site49.example has a problem" || !slices.Contains(got, "Rootwell: site0.example has a problem") || !slices.Contains(got, change) {
+		t.Fatalf("with every website failing the log has %d lines: %q", len(got), got)
+	}
+	for i := range 20 {
+		_, _ = service.Notify(context.Background(), fmt.Sprintf("Rootwell: more%d.example has a problem", i), "x")
+	}
+	if got := subjects(); len(got) != maxLog || got[0] != "Rootwell: more19.example has a problem" {
+		t.Fatalf("the log grew to %d lines", len(got))
+	}
+}
+
+func TestWhichLineOfTheLogRepeatsAnother(t *testing.T) {
+	line := func(subject string, test bool, results ...string) Entry {
+		entry := Entry{Subject: subject, Test: test, Results: map[string]string{}}
+		for i := 0; i < len(results); i += 2 {
+			entry.Results[results[i]] = results[i+1]
+		}
+		return entry
+	}
+	failed := line("a", false, "email", "It is down.", "telegram", "It is down.")
+	for name, tc := range map[string]struct {
+		newer, older Entry
+		want         bool
+	}{
+		"the same failure":              {failed, failed, true},
+		"another subject":               {failed, line("b", false, "email", "It is down.", "telegram", "It is down."), false},
+		"another reason":                {failed, line("a", false, "email", "It is down.", "telegram", "It was refused."), false},
+		"one channel more":              {failed, line("a", false, "email", "It is down."), false},
+		"one arrived before":            {failed, line("a", false, "email", "", "telegram", "It is down."), false},
+		"the same, one arrived":         {line("a", false, "email", "", "telegram", "It is down."), line("a", false, "email", "", "telegram", "It is down."), false},
+		"the same, all arrived":         {line("a", false, "email", ""), line("a", false, "email", ""), false},
+		"a test again":                  {line("t", true, "email", ""), line("t", true, "email", "It is down."), true},
+		"a test of the other channel":   {line("t", true, "email", ""), line("t", true, "telegram", ""), false},
+		"a test and no test":            {line("t", true, "email", "It is down."), line("t", false, "email", "It is down."), false},
+		"an alert, and a test before":   {line("t", false, "email", "It is down."), line("t", true, "email", "It is down."), false},
+		"another subject, both a test":  {line("t", true, "email", ""), line("u", true, "email", ""), false},
+		"an alert of the other channel": {line("a", false, "email", "It is down."), line("a", false, "telegram", "It is down."), false},
+	} {
+		if got := tc.newer.again(tc.older); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,20 +68,38 @@ func (g *gate) post(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // slot waits up to five seconds for the one password check that may run at
-// a time: each takes 64 MiB.
-func (g *gate) slot(r *http.Request) bool {
+// a time: each takes 64 MiB. release ends it.
+//
+// known is for whoever has shown something already: a known device, a session
+// or a right setup code. Everyone else queues among themselves first, and only
+// the one in front joins the known. So however many of them come at once,
+// someone known waits for one of them at most.
+func (g *gate) slot(r *http.Request, known bool) (release func(), ok bool) {
+	lines := []chan struct{}{g.derive}
+	if !known {
+		lines = []chan struct{}{g.strangers, g.derive}
+	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	select {
-	case g.derive <- struct{}{}:
-		return true
-	case <-timer.C:
-	case <-r.Context().Done():
+	for i, line := range lines {
+		select {
+		case line <- struct{}{}:
+			continue
+		case <-timer.C:
+		case <-r.Context().Done():
+		}
+		leave(lines[:i])
+		return nil, false
 	}
-	return false
+	return func() { leave(lines) }, true
 }
 
-func (g *gate) release() { <-g.derive }
+// leave lets the next one into each line, the last line first.
+func leave(lines []chan struct{}) {
+	for _, line := range slices.Backward(lines) {
+		<-line
+	}
+}
 
 // ready finds a signed-in session, or answers 401.
 func (g *gate) ready(w http.ResponseWriter, r *http.Request) ([32]byte, session, bool) {
@@ -157,7 +176,8 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, valid := accountstore.Name(in.Name)
-	a, wait := g.try(g.limitsFor(r, name, valid)...)
+	limits := g.limitsFor(r, name, valid)
+	a, wait := g.try(limits...)
 	if wait > 0 {
 		tooMany(w, wait)
 		return
@@ -166,12 +186,13 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That name and password do not match.", http.StatusUnauthorized)
 		return
 	}
-	if !g.slot(r) {
+	release, ok := g.slot(r, limits[0].kind == byDevice)
+	if !ok {
 		g.refund(a)
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	defer g.release()
+	defer release()
 	found, err := g.accounts.CheckPassword(name, in.Password)
 	if errors.Is(err, accountstore.ErrRefused) {
 		http.Error(w, "That name and password do not match.", http.StatusUnauthorized)
@@ -186,6 +207,7 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 	// the password alone gets no more tries with it than without (ADR 0112).
 	old, _ := sessionID(r)
 	if err := g.issue(w, old, session{stage: stageCode, name: name, revision: found.Revision, held: a}); err != nil {
+		g.refund(a)
 		http.Error(w, "Too many sign-ins are open. Try again in a few minutes.", http.StatusServiceUnavailable)
 		return
 	}
@@ -225,6 +247,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That code does not match.", http.StatusUnauthorized)
 		return
 	case errors.Is(err, accountstore.ErrChanged):
+		g.refund(tried)
 		g.end(w, id)
 		http.Error(w, "The account changed. Sign in again.", http.StatusConflict)
 		return
@@ -292,12 +315,13 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if !g.slot(r) {
+	release, ok := g.slot(r, true)
+	if !ok {
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	hash, err := account.HashPassword(in.Password)
-	g.release()
+	release()
 	if err != nil {
 		http.Error(w, "Choose a password of at least 15 characters that is not a common one.", http.StatusBadRequest)
 		return
@@ -348,7 +372,8 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if _, _, live := g.tryCode(id); !live {
+	tried, _, live := g.tryCode(id)
+	if !live {
 		http.Error(w, "Too many wrong codes. Start the setup again.", http.StatusUnauthorized)
 		return
 	}
@@ -368,15 +393,16 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "That setup code no longer works. Make a new setup link on the server.", http.StatusConflict)
 		return
 	case err != nil:
+		g.putBack(id, tried)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	// A setup for an existing account replaces how it signs in: its other
 	// sessions end.
-	g.endAccount(s.name)
+	g.endOthers(s.name, a.Revision, id)
 	g.signedIn(w, r, s.name, a.Revision)
 	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
-		http.Error(w, "The account is ready. Sign in.", http.StatusServiceUnavailable)
+		http.Error(w, "The account is ready. Sign in again.", http.StatusUnauthorized)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
@@ -439,7 +465,9 @@ func (g *gate) withFreshCode(s session) session {
 	return s
 }
 
-// passwordEndpoint changes the password. Every session ends, this one too.
+// passwordEndpoint changes the password. Every session ends, this one too,
+// and every known device is forgotten but this browser: it has just shown the
+// password and a fresh code, as a complete sign-in does.
 func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !g.post(w, r) {
 		return
@@ -468,13 +496,15 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The current password does not match.", http.StatusUnauthorized)
 		return
 	}
-	if !g.slot(r) {
+	release, ok := g.slot(r, true)
+	if !ok {
 		g.refund(a)
 		http.Error(w, "Another sign-in is being checked. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	defer g.release()
-	switch _, err := g.accounts.ChangePassword(s.name, s.revision, in.Password, in.Next); {
+	defer release()
+	next, err := g.accounts.ChangePassword(s.name, s.revision, in.Password, in.Next)
+	switch {
 	case errors.Is(err, accountstore.ErrRefused):
 		http.Error(w, "The current password does not match.", http.StatusUnauthorized)
 		return
@@ -493,7 +523,8 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.refund(a)
-	g.endAccount(s.name)
+	g.endOthers(s.name, next.Revision, [32]byte{})
+	g.signedIn(w, r, s.name, next.Revision)
 	clearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -539,7 +570,8 @@ func (g *gate) phoneConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if _, _, live := g.tryCode(id); !live {
+	tried, _, live := g.tryCode(id)
+	if !live {
 		http.Error(w, "Signed out after five wrong codes.", http.StatusUnauthorized)
 		return
 	}
@@ -553,11 +585,10 @@ func (g *gate) phoneConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := g.accounts.ReplacePhone(s.name, s.revision, s.seed, step)
-	if !g.changed(w, id, s, err) {
-		return
+	if err != nil && !errors.Is(err, accountstore.ErrChanged) {
+		g.putBack(id, tried)
 	}
-	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
-		http.Error(w, "The phone is replaced. Sign in again.", http.StatusServiceUnavailable)
+	if !g.changed(w, id, s, a, err, "The phone is replaced.") {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -582,19 +613,18 @@ func (g *gate) recoveryCodesEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, a, err := g.accounts.NewRecoveryCodes(s.name, s.revision)
-	if !g.changed(w, id, s, err) {
-		return
-	}
-	if err := g.issue(w, id, stillSignedIn(s, a.Revision)); err != nil {
-		http.Error(w, "The codes are replaced. Sign in again.", http.StatusServiceUnavailable)
+	if !g.changed(w, id, s, a, err, "The codes are replaced.") {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
 }
 
-// changed answers a change's error; on success it ends the account's other
-// sessions, since how it signs in changed.
-func (g *gate) changed(w http.ResponseWriter, id [32]byte, s session, err error) bool {
+// changed answers a change's error. On success it ends the account's other
+// sessions, since how it signs in changed, and moves this one, id, to a new
+// token at a's revision. A session that ended meanwhile, as when a setup took
+// the account over, is not brought back: done says what was changed, and the
+// person signs in again.
+func (g *gate) changed(w http.ResponseWriter, id [32]byte, s session, a accountstore.Account, err error, done string) bool {
 	switch {
 	case errors.Is(err, accountstore.ErrChanged):
 		g.end(w, id)
@@ -604,6 +634,10 @@ func (g *gate) changed(w http.ResponseWriter, id [32]byte, s session, err error)
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return false
 	}
-	g.endAccount(s.name)
+	g.endOthers(s.name, a.Revision, id)
+	if err := g.promote(w, id, stillSignedIn(s, a.Revision)); err != nil {
+		http.Error(w, done+" Sign in again.", http.StatusUnauthorized)
+		return false
+	}
 	return true
 }

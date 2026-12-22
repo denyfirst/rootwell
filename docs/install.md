@@ -24,14 +24,16 @@ built byte for byte the same wherever it is built.
 
 ## Install
 
-On the server, paste these lines. First set `V` to the release, as it is
-written on the [releases page](https://github.com/denyfirst/rootwell/releases):
+On the server, paste these lines. `V` is the newest release: the change made
+just before a release writes its number here, and until the first one it
+stands as `vX.Y.Z`. For another release, write that one's number, as the
+[releases page](https://github.com/denyfirst/rootwell/releases) shows it:
 
 <!-- scripts/install-lines-test.sh runs these lines as they are here. -->
 ```sh
 V=vX.Y.Z
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
-for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml || { rm -f install.sh docker-compose.yml; echo 'STOP: the download did not verify and was removed'; }
 rm -f allowed_signers SHA256SUMS SHA256SUMS.sig
@@ -44,6 +46,9 @@ SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y`, then
 `docker-compose.yml: OK` and `install.sh: OK`. Otherwise it prints `STOP` and
 removes what it downloaded, so the last line has nothing to run. Each line is
 safe to paste on its own: one runs whether or not the one before it worked.
+Each file is tried three times: a `curl:` error above a good check is a try
+that was repeated. `STOP` below such errors means that a download kept
+failing, or that `V` names no release.
 
 - The key is written out, not fetched: a key fetched from GitHub comes from
   the same place as the release, and whoever could replace one could replace
@@ -67,7 +72,8 @@ safe to paste on its own: one runs whether or not the one before it worked.
 1. installs Docker from the system's packages, if `docker compose` is
    missing;
 2. fetches the image the compose file names by its digest, from `ghcr.io`,
-   anonymously; Docker refuses any bytes that do not hash to that digest;
+   anonymously; Docker refuses any bytes that do not hash to that digest. The
+   image itself says which release it is, and has to say `V`;
 3. makes the vault's, the key's and the backups' directories,
    `/srv/rootwell/data`, `/etc/rootwell/key` and `/srv/rootwell/backup`,
    private to the user the container runs as, `65532`, and writes the
@@ -95,7 +101,10 @@ the backups must never carry the key that opens them.
 
 Stopped before the setup link, by a lost connection say? Run the last line
 again: `install.sh` finds the vault, starts Rootwell again and, while no
-account is made, prints the setup link.
+account is made, prints the setup link. The same holds for an upgrade and for
+going back: the same line, run again, finishes what it began. If it says that
+it is running already, a run in the terminal you lost still waits there; it
+gives the line that ends that one.
 
 Every `docker` command runs with `sudo`. Adding yourself to the `docker`
 group instead is root without a password: anyone with your login could start
@@ -152,7 +161,7 @@ older than 29, do [one thing first](#the-store-docker-keeps-images-in).
 ```sh
 V=vX.Y.Z
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
-for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}"; done
+for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml && test -f "rootwell-image_${V}.tar" || { rm -f install.sh docker-compose.yml "rootwell-image_${V}.tar"; echo 'STOP: the download did not verify and was removed'; }
 rm -f allowed_signers SHA256SUMS SHA256SUMS.sig
@@ -219,11 +228,13 @@ carries it. A backup of the whole server, or `etckeeper`'s history of
 `/etc/rootwell/key` out of it.
 
 If you change a directory in `.env`, write it as `install.sh` does: on a line
-of its own, once, with letters, digits and `/ . _ -` only, and no quotes,
-spaces or comment after it. A comment goes on its own line. Docker Compose
+of its own, once, with letters, digits and `/ . _ -` only, no `/` at its end,
+and no quotes, spaces or comment after it. A comment goes on its own line.
+Docker Compose
 takes other forms too, but `install.sh` refuses them rather than read another
-directory than Compose mounts. It also refuses an override that mounts the
-data, the key or the backups from elsewhere.
+directory than Compose mounts. It also refuses an override that mounts
+anything into Rootwell's containers, or the data, the key or the backups from
+elsewhere: a vault it does not see is one it would not copy.
 
 Rootwell's commands run in `/etc/rootwell`, with `sudo`:
 
@@ -285,12 +296,14 @@ moving to. `install.sh` finds the vault and upgrades it instead:
    a full disk say, nothing else changes and the release it stopped starts
    again;
 3. it keeps the compose file of the release it leaves, as
-   `/etc/rootwell/docker-compose-OLD.yml`, puts the new one in its place and
-   starts it;
+   `/etc/rootwell/docker-compose-OLD.yml`, writes down in
+   `/etc/rootwell/last-step` which upgrade this is, puts the new compose file
+   in place and starts it. If these cannot be written, nothing else changes
+   either;
 4. once the new release runs, it removes every Rootwell image no container
    uses, picked by the label each one carries, so no other image on the
-   server is touched, and the vault copies earlier upgrades made: only this
-   upgrade's copy stays, the one going back starts from.
+   server is touched, and the vault copies and compose files earlier upgrades
+   left: only this upgrade's stay, the ones going back starts from.
 
 That copy holds the vault as it was, with every key in it then, also those
 you delete afterwards. Once the new release runs well, remove it; the next
@@ -303,26 +316,49 @@ to go on, and changes nothing, if the data directory holds no vault although
 Rootwell has run there, such as when its disk is not mounted, or if
 `/etc/rootwell/release` does not say which release runs.
 
+If the new release does not start, or the upgrade was stopped, run its lines
+again or go back as below. Until one of these is done, `install.sh` refuses
+every other release: put over this one, it would take the way back to the
+release that worked.
+
 ## Going back
 
-Never start an older release on a vault a newer one has opened. Go back from
-the copy the upgrade made, into a new, empty data directory. Set `BACK` to
-the release you go back to, the one the upgrade left:
+Never start an older release on a vault a newer one has opened. `install.sh`
+goes back to the release the last upgrade left, on the copy of the vault that
+upgrade made. Go to the folder of the release the server runs, in your home
+directory:
 
 ```sh
-cd /etc/rootwell
-LEFT=$(cat release) BACK=vX.Y.Z
-sudo docker compose stop rootwell && test -f "docker-compose-${BACK}.yml" && sudo install -d -m 0700 -o 65532 -g 65532 "/srv/rootwell/data-${BACK}" && sudo cp "docker-compose-${BACK}.yml" docker-compose.yml && sudo sed -i "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=/srv/rootwell/data-${BACK}|" .env && sudo docker compose run --rm maintenance restore "/backup/rootwell-before-${LEFT}.db" /data /key/instance.key && echo "${BACK}" | sudo tee release && sudo docker compose up -d rootwell
+cd ~ && cd "rootwell-$(cat /etc/rootwell/release)"
 ```
 
-- `restore` writes the copy into the new, empty `data-BACK` directory, and
-  keeps it only if it opens with the key file.
+Then, in that folder:
+
+```sh
+sudo sh install.sh --back
+```
+
+If the folder is gone, paste the install lines of the release that runs once
+more first; they start it again and change nothing else.
+
+- It finds out itself which release and which copy these are, and checks both
+  before it stops anything.
+- That release's own `restore` writes the copy into a new, empty directory
+  beside the data directory, such as `/srv/rootwell/data-vX.Y.Z`, and keeps
+  it only if everything in it opens with the key file. If it does not, the
+  release that ran starts again.
 - The certificates come back as they were before the upgrade; anything done
   after it is not in the copy.
 - The upgrade removed the older image: Docker fetches it again by its
-  digest. Without a registry, `sudo docker load -i` its image file first.
-- The data directory the newer release used stays. Remove it once you are
-  sure.
+  digest. A server that should not reach `ghcr.io` takes that release's image
+  file, with `--image=` and its path after `--back`.
+- The data directory the newer release used stays, with every key in it.
+  `install.sh` prints the line that removes it, for once you are sure.
+- Stopped half way, by a lost connection say? Run the last line again, in the
+  same folder. Until the older release is in place again, `install.sh` refuses
+  every other line; from then on each line says which vault it goes on with.
+  Run again after it is done, `--back` starts the same release: it never goes
+  back a second one.
 
 ## Removing it
 

@@ -12,7 +12,7 @@ import (
 // a code or a passkey after the password, within the last 30 days. The
 // account keeps the digest of each such cookie, at most ten; every complete
 // sign-in replaces the browser's cookie with a new one, and a password change
-// or a setup forgets them all.
+// or a setup forgets them all but the browser that made it.
 //
 // A known device's failed sign-ins count against that device alone. Without
 // one, they count against the account name and the source address. So people

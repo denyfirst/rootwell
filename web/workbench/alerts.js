@@ -240,10 +240,14 @@
     }
   }
 
+  // The latest sends; the older ones wait behind a button.
+  const latest = 20;
+  let older = false;
   function drawLog() {
     const log = $("log");
     if (!current.log.length) return log.replaceChildren(ui.el("p", "meta", "Nothing sent yet."));
-    log.replaceChildren(...current.log.map((entry) => {
+    const shown = older ? current.log : current.log.slice(0, latest);
+    const rows = shown.map((entry) => {
       const row = ui.el("div", "file-chip");
       const words = ui.el("div");
       words.appendChild(ui.el("strong", "", entry.subject));
@@ -256,7 +260,14 @@
         row.appendChild(ui.el("span", result ? "pill pill-bad" : "pill pill-good", channel === "email" ? "E-mail" : "Telegram"));
       }
       return row;
-    }));
+    });
+    if (shown.length < current.log.length) {
+      const more = ui.el("button", "btn btn-ghost btn-sm", `Show ${current.log.length - shown.length} older`);
+      more.type = "button";
+      more.addEventListener("click", () => { older = true; drawLog(); });
+      rows.push(more);
+    }
+    log.replaceChildren(...rows);
   }
 
   async function load() {

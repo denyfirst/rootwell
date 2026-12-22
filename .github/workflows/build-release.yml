@@ -15,8 +15,11 @@ name: Build release artifacts
 #
 # So the two are done by different parties. The build happens here and the
 # maintainer signs the result rather than producing it: this workflow builds
-# and cannot sign, the maintainer signs and does not build, and compromising
-# either alone yields nothing. Before signing, the maintainer rebuilds every
+# and cannot sign, and the maintainer signs and does not build. Whoever takes
+# over this workflow gets nothing signed. Whoever takes over the maintainer's
+# machine gets more, since both keys are used there, but not in secret: what
+# they sign either rebuilds from source anybody can read, or reproduce.yml
+# says in public that it does not. Before signing, the maintainer rebuilds every
 # artifact from the tag on their own machine and signs only if every byte
 # matches (scripts/release.ps1, which always compares); Porch measured on
 # 2026-08-23 that a build from Windows matches this one, and Rootwell's did
@@ -47,6 +50,13 @@ on:
         required: true
 
 permissions: {}
+
+# One build of a tag at a time. Two, one from the push and one started by
+# hand, would delete and replace each other's draft half way (ADR 0116).
+# The second waits; a build that has begun is never cancelled.
+concurrency:
+  group: build-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   # A tag is a release only if the maintainer made it, on the default
