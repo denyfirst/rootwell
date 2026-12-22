@@ -46,6 +46,12 @@ func (k encryptedKey) open(password []byte) ([]byte, error) {
 	}
 	plain := make([]byte, len(k.ciphertext))
 	cipher.NewCBCDecrypter(block, k.iv).CryptBlocks(plain, k.ciphertext)
+	return unpad(plain)
+}
+
+// unpad returns plain without its padding, or clears it when it has none: the
+// password was wrong.
+func unpad(plain []byte) ([]byte, error) {
 	padding := int(plain[len(plain)-1])
 	if padding == 0 || padding > aes.BlockSize ||
 		!bytes.Equal(plain[len(plain)-padding:], bytes.Repeat([]byte{byte(padding)}, padding)) {
@@ -190,6 +196,12 @@ func withInputKey(input, password []byte, use func(any, keymatch.Encoding) error
 	if err != nil {
 		return err
 	}
+	return withOpened(der, encoding, use)
+}
+
+// withOpened lends the key in der, which came out of an encrypted one, and
+// clears der whatever comes of it.
+func withOpened(der []byte, encoding keymatch.Encoding, use func(any, keymatch.Encoding) error) error {
 	defer clear(der)
 	// With a wrong password the padding is still right about once in 256
 	// tries, so contents that are no key mean a wrong password too.

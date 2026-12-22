@@ -11,8 +11,19 @@ import (
 	"github.com/denyfirst/rootwell/internal/csrworkbench"
 )
 
-func csrFailure() js.Value {
-	return js.ValueOf(map[string]any{"schema_version": csrworkbench.SchemaVersion, "ok": false, "result": nil, "error": "csr-operation-failed"})
+func csrFailure() js.Value { return csrRefusal(nil) }
+
+// csrRefusal names what is wrong with the key a person chose, and nothing
+// else: no other failure says more than that there is no answer.
+func csrRefusal(err error) js.Value {
+	code := "csr-operation-failed"
+	if err != nil {
+		switch named := fileCode(err); named {
+		case "input-password-required", "wrong-password", "private-key-too-large":
+			code = named
+		}
+	}
+	return js.ValueOf(map[string]any{"schema_version": csrworkbench.SchemaVersion, "ok": false, "result": nil, "error": code})
 }
 
 func csrOptions(value string) (string, csrworkbench.Params, string, bool) {
@@ -82,7 +93,7 @@ func csrOperation(_ js.Value, args []js.Value) (response any) {
 			key, keyPassword, cleanup, keyErr := normalizedKey(input, password)
 			defer cleanup()
 			if keyErr != nil {
-				return response
+				return csrRefusal(keyErr)
 			}
 			output, err = csrworkbench.FromKey(key, keyPassword, params, format)
 		}
@@ -107,7 +118,7 @@ func csrOperation(_ js.Value, args []js.Value) (response any) {
 	if err != nil {
 		clear(output.Bytes)
 		clear(output.CSR)
-		return response
+		return csrRefusal(err)
 	}
 	if public != nil {
 		encoded, err := json.Marshal(struct {

@@ -55,8 +55,16 @@ for (const [c,k,p] of [[certificate,encrypted,empty],[certificate,encrypted,enco
 }
 const signed = rootwellCSROperate("key", encrypted, empty, currentPassword, JSON.stringify({ algorithm: "", params, format: "pem" }));
 assert.equal(signed.ok, true); verifyOpenSSL(signed.result.bytes, "pem");
-assert.equal(rootwellCSROperate("key", encrypted, empty, empty, JSON.stringify({ algorithm: "", params, format: "pem" })).ok, false);
-assert.equal(rootwellCSROperate("key", encrypted, empty, encoder.encode("wrong"), JSON.stringify({ algorithm: "", params, format: "pem" })).ok, false);
+const refused = (input, password, names = params) => {
+  const answer = rootwellCSROperate("key", input, empty, password, JSON.stringify({ algorithm: "", params: names, format: "pem" }));
+  assert.equal(answer.ok, false); assert.equal(answer.result, null);
+  return answer.error;
+};
+assert.equal(refused(encrypted, empty), "input-password-required");
+assert.equal(refused(encrypted, encoder.encode("wrong")), "wrong-password");
+// Nothing but what is wrong with the key is named.
+assert.equal(refused(encoder.encode("secret-sentinel"), empty), "csr-operation-failed");
+assert.equal(refused(key, empty, { ...params, dns_names: ["not a name"] }), "csr-operation-failed");
 for (const algorithm of ["ec-p256", "rsa-2048"]) {
   const password = encoder.encode(fixture.password);
   const output = rootwellCSROperate("generate", empty, empty, password, JSON.stringify({ algorithm, params, format: "" }));

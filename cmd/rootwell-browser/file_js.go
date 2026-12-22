@@ -169,6 +169,10 @@ func pfxCode(err error, fallback string) string {
 		return "pfx-key-too-large"
 	case "unsupported":
 		return "pfx-unsupported"
+	case "certificate-value-limit":
+		return "pfx-certificate-value-limit"
+	case "certificate-key-too-large":
+		return "pfx-certificate-key-too-large"
 	case "contents":
 		if errors.Is(err, pfxinspect.ErrInvalid) {
 			return "pfx-contents"

@@ -424,7 +424,8 @@ assert.equal(invalidBundleRequest.error, "invalid-browser-request");
   assert.equal(JSON.parse(globalThis.rootwellAnalyze([bytes("tangled")])).error, "too-much-checking");
   assert.equal(JSON.parse(globalThis.rootwellAnalyze([bytes("leaf"), bytes("issuer"), bytes("root")])).result.certificates.length, 3);
   assert.equal(JSON.parse(globalThis.rootwellExplore(bytes("many_names"))).ok, false);
-  for (const [name, code] of [["pfx_large", "pfx-key-too-large"], ["pfx_far_large", "pfx-key-too-large"], ["pfx_tangled", "pfx-too-much-checking"]]) {
+  for (const [name, code] of [["pfx_large", "pfx-key-too-large"], ["pfx_far_large", "pfx-key-too-large"], ["pfx_tangled", "pfx-too-much-checking"],
+    ["pfx_many_names", "pfx-certificate-value-limit"], ["pfx_large_cert", "pfx-certificate-key-too-large"]]) {
     assert.equal(JSON.parse(globalThis.rootwellPFXInspect(bytes(name), pfxPassword)).error, code, name);
     assert.equal(globalThis.rootwellPFXImport(bytes(name), pfxPassword).error, code, name);
   }

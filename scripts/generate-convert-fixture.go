@@ -133,7 +133,7 @@ func main() {
 	// Only the public half of this key exists.
 	largeModulus := new(big.Int).SetBit(new(big.Int), limits.MaxRSAKeyBits, 1)
 	largeModulus.SetBit(largeModulus, 0, 1)
-	largeKeyDER, _ := issue(&x509.Certificate{SerialNumber: big.NewInt(4), Subject: pkix.Name{CommonName: "large-key.shop.test"},
+	largeKeyDER, largeKeyCertificate := issue(&x509.Certificate{SerialNumber: big.NewInt(4), Subject: pkix.Name{CommonName: "large-key.shop.test"},
 		NotBefore: start, NotAfter: start.AddDate(0, 0, 90)}, issuer, &rsa.PublicKey{N: largeModulus, E: 65537}, issuerKey)
 	leafPEM, issuerPEM, keyPEM := encode("CERTIFICATE", leafDER), encode("CERTIFICATE", issuerDER), encode("PRIVATE KEY", leafPKCS8)
 	pfx, err := pfxcreate.Create(leafPEM, keyPEM, issuerPEM, pfxPassword)
@@ -186,9 +186,13 @@ func main() {
 	check(err)
 	farTooLargePFX, err := pkcs12.Modern2023.Encode(farTooLarge, leaf, nil, pfxPassword)
 	check(err)
-	manyNames, _ := issue(&x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "names.shop.test"},
+	manyNames, manyNamesCertificate := issue(&x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "names.shop.test"},
 		NotBefore: start, NotAfter: start.AddDate(0, 0, 90),
 		ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: manyEmptyNames(20_000)}}}, issuer, &leafKey.PublicKey, issuerKey)
+	manyNamesPFX, err := pkcs12.Modern2023.Encode(leafKey, leaf, []*x509.Certificate{manyNamesCertificate}, pfxPassword)
+	check(err)
+	largeCertificatePFX, err := pkcs12.Modern2023.Encode(leafKey, leaf, []*x509.Certificate{largeKeyCertificate}, pfxPassword)
+	check(err)
 	// Nine authorities of one name on the curve that costs the most to check,
 	// each signed by the next: every one could have signed every other.
 	tangledKeys := make([]*ecdsa.PrivateKey, 9)
@@ -244,6 +248,8 @@ func main() {
 		"old_large":       b64(pem.EncodeToMemory(tooLargeOld)),
 		"pfx_large":       b64(tooLargePFX),
 		"pfx_far_large":   b64(farTooLargePFX),
+		"pfx_many_names":  b64(manyNamesPFX),
+		"pfx_large_cert":  b64(largeCertificatePFX),
 		"pfx_tangled":     b64(tangledPFX),
 		"pfx_password":    pfxPassword,
 		"key_password":    keyPassword,

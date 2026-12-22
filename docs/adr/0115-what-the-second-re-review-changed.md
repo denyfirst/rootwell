@@ -207,3 +207,72 @@ Forty random runs of bbolt, and 220 longer ones on the lab machine with a
 crash in many of their writes, never gave a file that is not sound.
 `cmd/rootwelld/full_disk_linux_test.go` has the commands. Thirty-four
 versions of the code, each bent in one place, all fail a test.
+
+## Files (R2D-1 to R2D-4; amends ADR 0113)
+
+### Context
+
+- **A key could leave out numbers and still be calculated with (R2D-1, Low).**
+  crypto/x509 reads an RSA key without its three CRT values and calculates
+  them, which takes the cube of the length of a factor. Each number was
+  measured, but a missing one was not missed. A locked key of 3 KB kept a page
+  busy for 9 seconds and the server for 2; in a PFX, where only the length of
+  the key counts, a prepared file ran into the page's deadline. A key could
+  also have thousands of primes, and was read again for each certificate.
+- **Website check followed a replacement one step (R2D-2, Low).** Where a
+  certificate had been replaced twice and the site still sent the first, the
+  page spoke of the second. It told a person to renew, or to wait, although
+  the right certificate was already kept.
+- **Two refusals had no name (R2D-3, Info).** The Request page answered a key
+  that is too large with "Check the key file and its password", and a PFX with
+  a certificate of too many names was said not to hold a key with its
+  certificate.
+- **A file of one P-521 authority and its certificates can be refused
+  (R2D-4, Info)**, and ADR 0113 did not say so.
+- **A made-up key counted as the certificate's (Info).** For an RSA key of more
+  than two primes, Go compares neither the primes nor the private exponent with
+  the modulus. A key with the public numbers of any certificate, and 3, 5 and 7
+  for primes, was "matched" and could be saved as its key, though it signs
+  nothing.
+
+### Decision
+
+1. **A key has all of its numbers, and at most five primes.** The size check
+   refuses any other before crypto/x509 sees it. RFC 8017 requires the CRT
+   values, every tool writes them, and OpenSSL makes no key of more than five
+   primes. In a PFX the decoder reads the key itself, so there the cost stays,
+   and ADR 0113 now names it among those it accepts.
+2. **Website check names the newest one kept.** It follows each replacement to
+   the last record there is, and stops at one it has already passed.
+3. **The Request page says what is wrong with the key**: too large, locked, or
+   not opened by that password. A PFX says when a certificate in it lists too
+   many names or has a key too large.
+4. **A key of more than two primes must sign once** before it counts as the key
+   of a certificate: its primes must give the modulus, and a signature made
+   with it must check with the public key. Keys of two primes are compared as
+   they are read, so they pay nothing.
+
+### Rejected alternatives
+
+- **Open the key of a PFX ourselves first, to measure it.** A second key hidden
+  in the encrypted safe would still reach the decoder, so the accepted cost
+  would remain, and there would be a second reader of PFX encryption to keep
+  right.
+- **Refuse keys of more than two primes.** They are rare, but OpenSSL makes
+  them, and nothing is wrong with one that works.
+
+### Verified by
+
+`TestAKeyWithoutAllItsNumbersOrWithManyPrimesIsRefused`,
+`TestAMadeUpKeyOfThreePrimesDoesNotMatch`, `TestAPFXWithAMadeUpKeyIsRefused`,
+`TestACertificateTooCostlyInAPFXIsNamed`, `TestAKeyBagHoldsEightKiB`,
+`TestWhatComesOutOfALockedKeyIsCleared`,
+`TestExistingKeyCSRFormatsAndEncryptedInput`,
+`FuzzWhatCryptoX509ReadsIsMeasured`, and the page tests
+`scripts/test-browser-wasm.mjs`, `scripts/test-browser-csr.mjs`,
+`scripts/test-request.mjs`, `scripts/test-convert.mjs`,
+`scripts/test-certificates.mjs` and `scripts/test-website-check.mjs`. Three of
+them close gaps the reviewer found by bending the code: the limit of the key
+bag, the clearing of what comes out of a locked key, and a kept certificate
+that has ended. Thirty-three versions of the code, each bent in one place, all
+fail a test.

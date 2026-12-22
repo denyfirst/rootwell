@@ -346,7 +346,14 @@
     const same = records.find((r) => plainFingerprint(r.fingerprint) === sent);
     if (same && !same.replaced_by) return keptNotice("good", "This is the certificate you keep in Rootwell.", keptLink(same, "See it in Certificates"));
     if (same) {
-      const newer = records.find((r) => plainFingerprint(r.fingerprint) === plainFingerprint(same.replaced_by));
+      // The newest one kept: the one that replaced it may be replaced too.
+      let newer = null;
+      const passed = new Set([same]);
+      for (let next = same; next && next.replaced_by;) {
+        const by = plainFingerprint(next.replaced_by);
+        next = records.find((r) => plainFingerprint(r.fingerprint) === by && !passed.has(r));
+        if (next) { newer = next; passed.add(next); }
+      }
       if (newer && waits(newer)) {
         return keptNotice("info", `The site still sends a certificate you have replaced. Browsers accept the newer one from ${shortDate(newer.not_before)}: put it on the server then.`, keptLink(newer, "See the newer one"));
       }

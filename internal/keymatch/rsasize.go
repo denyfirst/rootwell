@@ -26,6 +26,10 @@ type rsaPrivateNumbers struct {
 
 type rsaExtraFactor struct{ Prime, Exp, Coeff *big.Int }
 
+// maxExtraPrimes is how many primes a key may have besides P and Q. OpenSSL
+// makes keys of at most five in all, and only of 8,192 bits or more.
+const maxExtraPrimes = 3
+
 // pkcs8Outer is what crypto/x509 reads of a PKCS#8 key: like it, this ignores
 // the attributes that may follow.
 type pkcs8Outer struct {
@@ -40,7 +44,14 @@ type pkcs8Outer struct {
 // square of their length or more, and a small modulus may come with factors
 // of any size, so each number is measured. What cannot be read is refused
 // too, as crypto/x509 refuses it: nothing unmeasured passes.
+//
+// A key must have all of its numbers. crypto/x509 also reads one without its
+// CRT values, and calculates them, which takes the cube of the length of P:
+// seconds for a key within the limit. Every tool writes them.
 func CheckPKCS1Size(der []byte) error {
+	if err := validatePKCS1Structure(der); err != nil {
+		return err
+	}
 	var key rsaPrivateNumbers
 	rest, err := asn1.Unmarshal(der, &key)
 	numbers := []*big.Int{key.N, key.D, key.P, key.Q, key.Dp, key.Dq, key.Qinv}
@@ -55,7 +66,7 @@ func CheckPKCS1Size(der []byte) error {
 		}
 	}
 	switch {
-	case err != nil || len(rest) != 0:
+	case err != nil || len(rest) != 0 || len(key.AdditionalPrimes) > maxExtraPrimes:
 		return ErrInvalidPrivateKey
 	case largest > limits.MaxRSAKeyBits:
 		return ErrPrivateKeyResourceLimit

@@ -360,6 +360,33 @@ for (const bad of ["", "   ", "shop example.com"]) {
   row = await kept([record(sentHex, { replaced_by: colons(newerHex) }), record(newerHex, { not_before: days(-90), not_after: days(-1) })]);
   assert.equal(row.children[0].className, "notice weak");
   assert.equal(row.text(), "The site still sends a certificate you have replaced, and the newer one has ended too. Renew it, then put it on the server. See the newer one");
+  // The newer one was replaced too: the newest is named, whatever the ones
+  // between say, and however they are ordered in the list.
+  const between = "5b".repeat(32);
+  for (const middle of [{ not_after: days(-1) }, { not_before: days(5), not_after: days(400) }, { not_after: days(500) }]) {
+    const records = [record(sentHex, { replaced_by: colons(between) }), record(between, { replaced_by: colons(newerHex), ...middle }), record(newerHex, { not_after: days(400) })];
+    for (const list of [records, [...records].reverse()]) {
+      row = await kept(list);
+      assert.equal(row.text(), "The site still sends a certificate you have replaced. Put the newer one on the server. See the newer one");
+      assert.equal(linkOf(row).href, "/certificates#" + newerHex);
+    }
+  }
+  row = await kept([record(sentHex, { replaced_by: colons(between) }), record(between, { replaced_by: colons(newerHex), not_after: days(400) }), early(newerHex)]);
+  assert.match(row.text(), /Browsers accept the newer one from .+: put it on the server then\. See the newer one$/);
+  assert.equal(linkOf(row).href, "/certificates#" + newerHex);
+  // A newest one that is not kept any more ends the way at the one before it.
+  row = await kept([record(sentHex, { replaced_by: colons(between) }), record(between, { replaced_by: colons(newerHex), not_after: days(400) })]);
+  assert.equal(linkOf(row).href, "/certificates#" + between);
+  // Records that replace each other do not keep the page busy.
+  row = await kept([record(sentHex, { replaced_by: colons(between) }), record(between, { replaced_by: colons(sentHex), not_after: days(400) })]);
+  assert.equal(linkOf(row).href, "/certificates#" + between);
+  row = await kept([record(sentHex, { replaced_by: colons(sentHex) })]);
+  assert.equal(linkOf(row).href, "/certificates#" + sentHex);
+  // Both kept ones end later than the site's: one has ended, the other starts
+  // soon. The one that ended is not the one to use.
+  row = await kept([record("18".repeat(32), { not_before: days(-90), not_after: days(-1) }), early("19".repeat(32))], "shop.example.com", { ...report, presented: [{ ...sent, not_after: days(-20) }, inter], path: [] });
+  assert.match(row.text(), /put it on the server then\. See yours$/);
+  assert.equal(linkOf(row).href, "/certificates#" + "19".repeat(32));
   // The site's certificate ended, and so did the later one kept here.
   const ended = { ...report, presented: [{ ...sent, not_after: days(-20) }, inter], path: [] };
   row = await kept([record("17".repeat(32), { not_before: days(-90), not_after: days(-2) })], "shop.example.com", ended);

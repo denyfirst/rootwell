@@ -121,6 +121,40 @@ func TestAKeyTooLargeIsNamedAndNeverCalledAWrongPassword(t *testing.T) {
 	}
 }
 
+// What came out of a locked key is gone once it was used or refused, whatever
+// it was.
+func TestWhatComesOutOfALockedKeyIsCleared(t *testing.T) {
+	key := testInputs(t, testKey(t, "ECDSA"))["pkcs8-der"]
+	gone := func(name string, plain []byte) {
+		t.Helper()
+		if len(plain) == 0 || !bytes.Equal(plain, make([]byte, len(plain))) {
+			t.Errorf("%s: what came out of the locked key is still there", name)
+		}
+	}
+	used, calls := bytes.Clone(key), 0
+	if err := withOpened(used, "", func(any, keymatch.Encoding) error { calls++; return nil }); err != nil || calls != 1 {
+		t.Fatalf("a whole key: %v, lent %d times", err, calls)
+	}
+	gone("a key that was used", used)
+	for name, refused := range map[string][]byte{"no key": []byte("not a key"), "a large key": largeKey(t, 8193)} {
+		refused = bytes.Clone(refused)
+		if err := withOpened(refused, "", func(any, keymatch.Encoding) error { t.Error("lent"); return nil }); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+		gone(name, refused)
+	}
+	for name, plain := range map[string][]byte{
+		"no padding":       append(bytes.Repeat([]byte{7}, 15), 0),
+		"too much padding": append(bytes.Repeat([]byte{7}, 15), 17),
+		"uneven padding":   append(bytes.Repeat([]byte{7}, 13), 2, 3, 3),
+	} {
+		if out, err := unpad(plain); out != nil || !errors.Is(err, ErrInputPasswordWrong) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		gone(name, plain)
+	}
+}
+
 // What opens is a key with its padding. Anything else is a wrong password,
 // since a wrong password is right about the padding once in 256 tries.
 func TestOnlyAKeyWithItsPaddingOpens(t *testing.T) {

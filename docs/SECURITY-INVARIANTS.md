@@ -124,16 +124,19 @@ before the rest are decoded.
 An RSA private key is measured before anything calculates with it, and every
 number of it counts, not the modulus alone: a plain key, an encrypted PKCS#8
 key and an old-style key after they are opened. What cannot be measured is
-refused. The key in a PFX is refused before a password is tried when its bag
+refused, and so is a key that leaves out a number, which would have to be
+calculated, or has more than five primes. The key in a PFX is refused before a
+password is tried when its bag
 is longer than 8 KiB. What a certificate or request is made of is counted
 before it is read, at most 16,384 DER elements, and it lists at most 4,096
 names, uses and extensions. The signatures checked among one set of
 certificates may cost at most `signaturecost.Limit`, about two seconds in the
 pages' engine; past it the set is refused and no part of an answer is given.
 The pages and the server name each refusal, and never call a key that is too
-large a wrong password. One cost stays without a limit and is accepted: a
-second key, or a certificate with too many names, hidden inside a PFX's
-encrypted safe, opened only in a page worker stopped at its deadline or in the
+large a wrong password. One cost stays without a limit and is accepted: what a
+PFX's decoder reads by itself, which is a second key or a certificate with too
+many names hidden inside the encrypted safe, or a key without its CRT values.
+A PFX is opened only in a page worker stopped at its deadline or in the
 one-shot command line, never on the server.
 
 Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateIsRead`,
@@ -147,11 +150,13 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `TestTheBundleReaderChecksSignaturesInOnePlace`,
 `TestABundleOfManyElementsIsRefusedBeforeTheyAreRead`,
 `TestEveryNumberOfAnRSAKeyIsMeasured`, `TestNothingUnmeasuredPasses`,
+`TestAKeyWithoutAllItsNumbersOrWithManyPrimesIsRefused`,
 `FuzzWhatCryptoX509ReadsIsMeasured`,
 `TestAKeyTooLargeIsNamedAndNeverCalledAWrongPassword`,
 `TestAKeyTooLargeIsNamed`, `TestAPrivateKeyTooLargeIsNamed`,
-`TestAKeyBagTooLongIsRefusedBeforeThePassword`,
+`TestAKeyBagTooLongIsRefusedBeforeThePassword`, `TestAKeyBagHoldsEightKiB`,
 `TestAKeyJustTooLargeIsNamedAfterThePassword`,
+`TestACertificateTooCostlyInAPFXIsNamed`,
 `TestACheckIsNeverCountedBelowWhatItTook`,
 `TestABudgetStopsAtItsLimitAndStaysStopped`, `TestALargeHonestFileFits`,
 `TestProcessBoundsSignatureWork`, `TestInspectNamesTooMuchChecking`,
@@ -162,6 +167,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `FuzzEveryListedValueWasCounted`,
 `TestSplitNamesACertificateWithTooManyValues`,
 `TestLinuxWhatIsTooLargeIsRefusedByName`, `scripts/test-browser-wasm.mjs`,
+`scripts/test-browser-csr.mjs`, `scripts/test-request.mjs`,
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
@@ -1375,7 +1381,9 @@ or SEC1 private key. Private-key files are bounded to 64 KiB, every number of
 an RSA key is measured before it is used (C120), encrypted/unsupported/malformed/mixed/trailing objects and extra DER
 fields fail closed, and input paths or bytes never appear in output. Only
 canonical public-key
-material is compared; result models contain no private values. Clearing a
+material is compared; result models contain no private values. An RSA key of
+more than two primes must also sign once before it counts as a match, because
+Go does not compare its primes with its modulus (ADR 0115). Clearing a
 parsed key zeroes every word of its exported values, the ECDSA scalar
 included; it is best effort, so the browser parses keys only in one-shot
 workers (ADR 0106). A mismatch is
@@ -1384,6 +1392,8 @@ The command states that trust and algorithm policy were not evaluated and that
 the network is disabled.
 
 Guarded by `TestMatchSupportedPrivateKeyEncodings`,
+`TestAMadeUpKeyOfThreePrimesDoesNotMatch`, `TestAPFXWithAMadeUpKeyIsRefused`,
+`TestWhatComesOutOfALockedKeyIsCleared`,
 `TestMatchReportsMismatchAsVerdict`,
 `TestMatchRejectsUnsafePrivateKeyInputs`,
 `TestMatchRejectsInvalidCertificateWithoutParsingKey`,

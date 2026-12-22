@@ -275,6 +275,12 @@
       answer = await globalThis.rootwellCSRWorker.run(engine.module, "key", input, none(), password, option, signal);
       if (ticket !== generation) return;
       const value = answer && answer.ok === true && answer.result;
+      const refusal = answer && {
+        "private-key-too-large": "This key is too large. " + ui.keyTooLarge,
+        "input-password-required": "This key has a password. Enter it.",
+        "wrong-password": "That password does not open this key.",
+      }[answer.error];
+      if (refusal) { say("bad", refusal); return; }
       if (!value || !(value.csr instanceof Uint8Array) || typeof value.summary !== "string") throw new Error("answer");
       const summary = JSON.parse(value.summary);
       if (!Array.isArray(summary.dns_names) || !Array.isArray(summary.ip_addresses)) throw new Error("summary");

@@ -141,6 +141,52 @@ func TestNothingUnmeasuredPasses(t *testing.T) {
 	}
 }
 
+// crypto/x509 reads a key without its CRT values and calculates them, and one
+// of any number of primes. Both are refused before it does: the first cost
+// seconds for a key within the limit, and no tool writes either.
+func TestAKeyWithoutAllItsNumbersOrWithManyPrimesIsRefused(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := []any{0, key.N, key.E, key.D, key.Primes[0], key.Primes[1], key.Precomputed.Dp, key.Precomputed.Dq, key.Precomputed.Qinv}
+	if err := CheckPKCS1Size(marshalFields(t, whole)); err != nil {
+		t.Fatalf("a whole key: %v", err)
+	}
+	for count := 6; count < len(whole); count++ {
+		der := marshalFields(t, whole[:count])
+		if _, err := x509.ParsePKCS1PrivateKey(der); err != nil {
+			t.Fatalf("crypto/x509 no longer reads a key of %d numbers: %v", count, err)
+		}
+		if err := CheckPKCS1Size(der); !errors.Is(err, ErrInvalidPrivateKey) {
+			t.Errorf("%d numbers: CheckPKCS1Size = %v", count, err)
+		}
+		if err := CheckPKCS8Size(inPKCS8(t, der)); !errors.Is(err, ErrInvalidPrivateKey) {
+			t.Errorf("%d numbers: CheckPKCS8Size = %v", count, err)
+		}
+	}
+	for extra, want := range map[int]error{1: nil, 3: nil, 4: ErrInvalidPrivateKey, 100: ErrInvalidPrivateKey} {
+		many := numbers(2048)
+		many.Version = 1
+		for range extra {
+			many.AdditionalPrimes = append(many.AdditionalPrimes, rsaExtraFactor{number(9), number(9), number(9)})
+		}
+		if err := CheckPKCS1Size(marshal(t, many)); !errors.Is(err, want) {
+			t.Errorf("%d primes besides P and Q: CheckPKCS1Size = %v, want %v", extra, err, want)
+		}
+	}
+}
+
+// marshalFields is one DER sequence of the values.
+func marshalFields(t testing.TB, values []any) []byte {
+	t.Helper()
+	var contents []byte
+	for _, value := range values {
+		contents = append(contents, marshal(t, value)...)
+	}
+	return marshal(t, asn1.RawValue{Tag: asn1.TagSequence, IsCompound: true, Bytes: contents})
+}
+
 // Real keys pass, come through unchanged, and other kinds have no size to
 // measure.
 func TestMeasuringLeavesAKeyAsItWas(t *testing.T) {
@@ -169,8 +215,19 @@ func TestMeasuringLeavesAKeyAsItWas(t *testing.T) {
 	}
 }
 
+// strange reports whether der is a key crypto/x509 reads and Rootwell refuses
+// unmeasured: one without all of its numbers, or with too many primes.
+func strange(der []byte) bool {
+	var key rsaPrivateNumbers
+	if _, err := asn1.Unmarshal(der, &key); err == nil && len(key.AdditionalPrimes) > maxExtraPrimes {
+		return true
+	}
+	return validatePKCS1Structure(der) != nil
+}
+
 // The measured structure is the one crypto/x509 reads: whatever it accepts
-// was measured, and is within the limit or refused for its size.
+// was measured, and is within the limit or refused for its size, except the
+// two kinds no tool writes.
 func FuzzWhatCryptoX509ReadsIsMeasured(f *testing.F) {
 	key, err := rsa.GenerateKey(rand.Reader, 1024) // #nosec G403 -- a small synthetic key makes the fuzzing quick.
 	if err != nil {
@@ -184,11 +241,14 @@ func FuzzWhatCryptoX509ReadsIsMeasured(f *testing.F) {
 		if len(der) > 4<<10 {
 			return
 		}
-		if _, err := x509.ParsePKCS1PrivateKey(der); err == nil && errors.Is(CheckPKCS1Size(der), ErrInvalidPrivateKey) {
+		if _, err := x509.ParsePKCS1PrivateKey(der); err == nil && errors.Is(CheckPKCS1Size(der), ErrInvalidPrivateKey) && !strange(der) {
 			t.Fatal("crypto/x509 reads a PKCS#1 key that was not measured")
 		}
 		if _, err := x509.ParsePKCS8PrivateKey(der); err == nil && errors.Is(CheckPKCS8Size(der), ErrInvalidPrivateKey) {
-			t.Fatal("crypto/x509 reads a PKCS#8 key that was not measured")
+			var outer pkcs8Outer
+			if _, err := asn1.Unmarshal(der, &outer); err != nil || !strange(outer.PrivateKey) {
+				t.Fatal("crypto/x509 reads a PKCS#8 key that was not measured")
+			}
 		}
 	})
 }

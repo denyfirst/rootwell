@@ -220,6 +220,9 @@ func FromKey(input, password []byte, params Params, format string) (Output, erro
 		return err
 	})
 	if err != nil {
+		if browserprivateconvert.InputRefusal(err) {
+			return Output{}, err
+		}
 		return Output{}, ErrInvalid
 	}
 	output, err := Convert(csr, summary.RequestFingerprint, format)

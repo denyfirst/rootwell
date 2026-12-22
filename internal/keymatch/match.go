@@ -91,10 +91,14 @@ func Match(certificateInput, privateKeyInput []byte) (result Result, err error) 
 	}
 	defer clear(privateSPKI)
 
+	matches := len(certificateSPKI) == len(privateSPKI) && subtle.ConstantTimeCompare(certificateSPKI, privateSPKI) == 1
+	if matches && !Works(privateKey) {
+		return Result{}, ErrInvalidPrivateKey
+	}
 	digest := sha256.Sum256(privateSPKI)
 	bits, curve := publicKeyDetails(privatePublicKey)
 	return Result{
-		Match:                   len(certificateSPKI) == len(privateSPKI) && subtle.ConstantTimeCompare(certificateSPKI, privateSPKI) == 1,
+		Match:                   matches,
 		CertificateEncoding:     certificateEncoding,
 		PrivateKeyEncoding:      privateKeyEncoding,
 		CertificateKeyAlgorithm: certificate.PublicKeyAlgorithm.String(),
@@ -138,7 +142,34 @@ func WithMatchedKey(certificateInput, privateKeyInput []byte, use func(*x509.Cer
 	if len(certificateSPKI) != len(keySPKI) || subtle.ConstantTimeCompare(certificateSPKI, keySPKI) != 1 {
 		return ErrKeyMismatch
 	}
+	if !Works(key) {
+		return ErrInvalidPrivateKey
+	}
 	return use(certificate, key)
+}
+
+// Works reports whether a parsed private key does what its public key says.
+// Reading a key shows that, except for an RSA key of more than two primes: Go
+// then compares neither the primes nor the private exponent with the modulus,
+// so anyone could write a key for the public key of a certificate that signs
+// nothing. Such a key signs once here, and is checked.
+func Works(key any) bool {
+	value, ok := key.(*rsa.PrivateKey)
+	if !ok || len(value.Primes) == 2 {
+		return true
+	}
+	product := big.NewInt(1)
+	for _, prime := range value.Primes {
+		next := new(big.Int).Mul(product, prime)
+		wipe(product)
+		product = next
+	}
+	if product.Cmp(value.N) != 0 {
+		return false
+	}
+	digest := sha256.Sum256([]byte("Rootwell checks that this key signs"))
+	signature, err := rsa.SignPKCS1v15(nil, value, crypto.SHA256, digest[:])
+	return err == nil && rsa.VerifyPKCS1v15(&value.PublicKey, crypto.SHA256, digest[:], signature) == nil
 }
 
 // ClearParsedKey best-effort clears Go's exported private-key structures.
