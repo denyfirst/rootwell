@@ -318,7 +318,7 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
   (ADR 0033) and `go.etcd.io/bbolt` (ADR 0088). ADR 0107 moved five of them
   to their latest versions on 18 December 2026. `go.mod` and `go.sum` pin
   them, CI verifies their checksums, and govulncheck reads them on every
-  change, every week and before every release build.
+  change, every night and before every release build.
 - Adding a dependency requires a committed decision record covering ownership,
   maintenance, vulnerability history, transitive code, license, parser limits,
   and the security benefit over the standard library.

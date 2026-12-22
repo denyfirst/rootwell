@@ -31,6 +31,8 @@ signed, and a release is published and reproduced already held. These did not:
 - **The release was signed in the folder somebody works in.** `release.ps1`
   refuses files git ignores, and such a folder gathers them: old builds, logs,
   a key file for a test. They had to be moved aside on the day of a release.
+- **Known vulnerabilities were looked for once a week.** One published on a
+  Tuesday would have waited for six days.
 - **The papers.** They said that taking over either party to a release yields
   nothing. That is true of the workflow. The maintainer's machine holds the
   key that signs commits and tags, a GitHub login that administers the
@@ -61,12 +63,15 @@ signed, and a release is published and reproduced already held. These did not:
    apart, in place of a list of tools' folders. Go passes over such a folder,
    and `build.sh` reads what it copies by name.
 8. **The statement that pushes a tag looks first.** It pushes only where a push
-   goes to this repository, and only a tag on the commit GitHub's `main` is on,
+   goes to this repository on GitHub and nowhere else, whichever way its address
+   is written, and only a tag on the commit GitHub's `main` is on,
    which it asks GitHub for. The maintainer no longer has to compare two hashes
    by eye. The first version asked the local `main`, and would have pushed a tag
    on a commit made there by mistake and never pushed.
 9. **The release is signed in a folder of its own,** a worktree of the tag that
    holds the tag and nothing else, and goes away once `reproduce.yml` is green.
+10. **`security-watch.yml` runs every night,** on `main` and on the newest
+    release.
 
 ## Rejected alternatives
 
@@ -87,6 +92,6 @@ and twice for one; `scripts/test-release-script.sh`;
 `scripts/test-publish-block.sh`, as Porch has one; `scripts/test-tag-push.sh`;
 `scripts/check-release-workflows.mjs`; and the CI job "The same release bytes on
 Windows, and a release script that signs". Each setting of `build.sh`, left to
-the machine, changes the bytes or stops the build, and thirty-nine bent versions
+the machine, changes the bytes or stops the build, and forty-four bent versions
 of the lines, the workflows, `release.ps1`, the publish block, the push and the
 signing folder all fail a test.

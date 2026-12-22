@@ -127,7 +127,7 @@ change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
 git checkout main
 git pull
 git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release."
-if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+if ("$(git remote get-url --push --all origin)" -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
 } elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0-rc1^{commit}')`trefs/heads/main") {
 Write-Host "STOP: v0.1.0-rc1 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
@@ -194,7 +194,7 @@ git tag -s v0.1.0 -m "rootwell v0.1.0"
 # mistake is on no branch of GitHub, and git pull does not say so.
 # A tag that is there already means either that this version is released or
 # that something older than you think is about to be: cut the next number.
-if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+if ("$(git remote get-url --push --all origin)" -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
 } elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0^{commit}')`trefs/heads/main") {
 Write-Host "STOP: v0.1.0 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0"

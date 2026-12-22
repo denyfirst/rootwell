@@ -20,7 +20,8 @@
 //   - one build of a tag runs at a time, and none that has begun is cancelled;
 //   - what CI builds on Windows is compared with what it builds on Linux, and
 //     release.ps1, the publish block and the push of a tag are run there
-//     (ADR 0116).
+//     (ADR 0116);
+//   - known vulnerabilities are looked for every night (ADR 0116).
 //
 //   node scripts/check-release-workflows.mjs
 //
@@ -147,6 +148,10 @@ for (const name of workflows) {
 const build = code(read('.github/workflows/build-release.yml').split('\n'));
 if (!build.includes('\nconcurrency:\n  group: build-release-${{ inputs.tag || github.ref_name }}\n  cancel-in-progress: false\n')) {
   problems.push('build-release.yml lets two builds of one tag run at once, or cancels one that has begun');
+}
+
+if (!/^ {4}- cron: "\d+ \d+ \* \* \*"$/m.test(code(read('.github/workflows/security-watch.yml').split('\n')))) {
+  problems.push('security-watch.yml does not run every night');
 }
 
 const ci = jobs(read('.github/workflows/ci.yml'));
