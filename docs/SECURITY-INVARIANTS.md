@@ -321,11 +321,15 @@ kept, and a name an older version kept is dropped (ADR 0100). What failed
 comes first, then a server whose key was not seen, then the rest. A change is
 told through the alert channels (C117): another certificate than the one last
 told, or a problem not told yet, also on a site that has another one; a
-problem that is gone is told again if it comes back (ADR 0114). It counts as
+problem that is gone is told again if it comes back (ADR 0114). A certificate
+that ends soon, is outside its dates or is weak is told for itself, also when
+another one of the chain was told for the same; a check that got no answer
+forgets no problem, since it saw none (ADR 0115). It counts as
 told only once a channel delivered it, or when none is set up, and then also
 when the vault cannot record it; otherwise the next check that still finds it
 says it again. Trouble with one site's alert keeps no other site from its
-check. The message holds the target, dates and Rootwell's sentences. The
+check, and is named on the daemon's log. The message holds the target, dates
+and Rootwell's sentences. The
 first check after watching tells nothing.
 
 Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`,
@@ -334,8 +338,15 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestNotifySaysWhenNothingArrived`,
 `TestANewProblemIsToldOnASiteThatHasOneAlready`,
 `TestAnOlderToldProblemIsSaidOnceMore`,
+`TestWhatIsToldOfASiteCheckByCheck`,
+`TestAPersonIsToldExactlyWhatTheyDoNotKnow`,
+`TestTheSameProblemOfAnotherCertificateIsTold`,
+`TestAProblemOfOneCertificateNamesIt`,
+`TestLinuxEachCertificateThatEndsSoonIsTold`,
 `TestTheMostImportantProblemOfAWatchedSiteComesFirst`,
 `TestAlertTroubleIsNamed`,
+`TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
+`TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
 `TestLinuxACopiedChainIsToldOnASiteThatEndsSoon`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
@@ -354,7 +365,11 @@ an alert 30, 14 and 7 days before a saved certificate ends and on the day it
 ends, once per step and certificate, the nearest step only; a replaced
 certificate gets none. A step counts as sent only when a channel delivered
 it, and then also when the vault cannot record it: it is remembered and
-recorded by a later run, not sent again every hour (ADR 0114). All due
+recorded by a later run, not sent again every hour (ADR 0114), and until then
+every run says so on the daemon's log. The page lists the last 60 sends; a
+try that fails as one before it did takes its line, and so does a test of the
+same channel, so no channel that is down and nobody who tests one pushes other
+lines out (ADR 0115). All due
 certificates go in one message, which names at most ten of them and three
 places for each and counts the rest; text from a certificate loses its
 control, format, line and paragraph separator characters and the `=?` that
@@ -414,6 +429,9 @@ Guarded by `TestEachStepIsSentOnceAndOnlyTheNearest`,
 `TestAMailSubjectIsFoldedAndBounded`,
 `TestANameIsNeverReadAsAnEncodedWord`, `TestEveryRecipientHasItsOwnLine`,
 `TestAnAlertThatArrivedIsNotRepeatedWhenItCannotBeRecorded`,
+`TestTwoAlertsThatCannotBeRecordedAreBothRemembered`,
+`TestTheAlertLogKeepsOneLineForTheSameFailure`,
+`TestWhichLineOfTheLogRepeatsAnother`,
 `TestOneMessageListsABoundedNumberOfCertificates`,
 `TestLinuxTestMessagesAreBoundedADay`,
 `TestLinuxAlertSettingsNeedAFreshCodeAndNeverShowSecrets`,

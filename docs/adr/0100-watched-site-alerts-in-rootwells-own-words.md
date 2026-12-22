@@ -10,6 +10,10 @@ Amended on 20 December 2026 by
 [ADR 0114](0114-an-alert-names-each-problem-once-and-means-what-it-shows.md):
 every problem is told, not only a change of the verdict, and the two
 sentences on a change that does not last and on TLS 1.2 are corrected here.
+Amended on 22 December 2026 by
+[ADR 0115](0115-what-the-second-re-review-changed.md): the alert log keeps one
+line for tries that fail the same way, and an alert says until when the
+certificate before was valid, since most are replaced before they end.
 
 ## Context
 
@@ -59,7 +63,7 @@ sentences on a change that does not last and on TLS 1.2 are corrected here.
 - No server can write words into an alert. The alert names no certificate;
   Website check, one link away, shows the chain.
 - While every channel is down, a change is said once per check, every six
-  hours, and each try is in the alert log.
+  hours, and the alert log keeps it, with the time of the last try.
 - A website that requires a client certificate over TLS 1.2 needs attention,
   since Rootwell cannot see that it proved its key.
 

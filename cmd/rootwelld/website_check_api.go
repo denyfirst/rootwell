@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -252,7 +253,8 @@ func (g *gate) websiteTurn(ctx context.Context) bool {
 // certificate, or a new problem (ADR 0093). A change no channel delivered
 // stays untold, and the next check that still finds it says it again
 // (ADR 0100). Trouble with an alert stops no check: the other sites still get
-// theirs, and the first trouble is returned at the end.
+// theirs, and the first trouble is returned at the end, also when the run's
+// time ends first.
 func (g *gate) checkWatched(ctx context.Context) error {
 	if g.websiteCheck == nil && !websiteprobe.Available() {
 		return nil
@@ -272,6 +274,9 @@ func (g *gate) checkWatched(ctx context.Context) error {
 			continue
 		}
 		if !g.websiteTurn(ctx) {
+			if trouble != nil {
+				return trouble
+			}
 			return ctx.Err()
 		}
 		one, cancel := context.WithTimeout(ctx, websiteprobe.Timeout+time.Second)
@@ -280,15 +285,15 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		g.mu.Lock()
 		g.websiteBusy = false
 		g.mu.Unlock()
-		result := watchstore.Result{State: "unreachable"}
+		result := watchstore.Result{State: watchstore.Unreachable}
 		if err != nil {
-			result.Problems = []watchstore.Problem{{Code: "unreachable", Text: websiteFailure(target, err)}}
+			result.Problems = []watchstore.Problem{{Code: watchstore.Unreachable, Text: websiteFailure(target, err)}}
 		} else {
 			result = watchResult(report)
 		}
 		change, err := g.watches.Record(site.Target, result, g.now())
 		if err != nil {
-			return err
+			return errors.Join(trouble, err)
 		}
 		if change == nil {
 			continue
@@ -304,7 +309,7 @@ func (g *gate) checkWatched(ctx context.Context) error {
 			}
 		}
 		if err := g.watches.Told(site.Target, change.Key); err != nil {
-			return err
+			return errors.Join(trouble, err)
 		}
 	}
 	return trouble
@@ -318,6 +323,11 @@ func (g *gate) checkWatched(ctx context.Context) error {
 // the rest, as the report has them (ADR 0114).
 func watchResult(report websitechain.Report) watchstore.Result {
 	result := watchstore.Result{State: report.State}
+	for _, c := range report.Presented {
+		if c.Position == 1 {
+			result.Leaf, result.NotAfter = c.Fingerprint, c.NotAfter
+		}
+	}
 	named := map[string]bool{}
 	for _, wanted := range []func(websitechain.Finding) bool{
 		func(f websitechain.Finding) bool { return f.Level == "failed" },
@@ -325,18 +335,38 @@ func watchResult(report websitechain.Report) watchstore.Result {
 		func(f websitechain.Finding) bool { return f.Level == "attention" },
 	} {
 		for _, finding := range report.Findings {
-			if wanted(finding) && !named[finding.Code] {
-				named[finding.Code] = true
-				result.Problems = append(result.Problems, watchstore.Problem{Code: finding.Code, Text: watchProblem(finding.Code)})
+			if !wanted(finding) {
+				continue
+			}
+			if problem := watchFinding(finding, result.Leaf); !named[problem.Code] {
+				named[problem.Code] = true
+				result.Problems = append(result.Problems, problem)
 			}
 		}
 	}
-	for _, c := range report.Presented {
-		if c.Position == 1 {
-			result.Leaf, result.NotAfter = c.Fingerprint, c.NotAfter
-		}
-	}
 	return result
+}
+
+// ofOne are the findings about one certificate that another one of the same
+// chain can have as well, sooner or later. Each is a problem of its own, with
+// a code that names the certificate: an issuer that ends soon says nothing
+// about the website's certificate, which may end soon a week later (ADR 0115).
+var ofOne = map[string]bool{"expires-soon": true, "validity": true, "weak-algorithm": true}
+
+// watchFinding is a finding as a watched site keeps it.
+func watchFinding(finding websitechain.Finding, leaf string) watchstore.Problem {
+	problem := watchstore.Problem{Code: finding.Code, Text: watchProblem(finding.Code)}
+	if !ofOne[finding.Code] || len(finding.Certificates) != 1 {
+		return problem
+	}
+	whose := "An issuer certificate"
+	if finding.Certificates[0] == leaf {
+		whose = "The website certificate"
+	}
+	problem.Text = strings.Replace(problem.Text, "A certificate in the chain", whose, 1)
+	short := strings.ReplaceAll(finding.Certificates[0], ":", "")
+	problem.Code += ":" + short[:min(len(short), 16)]
+	return problem
 }
 
 // watchProblems say, for each finding that changes a verdict, what is wrong

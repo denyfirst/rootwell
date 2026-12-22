@@ -4,9 +4,15 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"net/http"
 	"slices"
 	"strings"
@@ -130,7 +136,7 @@ func TestAWatchMessageSaysWhatChanged(t *testing.T) {
 	subject, text := watchMessage(watchstore.Change{NewCertificate: true, PreviousEnd: "2026-12-01T00:00:00Z",
 		Site: watchstore.Site{Target: "shop.example", NotAfter: "2027-03-01T00:00:00Z"}}, link)
 	if subject != "Rootwell: shop.example now serves another certificate" ||
-		!strings.Contains(text, "shop.example now serves another certificate, until 1 Mar 2027. The one it served before ended 1 Dec 2026.") ||
+		!strings.Contains(text, "shop.example now serves another certificate, until 1 Mar 2027. The one it served before was valid until 1 Dec 2026.") ||
 		!strings.Contains(text, "https://rootwell.lab.test:4180/website-check#shop.example") ||
 		!strings.Contains(text, "Rootwell checks this website every six hours") {
 		t.Fatalf("%s\n%s", subject, text)
@@ -217,6 +223,152 @@ func TestLinuxACopiedChainIsToldOnASiteThatEndsSoon(t *testing.T) {
 	}
 	if err := check(); err != nil || len(said) != 0 {
 		t.Fatalf("once both are told: %v, said %q", err, said)
+	}
+}
+
+// An issuer and the website certificate end soon, one after the other, and the
+// issuer is put right in between. Each is told, once and by its own name: real
+// chains, through the real report (ADR 0115).
+func TestLinuxEachCertificateThatEndsSoonIsTold(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": "shop.example"}); w.code != http.StatusCreated {
+		t.Fatalf("watch: %d", w.code)
+	}
+	const day = 24 * time.Hour
+	start := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	key := func() *ecdsa.PrivateKey {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	rootKey, issuerKey, leafKey := key(), key(), key()
+	made := int64(0)
+	certificate := func(name string, days int, public *ecdsa.PrivateKey, parent *x509.Certificate, signer *ecdsa.PrivateKey) *x509.Certificate {
+		made++
+		template := &x509.Certificate{SerialNumber: big.NewInt(made), Subject: pkix.Name{CommonName: name}, NotBefore: start.Add(-30 * day),
+			NotAfter: start.Add(time.Duration(days) * day), BasicConstraintsValid: true, IsCA: name != "shop.example"}
+		if template.IsCA {
+			template.KeyUsage = x509.KeyUsageCertSign
+		} else {
+			template.DNSNames, template.ExtKeyUsage = []string{name}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		}
+		if parent == nil {
+			parent = template
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, &public.PublicKey, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	root := certificate("Root", 3000, rootKey, nil, rootKey)
+	issuer := certificate("Issuer", 35, issuerKey, root, rootKey)
+	leaf := certificate("shop.example", 40, leafKey, issuer, issuerKey)
+	renewed := certificate("Issuer", 2000, issuerKey, root, rootKey)
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	at := start
+	g.now = func() time.Time { return at }
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		return websitechain.Analyze([]*x509.Certificate{leaf, issuer}, roots, "shop.example", at)
+	}
+	var said []string
+	g.notify = func(_ context.Context, _, text string) (bool, error) {
+		said = append(said, fmt.Sprintf("day %d: %s", int(at.Sub(start)/day), strings.SplitN(text, "\n", 2)[0]))
+		return true, nil
+	}
+	for ; at.Before(start.Add(42 * day)); at = at.Add(watchstore.Every) {
+		if at.Sub(start) >= 12*day {
+			issuer = renewed
+		}
+		if err := g.checkWatched(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"day 5: An issuer certificate expires soon.", "day 10: The website certificate expires soon.", "day 40: The website certificate has expired, or is not valid yet."}
+	if !slices.Equal(said, want) {
+		t.Fatalf("said %q, want %q", said, want)
+	}
+}
+
+// A run whose time ends after an alert could not be recorded names that, not
+// only the end of its time, which is no trouble (ADR 0115).
+func TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	for _, target := range []string{"a.example", "b.example"} {
+		if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": target}); w.code != http.StatusCreated {
+			t.Fatalf("watch: %d", w.code)
+		}
+	}
+	state := "verified"
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		g.mu.Lock()
+		g.websiteLast = time.Time{}
+		g.mu.Unlock()
+		return websitechain.Report{State: state, Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-10T00:00:00Z", Position: 1}}}, nil
+	}
+	at := time.Now()
+	g.now = func() time.Time { return at }
+	if err := g.checkWatched(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run := func(trouble error) error {
+		at = at.Add(watchstore.Every)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		g.notify = func(context.Context, string, string) (bool, error) {
+			cancel()
+			g.mu.Lock()
+			g.websiteLast = at // a person's check just ran, so the next site waits
+			g.mu.Unlock()
+			return true, trouble
+		}
+		return g.checkWatched(ctx)
+	}
+	state = "failed"
+	if err := run(alerts.ErrNotRecorded); !errors.Is(err, alerts.ErrNotRecorded) || errors.Is(err, context.Canceled) {
+		t.Fatalf("an alert that could not be recorded: %v", err)
+	}
+	if err := run(nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose time ended: %v", err)
+	}
+}
+
+// Where the vault stops working after an alert's own trouble, a run names both.
+func TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails(t *testing.T) {
+	for name, arrived := range map[string]bool{"at the mark": true, "at the next site": false} {
+		g, cookie, e := readyGate(t)
+		for _, target := range []string{"a.example", "b.example"} {
+			if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": target}); w.code != http.StatusCreated {
+				t.Fatalf("watch: %d", w.code)
+			}
+		}
+		state := "verified"
+		g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+			g.mu.Lock()
+			g.websiteLast = time.Time{}
+			g.mu.Unlock()
+			return websitechain.Report{State: state, Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-10T00:00:00Z", Position: 1}}}, nil
+		}
+		at := time.Now()
+		g.now = func() time.Time { return at }
+		if err := g.checkWatched(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		state, at = "failed", at.Add(watchstore.Every)
+		g.notify = func(context.Context, string, string) (bool, error) {
+			_ = e.v.Close()
+			return arrived, alerts.ErrNotRecorded
+		}
+		if err := g.checkWatched(context.Background()); !errors.Is(err, alerts.ErrNotRecorded) || err.Error() == alerts.ErrNotRecorded.Error() {
+			t.Errorf("the vault fails %s: %v", name, err)
+		}
 	}
 }
 

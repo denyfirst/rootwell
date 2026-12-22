@@ -7,6 +7,11 @@ Accepted on 20 December 2026, for findings RC-B1 to RC-B6 of the re-review of
 ([ADR 0100](0100-watched-site-alerts-in-rootwells-own-words.md)) and how a
 mail's header is written
 ([ADR 0101](0101-alert-channels-fit-and-stay-with-their-server.md)).
+Amended on 22 December 2026 by
+[ADR 0115](0115-what-the-second-re-review-changed.md): a problem of one
+certificate is told for each certificate that has it, a check that got no
+answer forgets no problem, and the sentences below on the alert log are
+corrected.
 
 ## Context
 
@@ -71,7 +76,8 @@ The re-review found the earlier alert fixes in place, and these left:
   that already went out is sent once more. So is a watched change when the
   vault stops taking writes between the site's check and its mark.
 - A change that no channel delivered and that is gone by the next check is
-  not said. The alert log on the Alerts page keeps each try, with the reason.
+  not said. The alert log on the Alerts page keeps it, with the reason, among
+  its last 60 lines.
 
 ## Rejected alternatives
 

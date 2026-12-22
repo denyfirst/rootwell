@@ -8,6 +8,9 @@ Telegram. Webhooks for Teams and Slack are not built. Amended on 17 December
 2026 by [ADR 0102](0102-the-mail-server-trusts-only-the-authority-chosen.md):
 the mail server is checked against the public roots, or only the one saved
 authority the owner chose for it, not every authority saved in Certificates.
+Amended on 22 December 2026 by
+[ADR 0115](0115-what-the-second-re-review-changed.md): the page keeps the last
+60 sends, and a failure that repeats keeps one line.
 
 ## Context
 

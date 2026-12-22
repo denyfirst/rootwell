@@ -51,7 +51,7 @@ func NewService(store *Store, certificates func() ([]Certificate, error), roots 
 // channel delivered it, so a channel that is down does not repeat the other
 // one's messages; when none delivered, the next run tries again. A step that
 // was delivered but could not be recorded is remembered here, and recorded by
-// a later run.
+// a later run; until one does, every run says so with ErrNotRecorded.
 func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,7 +88,7 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	sent = Remember(sent, due, listed)
 	if err := s.store.record(sent, entry); err != nil {
-		if len(due) == 0 {
+		if len(due) == 0 && s.unsaved == nil {
 			return err
 		}
 		s.unsaved = sent

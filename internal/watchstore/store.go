@@ -22,6 +22,8 @@ const (
 	MaxSites = 50
 	// Every is how often a site is checked.
 	Every = 6 * time.Hour
+	// Unreachable is the state of a site whose last check saw no certificate.
+	Unreachable = "unreachable"
 )
 
 var (
@@ -72,14 +74,16 @@ type record struct {
 }
 
 // Problem is one thing wrong with a site: its code, which says whether it was
-// told before, and a sentence of Rootwell's own.
+// told before, and a sentence of Rootwell's own. A problem of one certificate
+// among several has a code that names the certificate too, so the same problem
+// of another one is told as well (ADR 0115). A code holds no "," and no "|".
 type Problem struct {
 	Code string
 	Text string
 }
 
 // Result is what one check found, its problems the most important first. A
-// site that could not be reached has an empty Leaf.
+// site that could not be reached is Unreachable and has an empty Leaf.
 type Result struct {
 	State    string
 	Problems []Problem
@@ -237,7 +241,10 @@ func (s *Store) Due(now time.Time) ([]Site, error) {
 // until Told marks it, so a change no channel delivered is said again at the
 // next check that still finds it; one that is gone by then is not said. Once
 // told, a site that stays broken, or keeps serving the new certificate, says
-// nothing more. A site removed meanwhile is left removed.
+// nothing more. A problem that is gone is forgotten, so it is told again if it
+// comes back; but a check that saw no certificate cannot tell whether one is
+// gone, and forgets nothing (ADR 0115). A site removed meanwhile is left
+// removed.
 func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) {
 	var change *Change
 	err := s.v.Update(func(t *vault.Tx) error {
@@ -251,55 +258,64 @@ func (s *Store) Record(target string, r Result, now time.Time) (*Change, error) 
 		if err != nil {
 			return err
 		}
-		first := site.CheckedAt == ""
-		at := now.UTC().Format(time.RFC3339)
-		next := site
-		problems := r.Problems
-		if len(problems) == 0 && r.State != "verified" {
-			// A check that did not pass is never silent, whatever it named.
-			problems = []Problem{{Code: r.State, Text: "The check did not pass."}}
-		}
-		next.CheckedAt, next.State, next.Problem, next.Codes = at, r.State, "", nil
-		for _, p := range problems {
-			if next.Problem == "" {
-				next.Problem = p.Text
-			}
-			next.Codes = append(next.Codes, p.Code)
-		}
-		if r.Leaf != "" {
-			if r.Leaf != site.Leaf {
-				next.Since, next.PreviousEnd = at, site.NotAfter
-			}
-			next.Leaf, next.NotAfter = r.Leaf, r.NotAfter
-		}
-		key := told(next)
-		if first {
-			// The person saw this result when they chose to watch the site.
-			next.Told = key
-			return s.put(t, next)
-		}
-		toldLeaf, toldCodes := toldBefore(site.Told)
-		c := Change{Key: key, PreviousEnd: next.PreviousEnd}
-		c.NewCertificate = toldLeaf != "" && next.Leaf != toldLeaf
-		for _, p := range problems {
-			if c.NewCertificate || !slices.Contains(toldCodes, p.Code) {
-				c.Problems = append(c.Problems, p.Text)
-			}
-		}
-		if c.NewCertificate || len(c.Problems) > 0 {
-			c.Site = next
-			change = &c
-		} else {
-			// Nothing new. A problem that is gone is forgotten here, so it is
-			// told again if it comes back.
-			next.Told = key
-		}
-		return s.put(t, next)
+		site, change = checked(site, r, now)
+		return s.put(t, site)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return change, nil
+}
+
+// checked is a site after a check found r, and what a person should hear of
+// it, or nil.
+func checked(site Site, r Result, now time.Time) (Site, *Change) {
+	at := now.UTC().Format(time.RFC3339)
+	next := site
+	problems := r.Problems
+	if len(problems) == 0 && r.State != "verified" {
+		// A check that did not pass is never silent, whatever it named.
+		problems = []Problem{{Code: r.State, Text: "The check did not pass."}}
+	}
+	next.CheckedAt, next.State, next.Problem, next.Codes = at, r.State, "", nil
+	for _, p := range problems {
+		if next.Problem == "" {
+			next.Problem = p.Text
+		}
+		next.Codes = append(next.Codes, p.Code)
+	}
+	if r.Leaf != "" {
+		if r.Leaf != site.Leaf {
+			next.Since, next.PreviousEnd = at, site.NotAfter
+		}
+		next.Leaf, next.NotAfter = r.Leaf, r.NotAfter
+	}
+	if site.CheckedAt == "" {
+		// The person saw this result when they chose to watch the site.
+		next.Told = told(next)
+		return next, nil
+	}
+	before := toldBefore(site.Told)
+	c := Change{PreviousEnd: next.PreviousEnd}
+	c.NewCertificate = before.leaf != "" && next.Leaf != before.leaf
+	for _, p := range problems {
+		// Two certificates with the same problem share its sentence.
+		if (c.NewCertificate || !slices.Contains(before.codes, p.Code)) && !slices.Contains(c.Problems, p.Text) {
+			c.Problems = append(c.Problems, p.Text)
+		}
+	}
+	if !c.NewCertificate && len(c.Problems) == 0 {
+		next.Told = told(next)
+		return next, nil
+	}
+	if !c.NewCertificate {
+		// Still to be told; what is gone is forgotten all the same.
+		still := slices.Concat(next.Codes, unseen(next))
+		before.codes = slices.DeleteFunc(before.codes, func(code string) bool { return !slices.Contains(still, code) })
+		next.Told = before.String()
+	}
+	c.Site, c.Key = next, told(next)
+	return next, &c
 }
 
 // Told marks a change as delivered, so it is not said again. It marks only
@@ -323,17 +339,37 @@ func (s *Store) Told(target, key string) error {
 	})
 }
 
-// told is what an alert about a site's last check is about: the certificate
-// it served, its verdict and every problem it had.
-func told(site Site) string {
-	return site.Leaf + "|" + site.State + "|" + strings.Join(site.Codes, ",")
+// about is what an alert was about: the certificate the site served, its
+// verdict and the codes of its problems.
+type about struct {
+	leaf, state string
+	codes       []string
 }
 
-// toldBefore reads the certificate and the problems back from told. A value
-// an older version kept has no problems, so a site that has one is told once
-// more.
-func toldBefore(value string) (leaf string, codes []string) {
+func (a about) String() string {
+	return a.leaf + "|" + a.state + "|" + strings.Join(a.codes, ",")
+}
+
+// told is what an alert about a site's last check is about, with the problems
+// told before that the check could not look for.
+func told(site Site) string {
+	return about{site.Leaf, site.State, slices.Concat(site.Codes, unseen(site))}.String()
+}
+
+// unseen are the problems told before of a site whose last check saw no
+// certificate. They may be there still, and are no news when they are.
+func unseen(site Site) []string {
+	before := toldBefore(site.Told)
+	if site.State != Unreachable || before.leaf != site.Leaf {
+		return nil
+	}
+	return slices.DeleteFunc(before.codes, func(code string) bool { return slices.Contains(site.Codes, code) })
+}
+
+// toldBefore reads back what String wrote. A value an older version kept has
+// no problems, so a site that has one is told once more.
+func toldBefore(value string) about {
 	leaf, rest, _ := strings.Cut(value, "|")
-	_, named, _ := strings.Cut(rest, "|")
-	return leaf, strings.Split(named, ",")
+	state, named, _ := strings.Cut(rest, "|")
+	return about{leaf, state, strings.FieldsFunc(named, func(r rune) bool { return r == ',' })}
 }

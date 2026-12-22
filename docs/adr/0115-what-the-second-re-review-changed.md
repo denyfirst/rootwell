@@ -276,3 +276,75 @@ them close gaps the reviewer found by bending the code: the limit of the key
 bag, the clearing of what comes out of a locked key, and a kept certificate
 that has ended. Thirty-three versions of the code, each bent in one place, all
 fail a test.
+
+## Alerts (R2C-1 to R2C-6; amends ADR 0092, ADR 0100 and ADR 0114)
+
+### Context
+
+- **A second certificate that ends soon was silent (R2C-1, Low).** What was
+  told about a watched site was the code of each problem. An issuer and the
+  website certificate that both end soon share one. With the issuer told
+  first and then put right, the website certificate's own end was never told;
+  the next alert came once the site was broken.
+- **An undelivered change could leave no trace (R2C-2, Low).** ADR 0114
+  accepts that a change which no channel delivered, and which is gone by the
+  next check, is not said, because the alert log keeps each try. The log kept
+  20 lines, and a certificate's alert that cannot be delivered adds one an
+  hour. After a day the change was nowhere. Test messages, open to every
+  signed-in session, filled the log too.
+- **A missed answer made old problems news (R2C-3, Info).** A check that got
+  no answer forgot every other problem, so each short outage of a site with a
+  lasting problem sent two alerts, the second about nothing new. And a problem
+  that went away while another one's alert was lost was not told when it came
+  back.
+- **The daemon's log missed trouble or misnamed it (R2C-4, Info).** Where a
+  run's time ended after an alert that could not be recorded, nothing was
+  printed. On a full disk only the first hour said that a record was missing;
+  the later ones said that the alerts could not be prepared.
+- **A test left a gap (R2C-5, Info)**: two alerts in a row that could not be
+  recorded.
+- **A date to come was called past (R2C-6, Info)**: "The one it served before
+  ended 21 Jan 2027", on a day in December.
+
+### Decision
+
+1. **The end, the dates and the strength are told for each certificate.** The
+   code of such a problem holds the first 16 digits of the certificate's
+   fingerprint, and its sentence says whether it is the website certificate or
+   an issuer's. A site with such a problem when Rootwell is updated is told
+   about once more.
+2. **A failure that repeats keeps one line.** A try that fails with the same
+   subject and the same reasons takes the place of the line before it, with
+   the new time, and so does a test of the same channel. The log keeps 60
+   lines, more than the 50 websites that may be watched, and the page shows
+   the latest 20 and the older ones on request.
+3. **Only a check that saw a certificate forgets a problem.** One that got no
+   answer keeps what was told. A problem that is gone is forgotten even while
+   another change waits to be told.
+4. **A run names its first trouble**, also when its time ends or the vault
+   fails after it, and every run says that a record is missing for as long as
+   it is.
+5. The alert says "was valid until".
+
+### Rejected alternatives
+
+- **Tell every problem for each certificate.** The others are about the chain
+  or the server as a whole, and one alert about them is enough to act on.
+- **A list of changes that wait to be told.** ADR 0100 rejected it: a change
+  that is gone needs no action, only a trace.
+
+### Verified by
+
+`TestLinuxEachCertificateThatEndsSoonIsTold`, with real chains over 42 days;
+`TestAProblemOfOneCertificateNamesIt`,
+`TestTheSameProblemOfAnotherCertificateIsTold`,
+`TestWhatIsToldOfASiteCheckByCheck`,
+`TestAPersonIsToldExactlyWhatTheyDoNotKnow`, which walks every story of five
+checks over seven states of a site, with alerts that arrive or are lost, more
+than 200,000 in all; `TestTheAlertLogKeepsOneLineForTheSameFailure`,
+`TestWhichLineOfTheLogRepeatsAnother`,
+`TestTwoAlertsThatCannotBeRecordedAreBothRemembered`,
+`TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
+`TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
+`TestAWatchMessageSaysWhatChanged` and `scripts/test-alerts.mjs`. Thirty-two
+versions of the code, each bent in one place, all fail a test.

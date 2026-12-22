@@ -116,6 +116,7 @@ func TestAlertTroubleIsNamed(t *testing.T) {
 		want string
 	}{
 		{alerts.ErrNotRecorded, "an alert was sent, but the vault could not record it; check that its disk is not full"},
+		{errors.Join(alerts.ErrNotRecorded, watchstore.ErrUnavailable), "an alert was sent, but the vault could not record it; check that its disk is not full"},
 		{alerts.ErrUnavailable, "the alert settings could not be read; Rootwell tries again in an hour"},
 		{errors.New("write /data/rootwell.db: secret detail"), "it stopped; Rootwell tries again in an hour"},
 	} {
@@ -130,7 +131,48 @@ func watchProblemSentences() []string {
 	for _, sentence := range watchProblems {
 		sentences = append(sentences, sentence)
 	}
+	for code := range ofOne {
+		for _, certificate := range []string{"AA:BB", "CC:DD"} {
+			sentences = append(sentences, watchFinding(websitechain.Finding{Code: code, Certificates: []string{certificate}}, "AA:BB").Text)
+		}
+	}
 	return append(sentences, watchProblem("a-code-not-known"))
+}
+
+// A problem of one certificate names it in its code and says whose it is; the
+// others stay as they are (ADR 0115).
+func TestAProblemOfOneCertificateNamesIt(t *testing.T) {
+	leaf := strings.TrimSuffix(strings.Repeat("0A:", 32), ":")
+	issuer := strings.TrimSuffix(strings.Repeat("0B:", 32), ":")
+	for _, tc := range []struct{ code, certificate, wantCode, wantText string }{
+		{"expires-soon", leaf, "expires-soon:0A0A0A0A0A0A0A0A", "The website certificate expires soon."},
+		{"expires-soon", issuer, "expires-soon:0B0B0B0B0B0B0B0B", "An issuer certificate expires soon."},
+		{"validity", leaf, "validity:0A0A0A0A0A0A0A0A", "The website certificate has expired, or is not valid yet."},
+		{"validity", issuer, "validity:0B0B0B0B0B0B0B0B", "An issuer certificate has expired, or is not valid yet."},
+		{"weak-algorithm", issuer, "weak-algorithm:0B0B0B0B0B0B0B0B", "An issuer certificate uses an outdated algorithm or a small key."},
+		{"missing-issuer", leaf, "missing-issuer", watchProblems["missing-issuer"]},
+		{"handshake-incomplete", leaf, "handshake-incomplete", watchProblems["handshake-incomplete"]},
+	} {
+		if got := watchFinding(websitechain.Finding{Code: tc.code, Certificates: []string{tc.certificate}}, leaf); got.Code != tc.wantCode || got.Text != tc.wantText {
+			t.Errorf("%s: %+v", tc.code, got)
+		}
+	}
+	for code := range ofOne {
+		if !strings.HasPrefix(watchProblems[code], "A certificate in the chain ") {
+			t.Errorf("the sentence for %s does not start with whose it is: %q", code, watchProblems[code])
+		}
+		if got := watchFinding(websitechain.Finding{Code: code}, leaf); got.Code != code || got.Text != watchProblems[code] {
+			t.Errorf("%s about no certificate: %+v", code, got)
+		}
+	}
+	// Two certificates of one chain, each with the same problem.
+	soon := func(certificate string) websitechain.Finding {
+		return websitechain.Finding{Code: "expires-soon", Level: "attention", Certificates: []string{certificate}}
+	}
+	result := watchResult(websitechain.Report{Findings: []websitechain.Finding{soon(leaf), soon(issuer), soon(issuer)}, Presented: []websitechain.Certificate{{Fingerprint: leaf, Position: 1}, {Fingerprint: issuer, Position: 2}}})
+	if len(result.Problems) != 2 || result.Problems[0].Text != "The website certificate expires soon." || result.Problems[1].Text != "An issuer certificate expires soon." {
+		t.Fatalf("two that end soon: %+v", result.Problems)
+	}
 }
 
 // Every finding that changes a verdict has a sentence of Rootwell's own, and
