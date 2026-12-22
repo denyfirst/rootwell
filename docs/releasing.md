@@ -127,7 +127,11 @@ change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
 git checkout main
 git pull
 git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release."
-git push origin v0.1.0-rc1
+if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
+} elseif ("$(git rev-parse 'v0.1.0-rc1^{commit}')" -cne "$(git rev-parse main)") {
+Write-Host 'STOP: v0.1.0-rc1 is not on the commit main is on; nothing was pushed'
+} else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 git checkout v0.1.0-rc1
@@ -136,7 +140,8 @@ git checkout main
 ```
 
 The tags `v0.1.0-rc1` to `v0.1.0-rc6` are used; the next dry run takes the
-next free number in every line above.
+next free number in every line above. After a `STOP`, end the wait for a build
+with Ctrl+C: there will be none.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
 `-rc1` tag stays for ever; that is the rule working. Delete the draft, without
@@ -180,18 +185,23 @@ git log --oneline -1              # the commit this will release
 
 git tag -s v0.1.0 -m "rootwell v0.1.0"
 
-# The tag has to be new, and on the commit just read.
-# An existing tag means either that this version is already released or that
-# something older than you think is about to be published. Both are a stop:
-# cut the next number.
-# Quoted, or PowerShell eats {commit}.
-git rev-parse "v0.1.0^{commit}"
-git rev-parse main
-
-git push origin v0.1.0
+# Pushed only from this repository, and only on the commit just read: a pushed
+# tag stays for ever. On 22 December 2026 a tag meant for Porch went into
+# another product's repository, because the window was open in its folder.
+# A tag that is there already means either that this version is released or
+# that something older than you think is about to be: cut the next number.
+if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
+Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
+} elseif ("$(git rev-parse 'v0.1.0^{commit}')" -cne "$(git rev-parse main)") {
+Write-Host 'STOP: v0.1.0 is not on the commit main is on; nothing was pushed'
+} else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 ```
+
+After a `STOP`, end the wait for a build with Ctrl+C. CI runs the statement that
+pushes the tag from this repository and from others
+(`scripts/test-tag-push.sh`).
 
 Always give `gh run watch` the run's id; without one it opens a menu. The run
 can wait in GitHub's queue for several minutes, with one job listed and no

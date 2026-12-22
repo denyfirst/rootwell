@@ -299,6 +299,11 @@ jobs:
         shell: bash
         run: sh scripts/test-publish-block.sh
 
+      # The statement that pushes a release tag, which stays for ever.
+      - name: A release tag goes only to its own repository
+        shell: bash
+        run: sh scripts/test-tag-push.sh
+
   build:
     name: Build and test
     runs-on: ubuntu-24.04

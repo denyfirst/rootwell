@@ -25,6 +25,9 @@ signed, and a release is published and reproduced already held. These did not:
   started by hand, and replace each other's draft half way.
 - **A dropped download was not tried again.** The install lines printed `STOP`
   for a connection that broke once.
+- **A tag was pushed from whatever folder the window was in.** On 22 December
+  2026 a candidate's tag meant for Porch went into another product's
+  repository, where it stays for ever.
 - **The papers.** They said that taking over either party to a release yields
   nothing. That is true of the workflow. The maintainer's machine holds the
   key that signs commits and tags, a GitHub login that administers the
@@ -40,8 +43,7 @@ signed, and a release is published and reproduced already held. These did not:
    on Linux,** then runs `release.ps1` to its signature in Windows PowerShell,
    with throwaway keys, and the publish block of `docs/releasing.md` line by
    line, as it is pasted, against a stand-in for `gh`. Only the hash of the list
-   of hashes crosses from one
-   job to the other.
+   of hashes crosses from one job to the other.
 3. **One build of a tag at a time.** The second waits. None that has begun is
    cancelled: it could stop between deleting a draft and staging the next.
 4. **The install lines ask for each file three times.** The check after them
@@ -55,6 +57,9 @@ signed, and a release is published and reproduced already held. These did not:
 7. **`release.ps1` lets a folder stay whose name begins with a dot,** `.github`
    apart, in place of a list of tools' folders. Go passes over such a folder,
    and `build.sh` reads what it copies by name.
+8. **The statement that pushes a tag looks first.** It pushes only where a push
+   goes to this repository, and only a tag on the commit `main` is on. The
+   maintainer no longer has to compare two hashes by eye.
 
 ## Rejected alternatives
 
@@ -72,9 +77,9 @@ signed, and a release is published and reproduced already held. These did not:
 `scripts/test-reproducible-build.sh`, whose second build has such settings;
 `scripts/install-lines-test.sh`, with a connection that drops for every file,
 and twice for one; `scripts/test-release-script.sh`;
-`scripts/test-publish-block.sh`, as Porch has one;
+`scripts/test-publish-block.sh`, as Porch has one; `scripts/test-tag-push.sh`;
 `scripts/check-release-workflows.mjs`; and the CI job "The same release bytes on
 Windows, and a release script that signs". Each setting of `build.sh`, left to
-the machine, changes the bytes or stops the build, and twenty-one bent versions
-of the lines, the workflows, `release.ps1` and the publish block all fail a
-test.
+the machine, changes the bytes or stops the build, and thirty-one bent versions
+of the lines, the workflows, `release.ps1`, the publish block and the push all
+fail a test.
