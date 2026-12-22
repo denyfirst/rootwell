@@ -2,8 +2,9 @@
 # Runs the two statements of docs/releasing.md that push a release tag, the dry
 # run's and the release's, as they are written there (ADR 0116). A pushed tag
 # stays for ever, so each pushes only from a checkout of this repository, by
-# the address a push goes to, and only a tag on the commit main is on.
-# Anywhere else it says STOP and pushes nothing.
+# the address a push goes to, and only a tag on the commit GitHub's main is on
+# at that moment, whatever the local main holds. Anywhere else, and where
+# GitHub does not answer, it says STOP and pushes nothing.
 #
 #   sh scripts/test-tag-push.sh
 #
@@ -47,6 +48,7 @@ cd "${work}"
 git commit -q --allow-empty -m 'the release'
 git tag -a -m earlier earlier
 git remote add origin "${at}/denyfirst/rootwell.git"
+git push -q origin main
 
 failed=0
 try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
@@ -64,7 +66,7 @@ try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
 	for r in "${tmp}"/*/*.git; do git -C "${r}" tag -d "$2" >/dev/null 2>&1 || true; done
 }
 elsewhere="this is not rootwell's repository"
-another="is not on the commit main is on"
+another="is not on the commit GitHub's main is on"
 
 git tag -a -m dry "${dry}"
 git tag -a -m release "${release}"
@@ -82,14 +84,32 @@ git remote remove origin
 try push2 "${release}" 'nor from a folder with no address' "${elsewhere}"
 git remote add origin "${at}/denyfirst/rootwell.git"
 
-git commit -q --allow-empty -m 'main moves on'
-try push2 "${release}" 'a tag that was there already, on an older commit, stays here' "${release} ${another}"
+mv "${tmp}/denyfirst/rootwell.git" "${tmp}/away.git"
+try push2 "${release}" 'nor where the repository does not answer' "${release} ${another}"
+mv "${tmp}/away.git" "${tmp}/denyfirst/rootwell.git"
+
+# GitHub's main moves on, and the main here does not know.
+git commit -q --allow-empty -m 'somebody else merges'
+git push -q origin main
+git reset -q --hard HEAD~1
+git update-ref refs/remotes/origin/main HEAD
+try push2 "${release}" 'a tag stays here when main has moved on over there' "${release} ${another}"
 try push1 "${dry}" 'and so does a dry run'"'"'s' "${dry} ${another}"
-git tag -d "${release}" >/dev/null
+
+git merge -q --ff-only "$(git -C "${tmp}/denyfirst/rootwell.git" rev-parse main)"
+try push2 "${release}" 'and one that was there already, on an older commit' "${release} ${another}"
+git tag -d "${release}" "${dry}" >/dev/null
 try push2 "${release}" 'and nothing is pushed where the tag was not made' "${release} ${another}"
+
+# Made on main by mistake, and never pushed: the main here holds it.
+git commit -q --allow-empty -m 'meant for a branch'
+git tag -a -m release "${release}"
+git tag -a -m dry "${dry}"
+try push2 "${release}" 'nor is one on a commit only the main here holds' "${release} ${another}"
+try push1 "${dry}" 'nor is a dry run'"'"'s' "${dry} ${another}"
 
 [ "${failed}" -eq 0 ] || {
 	echo 'tag push: it did something wrong' >&2
 	exit 1
 }
-echo 'A release tag goes only to its own repository, on the commit main is on.'
+echo "A release tag goes only to its own repository, on the commit GitHub's main is on."

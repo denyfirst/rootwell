@@ -61,8 +61,10 @@ signed, and a release is published and reproduced already held. These did not:
    apart, in place of a list of tools' folders. Go passes over such a folder,
    and `build.sh` reads what it copies by name.
 8. **The statement that pushes a tag looks first.** It pushes only where a push
-   goes to this repository, and only a tag on the commit `main` is on. The
-   maintainer no longer has to compare two hashes by eye.
+   goes to this repository, and only a tag on the commit GitHub's `main` is on,
+   which it asks GitHub for. The maintainer no longer has to compare two hashes
+   by eye. The first version asked the local `main`, and would have pushed a tag
+   on a commit made there by mistake and never pushed.
 9. **The release is signed in a folder of its own,** a worktree of the tag that
    holds the tag and nothing else, and goes away once `reproduce.yml` is green.
 
@@ -85,6 +87,6 @@ and twice for one; `scripts/test-release-script.sh`;
 `scripts/test-publish-block.sh`, as Porch has one; `scripts/test-tag-push.sh`;
 `scripts/check-release-workflows.mjs`; and the CI job "The same release bytes on
 Windows, and a release script that signs". Each setting of `build.sh`, left to
-the machine, changes the bytes or stops the build, and thirty-six bent versions
+the machine, changes the bytes or stops the build, and thirty-nine bent versions
 of the lines, the workflows, `release.ps1`, the publish block, the push and the
 signing folder all fail a test.

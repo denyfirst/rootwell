@@ -129,8 +129,8 @@ git pull
 git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release."
 if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
-} elseif ("$(git rev-parse 'v0.1.0-rc1^{commit}')" -cne "$(git rev-parse main)") {
-Write-Host 'STOP: v0.1.0-rc1 is not on the commit main is on; nothing was pushed'
+} elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0-rc1^{commit}')`trefs/heads/main") {
+Write-Host "STOP: v0.1.0-rc1 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
 } else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
@@ -187,15 +187,17 @@ git log --oneline -1              # the commit this will release
 
 git tag -s v0.1.0 -m "rootwell v0.1.0"
 
-# Pushed only from this repository, and only on the commit just read: a pushed
-# tag stays for ever. On 22 December 2026 a tag meant for Porch went into
-# another product's repository, because the window was open in its folder.
+# Pushed only from this repository, and only on the commit GitHub's main is
+# on, asked at this moment: a pushed tag stays for ever. On 22 December 2026 a
+# tag meant for Porch went into another product's repository, because the window
+# was open in its folder. The local main is not asked: a commit made on it by
+# mistake is on no branch of GitHub, and git pull does not say so.
 # A tag that is there already means either that this version is released or
 # that something older than you think is about to be: cut the next number.
 if ("$(git remote get-url --push origin)" -notmatch '^\S*[:/]denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
-} elseif ("$(git rev-parse 'v0.1.0^{commit}')" -cne "$(git rev-parse main)") {
-Write-Host 'STOP: v0.1.0 is not on the commit main is on; nothing was pushed'
+} elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0^{commit}')`trefs/heads/main") {
+Write-Host "STOP: v0.1.0 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
 } else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
