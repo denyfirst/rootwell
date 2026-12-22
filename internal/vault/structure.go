@@ -13,6 +13,12 @@ import (
 // overwritten in part, or never one. No key opens it.
 var ErrDamaged = fmt.Errorf("%w: the file is damaged", ErrRefused)
 
+// ErrNotRewritten says the vault's file could not be rewritten, as on a full
+// disk. From Close it takes nothing from what was done: the vault is closed,
+// and the next open tries again. From Open it says that the file has a flaw a
+// rewrite mends, and that it was left as it is.
+var ErrNotRewritten = fmt.Errorf("%w: the file could not be rewritten", ErrRefused)
+
 // The bbolt file format, version 2: numbers are in the machine's byte order.
 // Every page starts with a header of its number (8 bytes), type (2), count of
 // elements (2) and count of pages that follow as part of it (4). The first
@@ -47,19 +53,29 @@ const (
 // place needs, keep its elements inside itself and its keys in order, and be
 // reached once. bbolt keeps these rules in every file it writes, so a whole
 // vault passes.
-func checkStructure(f io.ReaderAt, size int64) error {
+//
+// A file can pass and still not be as bbolt writes one: every record in it can
+// be read, but bbolt would do harm by writing into it. Then sound is false,
+// and the file is good for one thing only, to be copied into a new one.
+func checkStructure(f io.ReaderAt, size int64) (sound bool, err error) {
 	m, err := newestMeta(f, size)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if m.pages > uint64(size/m.pageSize) { // #nosec G115 -- a file's size is never negative.
-		return ErrDamaged
+		return false, ErrDamaged
 	}
 	c := &fileCheck{f: f, pageSize: m.pageSize, seen: make([]bool, m.pages)}
-	if err := c.tree(m.root, place{top: true}); err != nil {
-		return err
+	// bbolt counts its writes, and the newer meta is the one with more. A
+	// count near its end would start over, and the next write not count.
+	c.odd = m.tx > 1<<62
+	if err := c.tree(m.root, place{top: true, bottom: new(int)}); err != nil {
+		return false, err
 	}
-	return c.freelist(m.freelist)
+	if err := c.freelist(m.freelist); err != nil {
+		return false, err
+	}
+	return !c.odd, nil
 }
 
 type boltMeta struct {
@@ -125,6 +141,8 @@ type fileCheck struct {
 	// seen has one entry for each page in use, set once something is known
 	// to own the page.
 	seen []bool
+	// odd says something can be read, but is not as bbolt writes it.
+	odd bool
 }
 
 // claim marks count pages from id on as owned, and refuses one outside the
@@ -180,11 +198,13 @@ func (c *fileCheck) read(id uint64) (page, error) {
 }
 
 // place says where in the file a page was reached: how deep, whether it is
-// the top tree's, which holds buckets only, and the keys around it. Its own
-// keys are at least low and below high, where those are given.
+// the top tree's, which holds buckets only, and the keys around it. Its first
+// key is low and all are below high, where those are given.
 type place struct {
-	depth     int
-	top       bool
+	depth int
+	top   bool
+	// bottom is how deep the first leaf of the tree lies, counted from one.
+	bottom    *int
 	low, high []byte
 }
 
@@ -210,21 +230,26 @@ func (c *fileCheck) branch(p page, in place) error {
 	}
 	keys := make([][]byte, p.count)
 	below := make([]uint64, p.count)
+	laid := p.end()
 	for i := range keys {
 		at, err := p.element(i)
 		if err != nil {
 			return err
 		}
-		if keys[i], err = p.cut(at, binary.NativeEndian.Uint32(p.data[at:]), 0, binary.NativeEndian.Uint32(p.data[at+4:])); err != nil {
+		pos, keySize := binary.NativeEndian.Uint32(p.data[at:]), binary.NativeEndian.Uint32(p.data[at+4:])
+		if keys[i], err = p.cut(at, pos, 0, keySize); err != nil {
 			return err
 		}
+		c.lies(&laid, at, pos, keySize, 0)
 		below[i] = binary.NativeEndian.Uint64(p.data[at+8:])
 	}
-	if !ordered(keys, in) {
+	if !c.ordered(keys, in) {
 		return ErrDamaged
 	}
+	// bbolt joins a page with the one beside it, and panics without one.
+	c.odd = c.odd || p.count < 2
 	for i, id := range below {
-		child := place{depth: in.depth + 1, top: in.top, low: keys[i], high: in.high}
+		child := place{depth: in.depth + 1, top: in.top, bottom: in.bottom, low: keys[i], high: in.high}
 		if i+1 < len(keys) {
 			child.high = keys[i+1]
 		}
@@ -236,21 +261,35 @@ func (c *fileCheck) branch(p page, in place) error {
 }
 
 func (c *fileCheck) leaf(p page, in place) error {
+	// All leaves of a tree are as deep as the first. bbolt joins pages that
+	// lie side by side, and a branch joined with a leaf points anywhere.
+	if in.bottom != nil {
+		c.odd = c.odd || *in.bottom != 0 && *in.bottom != in.depth+1
+		*in.bottom = in.depth + 1
+	}
 	keys := make([][]byte, p.count)
+	laid := p.end()
 	for i := range keys {
 		at, err := p.element(i)
 		if err != nil {
 			return err
 		}
-		pos, keySize := binary.NativeEndian.Uint32(p.data[at+4:]), binary.NativeEndian.Uint32(p.data[at+8:])
+		flags, pos := binary.NativeEndian.Uint32(p.data[at:]), binary.NativeEndian.Uint32(p.data[at+4:])
+		keySize, valueSize := binary.NativeEndian.Uint32(p.data[at+8:]), binary.NativeEndian.Uint32(p.data[at+12:])
 		if keys[i], err = p.cut(at, pos, 0, keySize); err != nil {
 			return err
 		}
-		value, err := p.cut(at, pos, keySize, binary.NativeEndian.Uint32(p.data[at+12:]))
+		value, err := p.cut(at, pos, keySize, valueSize)
 		if err != nil {
 			return err
 		}
-		if binary.NativeEndian.Uint32(p.data[at:])&bucketEntry != 0 {
+		// Records that share bytes would each be copied out in full: a small
+		// file could fill the disk and the memory of whoever restores it.
+		if c.lies(&laid, at, pos, keySize, valueSize); laid > uint64(len(p.data)) {
+			return ErrDamaged
+		}
+		c.odd = c.odd || flags&^bucketEntry != 0
+		if flags&bucketEntry != 0 {
 			if err := c.bucket(value, in.depth+1); err != nil {
 				return err
 			}
@@ -258,10 +297,20 @@ func (c *fileCheck) leaf(p page, in place) error {
 			return ErrDamaged
 		}
 	}
-	if !ordered(keys, in) {
+	if !c.ordered(keys, in) {
 		return ErrDamaged
 	}
 	return nil
+}
+
+// end is where the page's elements end and what they hold begins.
+func (p page) end() uint64 { return headerSize + uint64(p.count)*elementSize }
+
+// lies follows where bbolt lays what a page's elements hold: one after
+// another, from the end of the elements on. laid is how far that has come.
+func (c *fileCheck) lies(laid *uint64, at int, pos, keySize, valueSize uint32) {
+	c.odd = c.odd || uint64(at)+uint64(pos) != *laid // #nosec G115 -- at is an index into the page.
+	*laid += uint64(keySize) + uint64(valueSize)
 }
 
 // bucket checks what a bucket's entry holds: the page its records start at,
@@ -271,7 +320,7 @@ func (c *fileCheck) bucket(value []byte, depth int) error {
 		return ErrDamaged
 	}
 	if root := binary.NativeEndian.Uint64(value); root != 0 {
-		return c.tree(root, place{depth: depth})
+		return c.tree(root, place{depth: depth, bottom: new(int)})
 	}
 	if len(value) < bucketHeader+headerSize {
 		return ErrDamaged
@@ -328,8 +377,9 @@ func (p page) cut(at int, pos, skip, size uint32) ([]byte, error) {
 }
 
 // ordered says whether the keys are there, rise one by one, and lie where the
-// page does.
-func ordered(keys [][]byte, in place) bool {
+// page does. A page is found by its first key. One that starts higher is still
+// read right, but bbolt would write it back beside itself, not in its place.
+func (c *fileCheck) ordered(keys [][]byte, in place) bool {
 	for i, key := range keys {
 		switch {
 		case len(key) == 0,
@@ -339,5 +389,6 @@ func ordered(keys [][]byte, in place) bool {
 			return false
 		}
 	}
+	c.odd = c.odd || in.low != nil && (len(keys) == 0 || !bytes.Equal(keys[0], in.low))
 	return true
 }

@@ -6,6 +6,9 @@ Accepted on 20 December 2026, for findings RA-B1 to RA-B6 of the re-review of
 18 December. It amends [ADR 0103](0103-what-is-removed-leaves-the-vault-file.md),
 which made the vault rewrite its file, and the restore of
 [ADR 0105](0105-forwarding-for-one-account-and-a-restore-that-opens-every-record.md).
+[ADR 0115](0115-what-the-second-re-review-changed.md) amends it: the check also
+says whether bbolt may write into the file, records may not share bytes, and a
+full disk no longer fails a command that did its work.
 
 ## Context
 

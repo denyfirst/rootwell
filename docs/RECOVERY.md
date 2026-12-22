@@ -284,6 +284,12 @@ damaged: the key is not the reason, and no key or recovery code mends it.
 Nothing in the file is changed. Keep the data directory as it is, check the
 disk, and [restore](#restore) the newest backup into a new one.
 
+If a command or the log says instead that the file has a flaw that writing it
+anew mends, the disk of the data directory is most likely full: make room, and
+start Rootwell again. It mends the file by itself. A note that the file could
+not be written anew, after a command that did its work, means the same: make
+room, and the next start does it.
+
 ## Move to a new instance key
 
 Move to a new instance key when the key file or its recovery code may have

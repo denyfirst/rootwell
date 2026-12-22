@@ -140,3 +140,70 @@ compares what is there; `scripts/test-install-settings.sh`, against Docker
 Compose itself; and `scripts/test-container-config.mjs`. Twenty-five versions
 of `install.sh`, each bent in one place, all fail a test. Going back with a
 real Docker is part of the next dry run.
+
+## The vault file (R2A-1 to R2A-5; amends ADR 0111)
+
+### Context
+
+- **A file that reads right could still be written into wrongly (R2A-1,
+  Low).** The check of ADR 0111 asks whether bbolt can read a file. bbolt
+  needs more to write into one. With one letter of one key changed between two
+  pages, every record opened, but the first writes beside it left a file that
+  no longer did. Every open writes the file anew, which mends this, but where
+  that failed, as on a full disk, the vault went on with the file it had.
+- **A small backup could fill the disk (R2A-2, Low).** Records in one page
+  could share their bytes. A changed backup of 8 MiB named thousands of
+  records of a megabyte each, and `restore` was killed as it wrote them out,
+  before it could clean up.
+- **On a full disk, what had succeeded was called failed (R2A-3, Low).** The
+  vault writes its file anew as it closes. Where only that failed, `restore`
+  and `key-restore` stopped before they wrote the key file, and `key-export`
+  before it showed the code. None said that the disk was full.
+- **A rotation that failed on a full disk was not settled (R2A-4, Low).** Of
+  the two keys neither counted as the one in use, because the vault did not
+  close cleanly with either. Both stayed, and the next rotation refused.
+- **A path could go up through the working directory (R2A-5, Info).** A path
+  that is not whole starts at the directory the shell names in `PWD`, and a
+  `..` there was not seen. Eight rules of ADR 0111 had no test of their own.
+
+### Decision
+
+1. **Whole, and sound.** The check now also says whether a file is as bbolt
+   writes one: each page starts with the key its branch gives it, a branch has
+   two ways at least, all leaves of a tree lie equally deep, and records lie
+   one after another without a gap. A file that is whole but not sound is
+   written anew at open, as every file is. Where that fails, the vault does
+   not open, the file stays as it is, and the command says to make room on the
+   disk. A sound file still opens on a full disk.
+2. **Records may not share bytes.** What the records of a page hold may not
+   add up to more than the page. Such a file is damaged.
+3. **Only the rewrite failed.** Close says so with an error of its own,
+   `ErrNotRewritten`. The commands then finish what they do, and say that the
+   file could not be written anew and what to do.
+4. **A key that opens the vault is in use**, also when the vault cannot be
+   written anew as it closes.
+5. **A working directory with `..` in its name is refused** when a path starts
+   at it.
+
+ADR 0111 said that a refused `restore` leaves the directory empty whatever
+goes wrong. That holds for whatever it can notice, not for a process that is
+killed.
+
+### Rejected alternatives
+
+- **Refuse every file that is not sound.** Today such a vault mends itself at
+  the next open. Refusing it would take a working vault away for a flaw that
+  costs nothing.
+- **Never open where the rewrite fails.** A full disk would then keep Rootwell
+  from starting, and the person from the certificates in it.
+
+### Verified by
+
+`internal/vault/sound_test.go`: one file for each rule, which no other rule
+refuses, and more than a thousand changed files, with bbolt writing into each
+one that is called sound. The first of these tests found two of the rules
+above, the two ways and the equal depth. `FuzzCheckStructure` now writes too.
+Forty random runs of bbolt, and 220 longer ones on the lab machine with a
+crash in many of their writes, never gave a file that is not sound.
+`cmd/rootwelld/full_disk_linux_test.go` has the commands. Thirty-four
+versions of the code, each bent in one place, all fail a test.

@@ -8,7 +8,7 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111)
+## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111, ADR 0115)
 
 After a write that deletes a record or replaces one, the vault rewrites
 `rootwell.db` with its live records only before the write returns: it
@@ -36,8 +36,14 @@ file it locked: one that waited through a rewrite is refused, and never puts
 the old vault back over the one in use. With the lock held, and before bbolt
 reads the file, it also checks that the file is whole. A file that was cut
 short, overwritten in part or never a vault is refused as damaged, never a
-crash, and left as it was with nothing beside it. Every command that opens
-the vault then says that `rootwell.db` is damaged, not that the key is wrong.
+crash, and left as it was with nothing beside it; so is one whose records
+share their bytes, which would fill the disk as they are copied out. Every
+command that opens the vault then says that `rootwell.db` is damaged, not that
+the key is wrong. A file that can be read but is not as bbolt writes one is
+never written into: the open writes it anew, or, where that fails, does not
+open it, changes nothing and says to make room on the disk. Where only the
+rewrite as the vault closes fails, the offline commands finish what they do
+and say so.
 
 `rootwelld serve` ends normally on SIGTERM and on an interrupt: it takes no
 new connection, lets requests under way finish for up to five seconds,
@@ -56,6 +62,11 @@ Guarded by `TestWhatAWriteRemovesLeavesTheVaultFileAtOnce`,
 `TestLinuxAnOpenWaitingThroughARewriteIsRefused`,
 `TestLinuxAnOpenWaitingForAClosingVaultGoesOn`,
 `TestLinuxTheVaultAndBboltHoldOneLock`,
+`TestEachRuleOfTheStructureCheckStandsAlone`,
+`TestIntoWhatIsSoundBboltWrites`, `TestWhateverBboltWroteIsSound`,
+`TestAnOddFileIsRewrittenOrTheVaultStaysShut`,
+`TestLinuxAFullDiskTakesNothingFromWhatACommandDid`,
+`TestLinuxAFileThatMustBeWrittenAnewIsNamed`,
 `TestLinuxARewriteTheDirectoryDidNotKeepIsMadeAgain`,
 `TestADeleteUnderWayWhenTheVaultClosesLeavesNoRecordBehind`,
 `TestWhatBboltWritesPassesTheStructureCheck`,
