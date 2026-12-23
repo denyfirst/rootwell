@@ -127,6 +127,9 @@ runs use those same versions.
 - Prefer mature standard-library functionality where it is sufficient.
 - A third-party dependency requires a written review of maintenance,
   vulnerabilities, transitive dependencies, license, and parser limits.
+- Every version is pinned, and one that is behind is told once a week in an
+  issue. Move it in a pull request that says what changed, or hold it in
+  `scripts/pins-held.json` with the reason and the day to look again (ADR 0117).
 - Test fixtures contain generated, non-production material only.
 - Private data must not appear in normal output, error strings, logs, crash
   reports, golden files, or CI artifacts.

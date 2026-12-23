@@ -45,7 +45,9 @@ every step in more than two thousand orders, and found one more of high
 severity, five of medium and eight of low, most of them from one cause: the
 script worked out what an earlier run had begun from the names of files. It now
 writes that down first. All of these were fixed before any of it was merged,
-and all of it comes before any release.
+and all of it comes before any release. Since 24 December every pinned version is
+compared with the newest once a week (ADR 0117). The first look found the public
+roots of the release image out of date; they change before the first release.
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists
