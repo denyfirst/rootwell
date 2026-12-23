@@ -47,7 +47,8 @@ export function readPins(files) {
     } else if (/^go \S+$/.test(line) && !inside && go === null) {
       go = line.slice(3);
     } else {
-      const [path, version, ...rest] = line.replace(inside ? /^/ : /^require /, '').split(/\s+/);
+      const entry = inside ? line : /^require (.+)$/.exec(line)?.[1] ?? '';
+      const [path, version, ...rest] = entry.split(/\s+/);
       if (rest.length > 0 || !modulePath.test(path) || !moduleVersion.test(version ?? '')) {
         throw new Error(`go.mod: a line this check cannot read: ${line}`);
       }

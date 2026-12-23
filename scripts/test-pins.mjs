@@ -136,6 +136,8 @@ for (const [changed, why] of [
   [{ 'go.mod': `${mod}\ngo 1.27.4\n` }, 'cannot read: go 1.27.4'],
   [{ 'go.mod': `${mod}\nreplace example.test/a => ../a\n` }, 'cannot read: replace'],
   [{ 'go.mod': `${mod}\ntoolchain go1.27.5\n` }, 'cannot read: toolchain'],
+  [{ 'go.mod': `${mod}\nexample.test/c v1.0.0\n` }, 'cannot read: example.test/c'],
+  [{ 'go.mod': `${mod}\nexclude example.test/a v1.2.4\n` }, 'cannot read: exclude'],
   [{ 'go.mod': mod.replace('v1.2.3', 'v1.2') }, 'cannot read: example.test/a v1.2'],
   [{ Dockerfile: tree.Dockerfile.replace('1.27.5', '1.27.4') }, 'its Go image is not Go 1.27.5'],
   [{ [ci]: tree[ci].replace('tool@v2.0.0', 'tool@latest') }, 'without a version'],

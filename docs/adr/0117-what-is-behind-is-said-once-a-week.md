@@ -85,5 +85,5 @@ The common release standard asks every product for a weekly look.
 withdrawn and given up; a hold before, on and after its day, and against another
 version; pins, holds and answers that cannot be read; the issue opened, left
 alone, changed and closed, and somebody else's; and which step of the workflow
-has the token. Sixty-eight bent versions of the two scripts, the workflow and the pins
+has the token. Seventy bent versions of the two scripts, the workflow and the pins
 fail it.
