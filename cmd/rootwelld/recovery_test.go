@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -337,7 +338,9 @@ func TestSomeoneKnownWaitsForOneStrangerAtMost(t *testing.T) {
 	const strangers = 20
 	r := httptest.NewRequest("POST", "/", nil)
 	order := make(chan string, strangers+1)
+	var gone sync.WaitGroup
 	come := func(who string, known bool) {
+		defer gone.Done()
 		release, ok := g.slot(r, known)
 		if !ok {
 			order <- who + " gave up"
@@ -350,6 +353,7 @@ func TestSomeoneKnownWaitsForOneStrangerAtMost(t *testing.T) {
 	if !ok {
 		t.Fatal("an idle slot was refused")
 	}
+	gone.Add(strangers + 1)
 	for range strangers {
 		go come("stranger", false)
 	}
@@ -371,6 +375,8 @@ func TestSomeoneKnownWaitsForOneStrangerAtMost(t *testing.T) {
 	if at != 0 && at != 1 {
 		t.Fatalf("someone known came after %d strangers", at)
 	}
+	// The last one says that it had its turn before it gives up its place.
+	gone.Wait()
 	if len(g.derive) != 0 || len(g.strangers) != 0 {
 		t.Fatal("a place was never given up")
 	}
