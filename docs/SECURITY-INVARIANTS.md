@@ -353,7 +353,10 @@ changes nothing (ADR 0109). When the server's SSH, asked with
 its `Match` blocks as for the person's connection, would not let their
 account forward to Rootwell's port, it prints lines for that one account
 and address: they keep what the account may forward already, open nothing
-else, and change nothing for any other account (ADR 0105). It takes
+else, and change nothing for any other account (ADR 0105). It changes no SSH
+setting itself: where SSH takes no files of their own for them, it says where
+in `sshd_config` they go, and where SSH does not answer, it says so and gives
+no line to run (ADR 0120). It takes
 only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
 a candidate before its release and `rc10` after `rc9`.
 
@@ -389,10 +392,10 @@ each a sealed vault record under an HMAC of its target, read strictly.
 
 The hourly loop checks each site not checked for six hours through the same
 checker, address rule, saved roots and limits as Website check (C103), and
-takes the same single slot and 5-second gap; while it waits, a person does
-not take two turns in a row, so nobody can keep it from its turn. A person's
-own check is refused while the slot is taken, not put in line, and may have to
-be tried again (ADR 0101). It
+takes the same single slot and 5-second gap. One watched check and one of a
+person's may wait for it; while both do, the one that did not have the last
+turn goes first, so neither can keep the other from its own (ADR 0101,
+ADR 0120). It
 keeps the verdict, the first problem in a sentence of Rootwell's own chosen
 by the finding's code, the code of every problem, and the served
 certificate's fingerprint and end; no name or other text a server sent is
@@ -432,7 +435,7 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestLinuxAWatchedChangeNotDeliveredIsSaidAgain`,
 `TestLinuxWatchedChangesGoThroughTheAlertService`,
 `TestPeopleAndWatchedChecksTakeTurns`,
-`TestLinuxAPersonCheckingWithoutPauseCannotStarveWatchedChecks`,
+`TestLinuxPeopleAndARunOfWatchedChecksShareTheSlot`,
 `TestAWatchedSiteAlertHoldsOnlyRootwellsOwnWords`,
 `TestEveryProblemAWatchedSiteCanHaveHasRootwellsOwnSentence`,
 `TestAWatchMessageSaysWhatChanged` and `scripts/test-website-check.mjs`.
@@ -1233,7 +1236,9 @@ be allowed: public or private, never loopback, link-local, metadata, reserved
 or IPv4-embedding transition addresses (ADR 0090). At most three connections
 go to validated numeric addresses, and the name remains SNI. One global
 in-flight observation, a 5-second interval, deadlines and socket byte bounds
-apply. No application
+apply. One person's check may wait for its turn, up to 35 seconds; a second
+beside it is refused, and one whose session ends or whose request is given up
+while it waits connects to nothing (ADR 0120). No application
 data, credentials, proxy, redirects or certificate-URL retrieval is sent.
 Native non-Linux production calls refuse before network work. Peer roots do
 not become trusted; only self-signed authorities the owner saved in
@@ -1272,6 +1277,12 @@ Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestWebsiteFailuresAreExplainedWithoutPeerText`,
 `TestRealSyntheticTLSIsPinnedSNIOnlyAndSeparatelyVerified`,
 `TestRefusalsHaveNoDialOrPartialReport`, `TestWebsiteConsentExactAndNoSecrets`,
+`TestTheLineHasOnePlaceOfEachKindAndNobodyStaysInItForNothing`,
+`TestOneKindOfCheckTakesTurnAfterTurnAlone`,
+`TestAPersonsCheckMayWaitForTheLongestLineThereIs`,
+`TestAPersonsCheckWaitsInLineAndEndsWithItsSession`,
+`TestTheAnswerToACheckMayComeLaterThanOthers`,
+`TestThePageWaitsLongerThanACheckCanTake`,
 `TestCancellationAndRevocationAfterDialCloseWithoutHandshake`,
 `TestHandshakeCancellationAndPostHandshakeRevocationPublishNothing`,
 `TestBoundedConnectionStopsUnboundedPeerInputAndWrites`,

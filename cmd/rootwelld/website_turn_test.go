@@ -1,56 +1,373 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/denyfirst/rootwell/internal/websitechain"
+	"github.com/denyfirst/rootwell/internal/websiteprobe"
 )
 
-// Website check has one slot and a 5-second gap. While nobody waits, a person
-// takes turn after turn; while a watched check waits, a person does not take
-// two turns in a row, so the two take turns (ADR 0101).
+// These tests run in a bubble of testing/synctest, where time passes only
+// while everybody waits: a minute in line takes no time, and is exact.
+
+func always() bool { return true }
+
+// checkOver gives Website check's slot back, as a check that ended does.
+func checkOver(g *gate) {
+	g.mu.Lock()
+	g.websiteBusy = false
+	g.mu.Unlock()
+}
+
+// Website check has one slot and a 5-second gap. While both a person's check
+// and a watched one want it, they take turns, whoever asks more often
+// (ADR 0101, ADR 0120).
 func TestPeopleAndWatchedChecksTakeTurns(t *testing.T) {
-	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
-	g := &gate{now: func() time.Time { return at }}
-	take := func(person bool) bool { g.mu.Lock(); defer g.mu.Unlock(); return g.takeWebsiteTurn(person) }
-	done := func() { g.mu.Lock(); g.websiteBusy = false; g.mu.Unlock() }
-	if !take(true) {
-		t.Fatal("a free slot was refused")
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{now: time.Now}
+		began := time.Now()
+		type turn struct {
+			person bool
+			at     time.Duration
+		}
+		var turns []turn
+		done := make(chan struct{})
+		for person, takes := range map[bool]time.Duration{true: 100 * time.Millisecond, false: 7 * time.Second} {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				for range 6 {
+					if !g.websiteTurn(t.Context(), person, always) {
+						t.Error("a check in line was refused its turn")
+						return
+					}
+					turns = append(turns, turn{person, time.Since(began)}) // only the one that has the turn writes
+					time.Sleep(takes)
+					checkOver(g)
+				}
+			}()
+		}
+		<-done
+		<-done
+		if len(turns) != 12 {
+			t.Fatalf("%d turns", len(turns))
+		}
+		for i, now := range turns[1:] {
+			before := turns[i]
+			if now.person == before.person {
+				t.Fatalf("two turns in a row while the other waited: %+v", turns)
+			}
+			// A watched check of 7 seconds outlasts the gap; a person's does not.
+			least := websiteGap
+			if !before.person {
+				least = 7 * time.Second
+			}
+			if gap := now.at - before.at; gap < least || gap > least+websiteLook {
+				t.Fatalf("a turn %v after the one before it, not %v: %+v", gap, least, turns)
+			}
+		}
+	})
+}
+
+// With nobody else in line, each kind takes turn after turn, 5 seconds apart.
+func TestOneKindOfCheckTakesTurnAfterTurnAlone(t *testing.T) {
+	for _, person := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			g := &gate{now: time.Now}
+			began := time.Now()
+			for i := range 4 {
+				if !g.websiteTurn(t.Context(), person, always) {
+					t.Fatal("a check alone in line was refused")
+				}
+				if waited := time.Since(began); waited < time.Duration(i)*websiteGap || waited > time.Duration(i)*(websiteGap+websiteLook) {
+					t.Fatalf("turn %d after %v", i+1, waited)
+				}
+				checkOver(g)
+			}
+		})
 	}
-	if take(true) || take(false) {
-		t.Fatal("a busy slot was taken")
+}
+
+// Only one of each kind waits. A second is refused at once, and takes nothing
+// from the first; one that leaves the line, for whatever reason, takes no turn
+// and leaves its place free.
+func TestTheLineHasOnePlaceOfEachKindAndNobodyStaysInItForNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{now: time.Now}
+		wait := func(ctx context.Context, person bool, may func() bool) <-chan bool {
+			got := make(chan bool, 1)
+			go func() { got <- g.websiteTurn(ctx, person, may) }()
+			synctest.Wait()
+			return got
+		}
+		if !g.websiteTurn(t.Context(), true, always) {
+			t.Fatal("a free slot was refused")
+		}
+		began := time.Now()
+		first, watched := wait(t.Context(), true, always), wait(t.Context(), false, always)
+		if g.websiteTurn(t.Context(), true, always) || g.websiteTurn(t.Context(), false, always) || time.Since(began) != 0 {
+			t.Fatalf("a second check of a kind was let into the line, or had to wait %v to be refused", time.Since(began))
+		}
+		// The person had the last turn: the watched check goes first.
+		checkOver(g)
+		if !<-watched || time.Since(began) < websiteGap {
+			t.Fatalf("the watched check in line: %v", time.Since(began))
+		}
+		if len(first) != 0 {
+			t.Fatal("two checks at once")
+		}
+		checkOver(g)
+		if !<-first || time.Since(began) < 2*websiteGap {
+			t.Fatalf("the person's check in line: %v", time.Since(began))
+		}
+		// The slot stays taken from here on.
+		leave, left := context.WithCancel(t.Context())
+		defer left()
+		var over atomic.Bool
+		for name, gone := range map[string]<-chan bool{
+			"the request was given up": wait(leave, true, always),
+			"the session ended":        wait(t.Context(), false, func() bool { return !over.Load() }),
+		} {
+			left()
+			over.Store(true)
+			if <-gone {
+				t.Fatalf("%s: it took a turn", name)
+			}
+		}
+		if g.websitePersonWaits || g.websiteWatchWaits {
+			t.Fatal("a check that left still holds its place")
+		}
+		short, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		if began = time.Now(); g.websiteTurn(short, true, always) || time.Since(began) != time.Second {
+			t.Fatalf("a wait of one second ended after %v", time.Since(began))
+		}
+		// Nobody waits any more, so nobody is let go first: the slot is free
+		// for the one who had it last too.
+		checkOver(g)
+		time.Sleep(websiteGap)
+		if began = time.Now(); !g.websiteTurn(t.Context(), true, always) || time.Since(began) != 0 {
+			t.Fatal("a check waited behind one that had left")
+		}
+		// Rootwell stops: the line ends.
+		person, watch := wait(t.Context(), true, always), wait(t.Context(), false, always)
+		g.mu.Lock()
+		g.closed = true
+		g.mu.Unlock()
+		if <-person || <-watch {
+			t.Fatal("a turn was given after the end")
+		}
+	})
+}
+
+// The longest line there is: a person's check that takes all its time, then a
+// watched one that does too. The next person's check is still answered within
+// the time it may wait.
+func TestAPersonsCheckMayWaitForTheLongestLineThereIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{now: time.Now}
+		if !g.websiteTurn(t.Context(), true, always) {
+			t.Fatal("a free slot was refused")
+		}
+		go func() {
+			time.Sleep(websiteLimit)
+			checkOver(g)
+		}()
+		go func() {
+			if !g.websiteTurn(t.Context(), false, always) {
+				t.Error("the watched check was refused")
+			}
+			time.Sleep(websiteLimit)
+			checkOver(g)
+		}()
+		synctest.Wait()
+		began := time.Now()
+		line, leave := context.WithTimeout(t.Context(), websiteWait)
+		defer leave()
+		if !g.websiteTurn(line, true, always) {
+			t.Fatalf("no turn within %v", websiteWait)
+		}
+		if waited := time.Since(began); waited < 2*websiteLimit {
+			t.Fatalf("a turn after %v, while other checks ran", waited)
+		}
+	})
+}
+
+// The page waits for its answer longer than the server takes for one.
+func TestThePageWaitsLongerThanACheckCanTake(t *testing.T) {
+	page, err := authAssets.ReadFile("auth/website-check.js")
+	if err != nil {
+		t.Fatal(err)
 	}
-	done()
-	if take(true) || take(false) {
-		t.Fatal("the slot was taken within the gap")
+	found := regexp.MustCompile(`setTimeout\(\(\) => controller\.abort\(\), (\d+)\)`).FindSubmatch(page)
+	if found == nil {
+		t.Fatal("the page's own limit was not found")
 	}
-	at = at.Add(websiteGap)
-	if !take(true) {
-		t.Fatal("with nobody waiting, a person's second turn was refused")
+	limit, err := strconv.Atoi(string(found[1]))
+	if err != nil || time.Duration(limit)*time.Millisecond <= websiteWait+websiteLimit+websiteGap {
+		t.Fatalf("the page gives up after %d ms; the server may answer until %v", limit, websiteWait+websiteLimit+websiteGap)
 	}
-	done()
-	// A watched check waits: the person who took the last turn lets it go first.
-	g.websiteWaiting = true
-	at = at.Add(websiteGap)
-	if take(true) {
-		t.Fatal("a person took two turns while a watched check waited")
+}
+
+// lateWriter keeps until when an answer may be written.
+type lateWriter struct {
+	*httptest.ResponseRecorder
+	until time.Time
+}
+
+func (w *lateWriter) SetWriteDeadline(at time.Time) error { w.until = at; return nil }
+
+// A person's check that finds the slot taken waits for its turn, and is
+// answered; it is refused only while another one of a person's waits. A
+// session that ends, or a request given up, while it waits makes no check.
+func TestAPersonsCheckWaitsInLineAndEndsWithItsSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, cookie, e := readyGate(t)
+		base, start := e.clock.now(), time.Now()
+		g.now = func() time.Time { return base.Add(time.Since(start)) }
+		checks := 0
+		g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+			checks++
+			return websitechain.Report{State: "verified"}, nil
+		}
+		ask := func() *httptest.ResponseRecorder {
+			return apiCall(g, "POST", "/api/website-check", websiteConsent, cookie, "https://"+localHost, true)
+		}
+		began := time.Now()
+		if w := ask(); w.Code != http.StatusOK || time.Since(began) != 0 {
+			t.Fatalf("the first check: %d after %v", w.Code, time.Since(began))
+		}
+		second := make(chan *httptest.ResponseRecorder, 1)
+		go func() { second <- ask() }()
+		synctest.Wait()
+		if checks != 1 {
+			t.Fatal("two checks within the gap")
+		}
+		if w := ask(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "5" ||
+			!strings.Contains(w.Body.String(), "already waiting for its turn") || time.Since(began) != 0 {
+			t.Fatalf("a third check beside one in line: %d %s", w.Code, w.Body)
+		}
+		if w := <-second; w.Code != http.StatusOK || checks != 2 || time.Since(began) < websiteGap {
+			t.Fatalf("the check in line: %d, %d checks after %v", w.Code, checks, time.Since(began))
+		}
+		// Given up while it waits: the page is left, or its tunnel ends.
+		r := httptest.NewRequest("POST", "https://"+localHost+"/api/website-check", strings.NewReader(websiteConsent))
+		for name, value := range map[string]string{pageKeyHeader: testPageKey, "Content-Type": "application/json",
+			"Origin": "https://" + localHost, "X-Rootwell-Request": "1"} {
+			r.Header.Set(name, value)
+		}
+		r.AddCookie(cookie)
+		ctx, giveUp := context.WithTimeout(r.Context(), time.Second)
+		defer giveUp()
+		began = time.Now()
+		w := &lateWriter{ResponseRecorder: httptest.NewRecorder()}
+		g.ServeHTTP(w, r.WithContext(ctx))
+		if w.Code != http.StatusUnauthorized || checks != 2 || time.Since(began) != time.Second {
+			t.Fatalf("a request given up in line: %d, %d checks after %v", w.Code, checks, time.Since(began))
+		}
+		if may := w.until.Sub(began); may <= websiteWait+websiteLimit {
+			t.Fatalf("an answer may be written for %v; the wait and the check can take %v", may, websiteWait+websiteLimit)
+		}
+		// A slot that never comes free: the wait ends, and says so.
+		g.mu.Lock()
+		g.websiteBusy = true
+		g.mu.Unlock()
+		began = time.Now()
+		if w := ask(); w.Code != http.StatusTooManyRequests || checks != 2 || time.Since(began) != websiteWait {
+			t.Fatalf("a check that got no turn: %d, %d checks after %v", w.Code, checks, time.Since(began))
+		}
+		checkOver(g)
+		// Signed out while it waits, in another tab.
+		if w := ask(); w.Code != http.StatusOK || checks != 3 {
+			t.Fatalf("a check once the slot is free: %d, %d checks", w.Code, checks)
+		}
+		late := make(chan *httptest.ResponseRecorder, 1)
+		go func() { late <- ask() }()
+		synctest.Wait()
+		began = time.Now()
+		if w := call(g, "DELETE", "/api/session", "", cookie); w.Code != http.StatusNoContent {
+			t.Fatalf("sign out: %d", w.Code)
+		}
+		if w := <-late; w.Code != http.StatusUnauthorized || checks != 3 || time.Since(began) > websiteLook {
+			t.Fatalf("a session that ended in line: %d, %d checks after %v", w.Code, checks, time.Since(began))
+		}
+		if g.websiteBusy || g.websitePersonWaits {
+			t.Fatal("a check that was never made holds the slot or its place")
+		}
+	})
+}
+
+// The answer to a check comes when the check is done, also after the time the
+// server gives its other answers, over HTTP/1.1 and HTTP/2.
+func TestTheAnswerToACheckMayComeLaterThanOthers(t *testing.T) {
+	g, cookie, _ := readyGate(t)
+	const others = 300 * time.Millisecond
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		time.Sleep(2 * others)
+		return websitechain.Report{State: "verified"}, nil
 	}
-	if !take(false) {
-		t.Fatal("the waiting watched check was refused")
+	late := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/late" {
+			time.Sleep(2 * others)
+			_, _ = io.WriteString(w, "late")
+			return
+		}
+		g.ServeHTTP(w, r)
 	}
-	done()
-	at = at.Add(websiteGap)
-	if !take(true) {
-		t.Fatal("after a watched turn, a person was refused")
-	}
-	done()
-	at = at.Add(websiteGap)
-	if take(true) || !take(false) {
-		t.Fatal("the turns did not alternate")
-	}
-	done()
-	// A watched check may take turn after turn.
-	at = at.Add(websiteGap)
-	if !take(false) {
-		t.Fatal("a second watched turn was refused")
+	for _, http2 := range []bool{false, true} {
+		// The server's own settings, with less time for an answer.
+		var none atomic.Pointer[tls.Certificate]
+		server := httptest.NewUnstartedServer(http.HandlerFunc(late))
+		server.Config = newServer(server.Config.Handler, &none, io.Discard, time.Now)
+		server.Config.TLSConfig = nil
+		server.Config.WriteTimeout = others
+		server.EnableHTTP2 = http2
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		client := server.Client()
+		client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}
+		if response, err := client.Get("https://example.com/late"); err == nil {
+			body, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if err == nil && string(body) == "late" {
+				t.Fatal("the server gives every answer this much time, so this test shows nothing")
+			}
+		}
+		g.mu.Lock()
+		g.websiteLast = time.Time{}
+		g.mu.Unlock()
+		r, err := http.NewRequest("POST", "https://example.com/api/website-check", strings.NewReader(websiteConsent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = localHost
+		for name, value := range map[string]string{pageKeyHeader: testPageKey, "Content-Type": "application/json",
+			"Origin": "https://" + localHost, "X-Rootwell-Request": "1"} {
+			r.Header.Set(name, value)
+		}
+		r.AddCookie(cookie)
+		response, err := client.Do(r)
+		if err != nil {
+			t.Fatalf("HTTP/2 %v: %v", http2, err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), "verified") || (response.ProtoMajor == 2) != http2 {
+			t.Fatalf("%s: %d %q %v", response.Proto, response.StatusCode, body, err)
+		}
 	}
 }

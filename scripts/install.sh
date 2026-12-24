@@ -573,28 +573,63 @@ person() {
   case "${name}" in ''|-*|*[!A-Za-z0-9._-]*) return 0 ;; esac
   printf '%s\n' "${name}"
 }
+# What to do where SSH does not say what it lets the person forward: nothing
+# is known to be wrong, so nothing is to be changed yet (ADR 0120).
+unanswered() {
+  cat <<END
+
+This server's SSH did not say whether ${account:-your account} may forward to
+Rootwell's port. If the window of step 1 below shows "administratively
+prohibited", docs/install.md has the lines that allow it.
+END
+}
+# The name of the SSH service here: ssh on Debian and Ubuntu, sshd elsewhere.
+ssh_service() {
+  if systemctl cat ssh.service >/dev/null 2>&1; then echo ssh; else echo sshd; fi
+}
+# Whether SSH takes files from /etc/ssh/sshd_config.d: sshd_config includes
+# them above its first Match line. Read from sshd_config for this alone, and
+# where it is not plain, the answer is no: the lines work in sshd_config
+# itself too. A system without that file keeps its own elsewhere, and one
+# made here would replace it.
+takes_files() {
+  test -f /etc/ssh/sshd_config || return 0
+  test -d /etc/ssh/sshd_config.d || return 1
+  awk 'tolower($0) ~ /^[ \t]*match[ \t=]/ { exit }
+    tolower($1) == "include" { for (i = 2; i <= NF; i++) if ($i ~ /^(\/etc\/ssh\/)?sshd_config\.d\/\*(\.conf)?$/) found = 1 }
+    END { exit !found }' /etc/ssh/sshd_config
+}
 # Whether this server's SSH lets the person's account forward to Rootwell's
 # port, asked of sshd itself, with its Match blocks applied as for this
 # connection. If not, the lines that allow that one account that one address
 # (ADR 0105): what it may forward to already stays, and nothing else opens,
 # for it or for any other account.
 forwarding() {
-  command -v sshd >/dev/null 2>&1 || return 0
+  # shellcheck disable=SC2046 # four fields, split on purpose
+  set -- $(connection)
+  if ! command -v sshd >/dev/null 2>&1; then
+    # Reached over an SSH server of another kind, or not over SSH at all.
+    [ $# -lt 4 ] || unanswered
+    return 0
+  fi
   if [ -z "${account}" ]; then
-    if sshd -T 2>/dev/null | grep -Eqix 'allowtcpforwarding (no|remote)|disableforwarding yes'; then
+    config=$(sshd -T 2>/dev/null) || { unanswered; return 0; }
+    if printf '%s\n' "${config}" | grep -Eqix 'allowtcpforwarding (no|remote)|disableforwarding yes'; then
       printf '\nThis server'"'"'s SSH refuses forwarding: docs/install.md shows how to allow your account Rootwell'"'"'s port only.\n'
     fi
     return 0
   fi
-  # shellcheck disable=SC2046 # four fields, split on purpose
-  set -- $(connection)
   spec="user=${account},host=${1:-127.0.0.1},addr=${1:-127.0.0.1}"
   [ $# -lt 4 ] || spec="${spec},laddr=$3,lport=$4"
-  config=$(sshd -T -C "${spec}" 2>/dev/null) || return 0
+  config=$(sshd -T -C "${spec}" 2>/dev/null) || config=''
   tcp=$(printf '%s\n' "${config}" | sed -n 's/^allowtcpforwarding //p')
   open=$(printf '%s\n' "${config}" | sed -n 's/^permitopen //p')
   off=$(printf '%s\n' "${config}" | sed -n 's/^disableforwarding //p')
-  case "${tcp}" in yes|all|local|remote|no) ;; *) return 0 ;; esac
+  case "${tcp}:${open}" in
+    *:) unanswered; return 0 ;;
+    yes:*|all:*|local:*|remote:*|no:*) ;;
+    *) unanswered; return 0 ;;
+  esac
   if [ "${off}" != yes ] && [ "${tcp}" != no ] && [ "${tcp}" != remote ]; then
     case " ${open} " in
       *' any '*|*' 127.0.0.1:4180 '*|*' 127.0.0.1:* '*|*' *:4180 '*|*' *:* '*) return 0 ;;
@@ -617,14 +652,35 @@ forwarding() {
   if [ "${off}" = yes ]; then
     lines="${lines}\tDisableForwarding no\n\tAllowAgentForwarding no\n\tAllowStreamLocalForwarding no\n\tX11Forwarding no\n"
   fi
+  rule="/etc/ssh/sshd_config.d/00-0-rootwell-${account}.conf"
+  # shellcheck disable=SC2059 # the lines are a format, as the person's printf takes them
+  if takes_files && [ "$(printf "${lines}")" = "$(cat "${rule}" 2>/dev/null)" ]; then
+    cat <<END
+
+This server's SSH does not let ${account} forward to Rootwell's port, though
+${rule}
+allows it: a Match block in a file that SSH reads before that one says no.
+END
+    return 0
+  fi
   cat <<END
 
 This server's SSH does not let ${account} forward to Rootwell's port. These
 lines allow that account this one address and nothing more; every other
 account stays as it is:
-  printf '${lines}' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-${account}.conf
-  sudo sshd -t && sudo systemctl reload ssh
 END
+  if takes_files; then
+    printf '%s\n' "  printf '${lines}' | sudo tee ${rule}"
+  else
+    # shellcheck disable=SC2059 # as above
+    printf "${lines}" | sed 's/^/  /'
+    cat <<END
+SSH here does not take them from a file of their own. Put them into
+/etc/ssh/sshd_config, above its first Match line, or at its end if it has
+none. Then run this, and stay connected until a new connection works:
+END
+  fi
+  printf '%s\n' "  sudo sshd -t && sudo systemctl reload $(ssh_service)"
 }
 
 # The release's image, unless Docker has it already.

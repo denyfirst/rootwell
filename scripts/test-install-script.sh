@@ -253,7 +253,9 @@ echo "stand-in docker compose: $*" >&2
 exit 2
 EOF
 chmod 0755 /usr/bin/docker
-printf '#!/bin/sh\nexit 0\n' >/usr/bin/systemctl
+# The stand-in systemctl knows the service ssh, unless /stub/no-ssh-unit says
+# this system calls it sshd.
+printf '#!/bin/sh\n[ "$*" != "cat ssh.service" ] || test ! -e /stub/no-ssh-unit\n' >/usr/bin/systemctl
 chmod 0755 /usr/bin/systemctl
 # The stand-in sshd says what /stub/sshd-says holds, as sshd -T would, and
 # fails without it; OpenSSH itself is checked by scripts/test-ssh-rule.sh.
@@ -1199,11 +1201,23 @@ if on_terminal v1.0.0 ''; then ok 'run by alice over SSH, it completes'; else wr
 check 'step 1 names her account and the address she reached' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 alice@192.0.2.10'
 check 'it asked sshd what her connection may do' holds "${S}/sshd" '-T -C user=alice,host=192.0.2.7,addr=192.0.2.7,laddr=192.0.2.10,lport=22'
 check 'with no answer from sshd, it gives no SSH lines' lacks /tmp/out sshd_config.d
+check 'but says that it has none' holds /tmp/out 'SSH did not say whether alice may forward to'
 
 installed v1.0.0 "${digest1}" none
 printf 'allowtcpforwarding yes\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
 on_terminal v1.0.0 '' || true
 check 'with forwarding allowed, it gives no SSH lines' lacks /tmp/out sshd_config.d
+check 'and says nothing of SSH' lacks /tmp/out "This server's SSH"
+
+# Reached over an SSH server of another kind, there is no sshd to ask.
+installed v1.0.0 "${digest1}" none
+mv /usr/sbin/sshd /usr/sbin/sshd.away
+on_terminal v1.0.0 '' || true
+check 'with no sshd, it says that SSH did not answer' holds /tmp/out 'SSH did not say whether alice may forward to'
+installed v1.0.0 "${digest1}" none
+(unset SSH_CONNECTION && on_terminal v1.0.0 '') || true
+check 'with no sshd and no SSH connection, it says nothing of SSH' lacks /tmp/out "This server's SSH"
+mv /usr/sbin/sshd.away /usr/sbin/sshd
 
 installed v1.0.0 "${digest1}" none
 printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
@@ -1211,6 +1225,12 @@ on_terminal v1.0.0 '' || true
 check 'with forwarding refused, it gives her lines' holds /tmp/out 'printf '"'"'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf'
 check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
 check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+touch "${S}/no-ssh-unit"
+on_terminal v1.0.0 '' || true
+check 'where the service is called sshd, the line reloads sshd' holds /tmp/out 'sudo sshd -t && sudo systemctl reload sshd'
 
 installed v1.0.0 "${digest1}" none
 printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"

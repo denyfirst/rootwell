@@ -7,6 +7,8 @@ review of 16 December, and for the parts of A-F1, A-F6 and reviewer A's
 notes on the documents that the recovery guides answer. It amends the
 install script of [ADR 0094](0094-releases-the-porch-way.md) and the backup
 and restore of [ADR 0088](0088-keybash-foundation.md).
+[ADR 0120](0120-a-check-waits-in-line-and-the-ssh-help-has-no-gaps.md) adds what
+`install.sh` says where SSH does not answer or takes no files of its own.
 
 ## Context
 

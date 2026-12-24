@@ -37,7 +37,7 @@ class Node {
 // inventory is the stand-in for /api/inventory: the kept certificates.
 function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAsked: 0, calls: [] }, inventory = { status: 200, records: [], calls: 0 } } = {}) {
   const ids = {}; const byId = (id) => ids[id] ??= new Node("div");
-  const requests = []; const docListeners = {};
+  const requests = []; const docListeners = {}; const timers = [];
   const watchReply = (url, options) => {
     const body = options.body ? JSON.parse(options.body) : null;
     watch.calls.push({ url, method: options.method, body });
@@ -50,14 +50,15 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
   const document = { getElementById: byId, createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t), hidden: false,
     addEventListener: (name, fn) => { docListeners[name] = fn; } };
   vm.runInNewContext(source, {
-    rootwellPage, document, location: { hash }, setTimeout: () => 1, clearTimeout() {}, AbortController, Date, JSON, Number, URL, decodeURIComponent,
+    rootwellPage, document, location: { hash }, AbortController, Date, JSON, Number, URL, decodeURIComponent,
+    setTimeout: (run, after) => timers.push({ run, after, set: true }), clearTimeout: (id) => { if (id) timers[id - 1].set = false; },
     fetch: async (url, options) => { checkHeaders(rootwellPage, options); if (url.startsWith("/api/watch")) return watchReply(url, options);
       if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET");
         await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
   ids["site-form"].requestSubmit = () => ids["site-form"].listeners.submit({ preventDefault() {} });
-  return { ids, requests, watch, docListeners, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
+  return { ids, requests, watch, docListeners, timers, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
 }
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const days = (n) => new Date(Date.now() + n * 86400000).toISOString();
@@ -66,6 +67,29 @@ const inter = { fingerprint: "BB", subject: "R11", issuer: "ISRG Root X1", role:
 const root = { fingerprint: "CC", subject: "ISRG Root X1", role: "trust-anchor", sent: false, in_date: true, use: "path", not_before: days(-3000), not_after: days(3000) };
 const healthy = { hostname: "shop.example.com", port: 443, state: "verified", trusted: true, trust_source: "public", path: [leaf, inter, root], presented: [leaf, inter], findings: [], observed_at: new Date().toISOString(), tls_version: "TLS 1.3", address: "203.0.113.5" };
 const note = (code, title, certificates = []) => ({ code, level: "note", title, detail: title + " detail.", action: "", certificates });
+
+// A check may wait for its turn on the server: after six seconds the page says
+// that it still runs, and why it may take long. Once it is answered, nothing
+// of it comes any more.
+{
+  let arrive;
+  const f = fixture({ reply: () => new Promise((resolve) => { arrive = resolve; }) });
+  const checked = f.submit("shop.example.com");
+  await new Promise(setImmediate);
+  const status = f.ids["site-status"];
+  assert.equal(status.textContent, "Checking shop.example.com…");
+  assert.deepEqual(f.timers.map(({ after, set }) => [after, set]), [[60000, true], [6000, true]]);
+  f.timers[1].run();
+  assert.equal(status.textContent, "Still checking shop.example.com… It may be waiting for its turn behind a watched website.");
+  assert.equal(status.className, "meta busy");
+  assert.equal(f.ids["site-check"].disabled, true, "one check at a time");
+  arrive(answer(200, healthy));
+  await checked;
+  assert.equal(status.textContent, "");
+  assert.deepEqual(f.timers.map(({ set }) => set), [false, false], "an answered check leaves no timer");
+  f.timers[1].run();
+  assert.equal(status.textContent, "", "nor a word that comes late");
+}
 
 // A healthy site: a good verdict, the whole chain with the root, nothing to fix.
 {

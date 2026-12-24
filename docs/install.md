@@ -137,18 +137,49 @@ that window open while you use Rootwell.
   cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell
   ```
 
-A server whose SSH refuses forwarding answers `administratively prohibited`.
+### If SSH refuses to forward
+
+The browser then does not connect, and the window with the `ssh` line shows
+`administratively prohibited`.
+
 `install.sh` asks the server's SSH what your account may forward, with its
 `Match` blocks, as for the connection you run it in. If Rootwell's port is
 not among it, `install.sh` prints lines that allow your account that one
-address and nothing more; every other account stays as it is (ADR 0105). On a
-server that refuses with `AllowTcpForwarding no`, they are these two. Run
-from another account, they allow that account the same:
+address and nothing more; every other account stays as it is (ADR 0105). If
+SSH does not answer it, it says so. On a server that refuses with
+`AllowTcpForwarding no`, they are these two. Run from another account, they
+allow that account the same:
 
 ```sh
 printf 'Match User %s\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n' "$(id -un)" | sudo tee "/etc/ssh/sshd_config.d/00-0-rootwell-$(id -un).conf"
 sudo sshd -t && sudo systemctl reload ssh
 ```
+
+- **The service is called `sshd`** on most systems other than Debian and
+  Ubuntu: there the last line ends in `reload sshd`.
+- **Some servers take no files from `/etc/ssh/sshd_config.d`:** their
+  `/etc/ssh/sshd_config` has no `Include` line for them. There these lines go
+  into `/etc/ssh/sshd_config` itself, with your account's name, above its first
+  `Match` line, or at its end if it has none:
+
+  ```text
+  Match User you
+      AllowTcpForwarding local
+      PermitOpen 127.0.0.1:4180
+  ```
+
+  Then run the last line above, and stay connected until a new connection works.
+- **`install.sh` printed no lines, and SSH still refuses?** Then the key you sign
+  in with may have limits of its own, which `install.sh` does not see. Look at its
+  line in `~/.ssh/authorized_keys` on the server: `restrict`,
+  `no-port-forwarding` or `permitopen="…"` before the key stop it. With this in
+  place of that limit, the key reaches Rootwell's port and no other address:
+
+  ```text
+  restrict,pty,port-forwarding,permitopen="127.0.0.1:4180"
+  ```
+
+  If somebody else set the limit, ask them first.
 
 ## Without a registry
 

@@ -97,15 +97,14 @@ func TestWebsiteGateNeedsReadyOriginConsentAndThrottleAndWritesNothing(t *testin
 	if w.Code != 200 || calls != 1 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"state":"failed"`) {
 		t.Fatal("diagnostic failure not preserved")
 	}
+	// Within the gap or beside a running check, one of a person's waits
+	// (TestAPersonsCheckWaitsInLineAndEndsWithItsSession); the next is refused.
+	g.websitePersonWaits = true
 	if w := apiCall(g, "POST", "/api/website-check", websiteConsent, cookie, "https://"+localHost, true); w.Code != 429 || calls != 1 {
 		t.Fatal("repeat not bounded")
 	}
-	e.clock.add(websiteGap + time.Second)
-	g.websiteBusy = true
-	if w := apiCall(g, "POST", "/api/website-check", websiteConsent, cookie, "https://"+localHost, true); w.Code != 429 || calls != 1 {
-		t.Fatal("concurrent check accepted")
-	}
-	g.websiteBusy = false
+	g.websitePersonWaits = false
+	e.clock.add(websiteGap)
 	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
 		return websitechain.Report{}, &websiteprobe.Failure{Err: errors.New("private-sentinel"), Address: "10.0.0.9"}
 	}

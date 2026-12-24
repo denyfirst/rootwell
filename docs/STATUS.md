@@ -165,6 +165,9 @@ Renewal through ACME and delivery to servers come after the first one.
   the certificates kept here, the soonest to end first; a press checks one.
   Until the first check, four tiles say what a check shows.
 - Trusts public roots and the roots saved in Certificates.
+- One check runs at a time. A check pressed while another runs, one of a watched
+  website say, waits for its turn, and the page says so when it takes long
+  (ADR 0120).
 - Does not check revocation.
 
 **Renewal: removed for now**
