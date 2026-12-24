@@ -130,6 +130,19 @@ runs use those same versions.
 - Every version is pinned, and one that is behind is told once a week in an
   issue. Move it in a pull request that says what changed, or hold it in
   `scripts/pins-held.json` with the reason and the day to look again (ADR 0117).
+- The public roots are Mozilla's list as it came (ADR 0118). Never edit
+  `deploy/ca-certificates.crt`; take the whole list again, look at the names that
+  left and came, and say them in the pull request. In Git Bash or on Linux:
+
+  ```sh
+  names() { openssl crl2pkcs7 -nocrl -certfile "$1" | openssl pkcs7 -print_certs -noout | grep '^subject' | sort; }
+  names deploy/ca-certificates.crt > before.txt
+  curl -fsS -o deploy/ca-certificates.crt 'https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites'
+  names deploy/ca-certificates.crt | diff before.txt -
+  rm before.txt
+  node scripts/check-pins.mjs
+  ```
+
 - Test fixtures contain generated, non-production material only.
 - Private data must not appear in normal output, error strings, logs, crash
   reports, golden files, or CI artifacts.

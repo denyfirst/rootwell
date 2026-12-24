@@ -232,7 +232,7 @@ const reviewedSourceIncludes = new Set([
   '!go.mod', '!go.sum', '!cmd/**/*.go',
   '!cmd/rootwelld/auth/*.html', '!cmd/rootwelld/auth/*.css', '!cmd/rootwelld/auth/*.js',
   '!cmd/rootwelld/auth/schibsted-grotesk.woff2', '!internal/**/*.go',
-  '!internal/account/password-blocklist.txt',
+  '!internal/account/password-blocklist.txt', '!deploy/ca-certificates.crt',
   ...['certificates.html', 'certificates.js', 'inspect.html', 'inspect.js', 'convert.html', 'convert.js',
     'request.html', 'request.js', 'request-keep.js', 'alerts.html', 'alerts.js', 'ui.js', 'rootwell.css', 'theme.js', 'session.js', 'fresh.js', 'favicon.svg',
     'wasm-loader.js', 'private-worker-client.js', 'private-key-worker.js', 'pfx-worker-client.js', 'pfx-worker.js',

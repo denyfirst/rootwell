@@ -101,25 +101,6 @@ jobs:
       - name: The SSH lines let one account reach Rootwell's port and change nothing else
         run: sh scripts/test-ssh-rule.sh
 
-      # The release image is built without Docker (ADR 0094), so its public
-      # roots come from the repository. They have to be the bundle the
-      # Dockerfile's pinned Go image carries, the one the development image
-      # and its drills use: moving the pin then fails here until the file
-      # moves with it.
-      - name: The release image carries the roots of the Dockerfile's Go image
-        run: |
-          set -euo pipefail
-          image="$(sed -n 's/^FROM \(golang:[^ ]*\) AS build$/\1/p' Dockerfile)"
-          test -n "${image}"
-          docker run --rm --network none --entrypoint cat "${image}" \
-            /etc/ssl/certs/ca-certificates.crt > "${RUNNER_TEMP}/roots.crt"
-          if ! cmp -s "${RUNNER_TEMP}/roots.crt" deploy/ca-certificates.crt; then
-            echo "deploy/ca-certificates.crt is not the bundle ${image} carries." >&2
-            echo "Copy it out of that image, read the diff, and commit it with the pin." >&2
-            exit 1
-          fi
-          echo "deploy/ca-certificates.crt is the bundle of ${image}"
-          sha256sum deploy/ca-certificates.crt
 
       # A release starts the image with deploy/docker-compose.yml, so it keeps
       # every boundary compose.yaml keeps, read by the same check.

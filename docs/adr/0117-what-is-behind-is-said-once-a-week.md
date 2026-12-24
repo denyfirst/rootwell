@@ -57,8 +57,8 @@ The common release standard asks every product for a weekly look.
 - **The public roots are old.** Of the 148 in the release image Mozilla trusts 46
   no more for websites, and 10 that it trusts are missing. They decide which
   servers Rootwell believes: a certificate authority, a mail server, a watched
-  website. No release has carried them. They change in a pull request of their
-  own, before the first one.
+  website. No release has carried them. They changed in a pull request of their
+  own ([ADR 0118](0118-the-public-roots-come-from-mozilla.md)).
 
 ## What it does not see
 

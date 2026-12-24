@@ -23,9 +23,10 @@ USER 65532:65532
 ENTRYPOINT ["/volume-drill.test"]
 
 # The HTTPS API needs normal public system roots, not staging issuance roots.
-# Both the test and serving images inherit the exact same pinned-base bundle.
+# Both the test and serving images inherit the exact list a release carries
+# (ADR 0118), never the build image's own.
 FROM scratch AS trust-base
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY deploy/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 FROM trust-base AS ca-trust-drill
 COPY --from=build /out/ca-trust-drill.test /ca-trust-drill.test
