@@ -14,7 +14,7 @@
   function send(path, body) {
     return fetch(path, {
       method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: body ? { "Content-Type": "application/json", "X-Rootwell-Request": "1" } : { "X-Rootwell-Request": "1" },
+      headers: rootwellPage.headers(Boolean(body)),
       body: body ? JSON.stringify(body) : undefined,
     });
   }

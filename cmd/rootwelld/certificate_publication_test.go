@@ -25,12 +25,14 @@ func TestCertificateSavePublicationNeedsCurrentSessionAndCancellation(t *testing
 		t.Run(mode, func(t *testing.T) {
 			ready := e.signIn(t)
 			r := httptest.NewRequest("POST", "/api/certificates/save", nil)
+			r.Header.Set(pageKeyHeader, testPageKey)
 			r.AddCookie(ready)
 			_, original, ok := e.g.currentSession(r, false)
 			if !ok || original.stage != stageReady {
 				t.Fatal("the signed-in session was not found")
 			}
 			r = httptest.NewRequest("POST", "/api/certificates/save", nil)
+			r.Header.Set(pageKeyHeader, testPageKey)
 			switch mode {
 			case "anonymous":
 			case "code stage":

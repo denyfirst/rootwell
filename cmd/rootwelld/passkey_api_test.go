@@ -219,6 +219,7 @@ func TestPasskeysSignInAndStandInForAFreshCode(t *testing.T) {
 	// No passkeys on an IP address.
 	r := httptest.NewRequest("POST", "https://127.0.0.1:4180/api/passkey/options", strings.NewReader(`{}`))
 	r.Host = "127.0.0.1:4180"
+	r.Header.Set(pageKeyHeader, testPageKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://127.0.0.1:4180")
 	r.Header.Set("X-Rootwell-Request", "1")

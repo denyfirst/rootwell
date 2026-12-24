@@ -79,8 +79,8 @@ type accountRecord struct {
 	Devices   []storedDevice       `json:"devices,omitempty"`
 }
 
-// storedDevice is a device that signed in completely: the digest of its
-// device cookie, and until when it counts.
+// storedDevice is a device that signed in completely: one digest over its
+// device cookie and its page key (ADR 0119), and until when it counts.
 type storedDevice struct {
 	Digest []byte `json:"digest"`
 	Until  string `json:"until"`

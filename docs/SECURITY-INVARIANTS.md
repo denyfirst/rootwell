@@ -8,6 +8,59 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C123 — The session cookie alone opens nothing (ADR 0119)
+
+Browsers do not keep cookies apart by port, so another program that a person
+opens at Rootwell's name on another port receives Rootwell's cookies (audit
+RW-02). A session therefore needs a second secret, which browsers do keep
+apart by scheme, name and port: the page key. `page-key.js` makes it once,
+32 random bytes, keeps it in the storage of Rootwell's own address, and
+Rootwell's pages send it with every request in the header
+`X-Rootwell-Page-Key`. Every tab of the address uses the same one. The server
+keeps only its SHA-256, in memory, with the session whose sign-in or setup it
+came with, and compares it in constant time.
+
+An API request with the right cookie and no page key, a wrong one, two, or one
+of another shape counts as not signed in. It reads and changes nothing, ends
+no session, spends no code, and is not use: whoever holds the cookie alone
+cannot sign the person out or keep an old session alive. Signing out, signing
+in or beginning a setup with it leaves the session it belongs to as it was. A
+change to the account or the certificates sent without a well-formed page key
+is refused before anything in it is read. Each step after the first keeps the
+page key the first came with.
+
+The cookie alone still opens the pages, their scripts and the engine, since a
+browser cannot send a header when it follows a link. They are the same public
+code for everyone and hold nothing of the person's. Loading them is not use;
+each page with Sign out says once that it opened, with both secrets
+(`POST /api/session/use`), and goes to the sign-in page when nobody is signed
+in with both. `/login` and `/setup` are served whatever the cookie says, and
+their script asks who is signed in, so a browser that lost its page key meets
+the sign-in form.
+
+A browser is a known one (C110) by its device cookie and its page key
+together. The device cookie alone leaves its failures with the name and the
+address.
+
+The page key opens nothing by itself, and the server never sends it back. It
+outlasts a sign-out; the cookie beside it is new at every step and out of any
+script's reach. A browser that keeps no data for the address is told so
+before a password or a setup code leaves the page.
+
+A program that can read the browser's own files or memory has both secrets;
+nothing here holds it back.
+
+Guarded by `TestTheCookieAloneIsNoSessionToTheAPI`,
+`TestAPageKeyIsOneValueOf32Bytes`,
+`TestSignInAndSetupNeedAPageKey`,
+`TestAHalfFinishedSignInBelongsToTheBrowserThatBeganIt`,
+`TestASignInWithSomeoneElsesCookieLeavesTheirSession`,
+`TestLoadingAPageIsNotUseAndThePageSaysThatItOpened`,
+`TestTheSignInPageIsServedWhateverTheCookieSays`,
+`TestADeviceCookieAloneIsNoKnownDevice`,
+`TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork`,
+`scripts/test-session.mjs` and `scripts/test-rootwelld-auth.mjs`.
+
 ## C122 — What is removed leaves the vault file at once, a stop closes the vault, and one process holds it (ADR 0103, ADR 0111, ADR 0115)
 
 After a write that deletes a record or replaces one, the vault rewrites
@@ -758,9 +811,9 @@ one. A refused name changes nothing. It prints no secret, so it needs no
 terminal (C44).
 
 The authority is trusted only where a person trusted it, and publishes no
-revocation list. On `localhost`, browsers share cookies with every other local
-port, so another web server opened there may receive the session cookie; a
-name of Rootwell's own keeps it apart (RW-02).
+revocation list. Browsers share the cookies of a name among all its ports, so
+another web server opened at `localhost` may receive the session cookie. The
+cookie alone opens nothing (C123, RW-02).
 
 Guarded by `TestOnlyHTTPSToTheConfiguredNamesIsServed`,
 `TestTheServerSpeaksTLS13OnlyAndTheAuthorityVerifiesIt`,
@@ -851,18 +904,19 @@ arrive, and a right code cannot bring back a session that wrong codes ended
 meanwhile.
 
 **Known devices.** A browser that signs in completely, with a code or a
-passkey after the password, also gets the cookie `__Host-rootwell_device`:
-256 random bits, Secure, HttpOnly, SameSite=Strict, path `/`, for 30 days.
-The account keeps only its SHA-256, for at most ten devices, in its sealed
-record. Every complete sign-in replaces the browser's device cookie, and a
-password change or a setup forgets every device but the browser that made it,
-which has just shown as much as a sign-in does. While a request carries a
-device cookie the account knows, its failures count against that device
-alone, which allows 5, and not against the name or the address. So guesses at
-the name from anywhere, or failures from the owner's own address (everyone on
-the server itself shares `127.0.0.1`), cannot lock the owner out of a browser
-that signed in before. Two device cookies count as none. The device cookie
-opens nothing; it only chooses which limit counts.
+passkey after the password, also gets the cookie `__Host-rootwell_device`: 256
+random bits, Secure, HttpOnly, SameSite=Strict, path `/`, for 30 days. The
+account keeps only one SHA-256 over it and the browser's page key, for at most
+ten devices, in its sealed record. Every complete sign-in replaces the
+browser's device cookie, and a password change or a setup forgets every device
+but the browser that made it, which has just shown as much as a sign-in does.
+While a request carries a device cookie the account knows, and the page key it
+was given to (C123), its failures count against that device alone, which
+allows 5, and not against the name or the address. So guesses at the name from
+anywhere, or failures from the owner's own address (everyone on the server
+itself shares `127.0.0.1`), cannot lock the owner out of a browser that signed
+in before. Two device cookies count as none. The device cookie opens nothing;
+it only chooses which limit counts.
 
 **What no limit holds back.** A setup code counts nowhere: it is 120 random
 bits and is checked before any costly work, so nothing is won by guessing,
@@ -950,20 +1004,21 @@ A session token is 256 random bits. The server keeps only its SHA-256, in
 memory, so a restart signs everyone out. The cookie is
 `__Host-rootwell_session`: Secure, HttpOnly, SameSite=Strict, path `/` and no
 domain. Every step, and every fresh code (C111), issues a new token and ends
-the old one, and a request carrying two session cookies counts as having
-none. A new token keeps the session's start, so the eight hours still count
-from the sign-in, also after a new phone, new recovery codes or a passkey
-added or removed. A signed-in session ends
-after 15 minutes without use and 8 hours at most; a page asking for its
-status (`GET /api/session`) is not use. Five wrong codes end a session. At
-most 64 sessions are kept. When the table is full, one of the same
-account's sessions that has shown no more than the new one makes room: the
-one that has shown least first (the password alone, then a complete sign-in,
-then a setup code), then the oldest. So sign-ins that stop at the password
-never end a signed-in session or a setup, a setup code always finds room,
-since it is the way back when someone else holds the account, and no other
-account's session is ever ended for it. The limits (C110) keep sign-ins that
-stop at the password too few to push out one that waits for its code.
+the old one, and a request carrying two session cookies counts as having none,
+and so does one without the page key the session began with (C123). A new
+token keeps the session's start, so the eight hours still count from the
+sign-in, also after a new phone, new recovery codes or a passkey added or
+removed. A signed-in session ends after 15 minutes without use and 8 hours at
+most; asking for its status (`GET /api/session`) and loading a page are not
+use, and a page says itself that it opened (C123). Five wrong codes end a
+session. At most 64 sessions are kept. When the table is full, one of the same
+account's sessions that has shown no more than the new one makes room: the one
+that has shown least first (the password alone, then a complete sign-in, then
+a setup code), then the oldest. So sign-ins that stop at the password never
+end a signed-in session or a setup, a setup code always finds room, since it
+is the way back when someone else holds the account, and no other account's
+session is ever ended for it. The limits (C110) keep sign-ins that stop at the
+password too few to push out one that waits for its code.
 
 Sign-out ends only its own session. A password change ends every session of
 the account, this one too. Moving to a new phone, making new recovery codes,

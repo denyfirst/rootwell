@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkHeaders, pageFor } from "./page-key-fixture.mjs";
+
+const rootwellPage = globalThis.rootwellPage = pageFor();
 
 // Request, driven with the real browser engine: names typed or pasted become
 // chips; a new key is made and kept by Rootwell, through request-keep.js and
@@ -67,7 +70,7 @@ async function fetch(url, options) {
   api.calls.push({ url, method: options.method, body });
   assert.equal(options.credentials, "same-origin");
   assert.equal(options.redirect, "error");
-  assert.equal(options.headers["X-Rootwell-Request"], "1");
+  checkHeaders(rootwellPage, options);
   if (url === "/api/inventory") return reply(200, { generation: api.generation, records: [], requests: [] });
   assert.equal(url, "/api/requests/create");
   assert.equal(options.method, "POST");

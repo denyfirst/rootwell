@@ -23,6 +23,7 @@ import (
 func hostRequest(method, host, path, origin, body string) *http.Request {
 	r := httptest.NewRequest(method, "https://"+host+path, strings.NewReader(body))
 	r.Host = host
+	r.Header.Set(pageKeyHeader, testPageKey)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}

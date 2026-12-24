@@ -50,7 +50,7 @@
   async function watchCall(path, body, asked) {
     const response = await fetch(path, {
       method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: body ? { "Content-Type": "application/json", "X-Rootwell-Request": "1" } : { "X-Rootwell-Request": "1" },
+      headers: rootwellPage.headers(Boolean(body)),
       body: body ? JSON.stringify(body) : undefined,
     });
     if (response.status === 428 && !asked) {

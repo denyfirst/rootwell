@@ -19,7 +19,7 @@
     try {
       const response = await fetch(path, {
         method, credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
-        headers: body === undefined ? { "X-Rootwell-Request": "1" } : { "Content-Type": "application/json", "X-Rootwell-Request": "1" },
+        headers: rootwellPage.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const text = await response.text();
@@ -62,6 +62,9 @@
   // The phone's code was right; what it was for could not be written.
   const notSaved = "The code was right, but Rootwell could not save it. The server's disk may be full: make room, then enter the code the phone shows now.";
   const noMatch = "That code does not match. Check the phone's clock, then enter the code it shows now.";
+  // Signing in needs the browser to keep the session's cookie and its page key
+  // for this address (page-key.js). Said before a password is sent.
+  const notKept = "This browser keeps no data for this address, so it cannot stay signed in. Allow site data for it, then reload this page.";
 
   // A code from the phone goes in six boxes (codes.js). Should that script be
   // missing, the field still takes the code as it is typed.
@@ -210,6 +213,7 @@
       const password = $("password").value;
       $("password").value = "";
       if (!NAME.test(name) || !password) return say("That name and password do not match.");
+      if (!rootwellPage.kept()) return say(notKept);
       const answer = await send("/api/session", { name, password });
       if (answer.status === 204) return showCode();
       say(answer.status === 429 ? tooMany : answer.status === 401 ? "That name and password do not match." :
@@ -282,7 +286,15 @@
     if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
     const linkedCode = linked.get("code") || "";
     const linkedName = linked.get("name") || "";
-    if (/^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode)) {
+    const byLink = /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode);
+    // Someone signed in has no use for this page, unless a setup link brought
+    // them here.
+    if (!byLink) {
+      void send("/api/session", undefined, "GET").then((answer) => {
+        if (answer.ok && answer.value && answer.value.stage === "ready") window.location.assign("/certificates");
+      }).catch(() => {});
+    }
+    if (byLink) {
       $("setup-code").value = linkedCode;
       $("setup-code-note").textContent = "Filled in from your link";
       if (NAME.test(linkedName)) {
@@ -303,6 +315,7 @@
       if (!NAME.test(name)) return say("Choose a name of letters and digits; dots, dashes and underscores may follow.");
       if ([...password].length < 15) return say("Choose a password of at least 15 characters.");
       if (password !== again) return say("The two passwords differ.");
+      if (!rootwellPage.kept()) return say(notKept);
       const answer = await send("/api/setup", { code, name, password });
       if (answer.status === 200 && answer.value && typeof answer.value.name === "string") {
         $("password").value = "";
@@ -514,7 +527,7 @@
     // as a download, after a fresh code when Rootwell asks for one.
     const fetchBackup = () => fetch("/api/backup", {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: { "Content-Type": "application/json", "X-Rootwell-Request": "1" }, body: "{}",
+      headers: rootwellPage.headers(true), body: "{}",
     });
     $("backup-download").addEventListener("click", async () => {
       const button = $("backup-download");

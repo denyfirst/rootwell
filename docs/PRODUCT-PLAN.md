@@ -177,7 +177,7 @@ it were deleted from the code too, ahead of Phase 3c (section 7).
 |---|---|---|
 | Stolen database or backup | Each secret is sealed under its own data key; the data keys are under an instance key kept in a separate file; backups are encrypted | If the instance key is taken too, the protection is gone |
 | Live host compromise | None beyond the operating system: Rootwell must use keys to renew them | This is not a zero-knowledge design |
-| Session theft, CSRF, XSS | HTTPS, a `__Host-` cookie, exact Origin and Fetch Metadata checks, a strict CSP, safe DOM writes | Malicious browser extensions |
+| Session theft, CSRF, XSS | HTTPS, a `__Host-` cookie that needs a page key beside it (ADR 0119), exact Origin and Fetch Metadata checks, a strict CSP, safe DOM writes | Malicious browser extensions, and programs that read the browser's own files |
 | Password guessing | Argon2id, rate limits per name and per source, mandatory TOTP, optional passkeys | TOTP can be phished, even when a passkey is added |
 | Server-side request forgery | Fixed hosts for CAs and DNS APIs; website checks are for the signed-in owner only, dial only checked addresses (never loopback, link-local or metadata), one every 5 seconds; no redirects; alerts reach the named mail server under the same address rule, over verified TLS, and Telegram's fixed host only (ADR 0092) | A check, or the mail server setting, can reach the owner's internal network, by design (ADR 0090) |
 | Wrong certificate delivered | Delivery only after the chain, names and key match are verified; atomic replace; the previous files are kept | The served result depends on the server's own reload |
@@ -285,7 +285,7 @@ These follow Keybash:
    person trusts the authority once: `/rootwell-ca.pem`, checked against the
    fingerprint `rootwelld` prints. `rootwelld serving-names` adds LAN or VPN
    names, with a new authority. A request needs one of the covered names and
-   an exact `https://` Origin, which closes RW-02 except on `localhost`.
+   an exact `https://` Origin. RW-02 itself was closed later, by ADR 0119.
 
 Part 2 also removed the old automation early: the hidden Renewals page, the
 session-bound ACME automation, the old encrypted store and its offline
@@ -388,12 +388,11 @@ passed on 14 December, and its three small findings are fixed.
 **Phase 4, where it stands.** The independent review ran from 16 to
 22 December 2026, and its findings of high and medium severity are fixed
 ([`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md)). It was done by AI reviewers; no
-person has audited Rootwell. RW-02 from the review of 22 November is still
-open.
+person has audited Rootwell. RW-02 from the review of 22 November is fixed
+since 24 December (ADR 0119).
 
-**Next:** RW-02, closed or accepted in a decision record; a dry run of the
-release with the installer and the signing script as they are now; then the
-first release, with the owner's go-ahead.
+**Next:** a dry run of the release with the installer and the signing script
+as they are now; then the first release, with the owner's go-ahead.
 
 **Later:**
 - roles and invites;

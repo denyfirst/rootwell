@@ -55,7 +55,7 @@
   async function call(path, body, expect, asked) {
     const response = await fetch(path, {
       method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: body ? { "Content-Type": "application/json", "X-Rootwell-Request": "1" } : { "X-Rootwell-Request": "1" },
+      headers: rootwellPage.headers(Boolean(body)),
       body: body ? JSON.stringify(body) : undefined,
     });
     if (response.status === 428 && !asked) {
@@ -293,7 +293,7 @@
     try {
       const response = await fetch(path, {
         method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
-        headers: { "X-Rootwell-Request": "1" },
+        headers: rootwellPage.headers(false),
       });
       if (!response.ok || (response.headers.get("content-type") || "").split(";")[0].trim() !== "application/json") return null;
       const text = await response.text();
