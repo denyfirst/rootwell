@@ -182,7 +182,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	next := g.withFreshCode(s)
 	if s.stage == stageCode {
-		next = session{stage: stageReady, name: s.name, revision: a.Revision, fresh: next.fresh}
+		next = session{stage: stageReady, page: s.page, name: s.name, revision: a.Revision, fresh: next.fresh}
 	}
 	if err := g.promote(w, id, next); err != nil {
 		http.Error(w, "Sign in again.", http.StatusUnauthorized)

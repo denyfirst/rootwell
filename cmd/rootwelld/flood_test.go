@@ -382,7 +382,7 @@ func TestAChangeKeepsTheEightHoursFromTheSignIn(t *testing.T) {
 	// Moving a signed-in session to a new token keeps its start, whatever the
 	// caller passes.
 	moved := httptest.NewRecorder()
-	if err := g.issue(moved, idOf(c), session{stage: stageReady, name: s.name, revision: s.revision}); err != nil {
+	if err := g.issue(moved, idOf(c), session{stage: stageReady, page: s.page, name: s.name, revision: s.revision}); err != nil {
 		t.Fatal(err)
 	}
 	c = sessionCookie(t, moved)

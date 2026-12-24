@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkHeaders, pageFor } from "./page-key-fixture.mjs";
 
+const rootwellPage = pageFor();
 const source = fs.readFileSync(new URL("../cmd/rootwelld/auth/watched.js", import.meta.url), "utf8");
 const html = fs.readFileSync(new URL("../cmd/rootwelld/auth/watched.html", import.meta.url), "utf8");
 
@@ -20,7 +22,7 @@ assert.match(html, /<a href="\/certificates">Certificates<\/a>/);
 const lower = html.toLowerCase();
 assert.ok(!lower.includes(" style="), "no inline style");
 const scripts = lower.split("<script").slice(1);
-assert.equal(scripts.length, 6);
+assert.equal(scripts.length, 7);
 for (const tag of scripts) assert.ok(tag.startsWith(" src=\"/") && tag.slice(0, tag.indexOf(">")).includes(".js\""), "every script is a file: " + tag.slice(0, 40));
 
 class Node {
@@ -40,7 +42,7 @@ function page(watch) {
   const byId = (id) => ids[id] ??= new Node("div");
   const fetch = async (url, options) => {
     const body = options.body ? JSON.parse(options.body) : null;
-    assert.equal(options.headers["X-Rootwell-Request"], "1");
+    checkHeaders(rootwellPage, options);
     assert.equal(options.credentials, "same-origin");
     watch.calls.push({ url, method: options.method, body });
     if (url === "/api/watch") return watch.listing ? watch.listing() : answer(200, { sites: watch.sites });
@@ -62,6 +64,7 @@ function page(watch) {
     throw new Error("unexpected " + url);
   };
   vm.runInNewContext(source, {
+    rootwellPage,
     document: { getElementById: byId, createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t) },
     fetch, URL, JSON, Number, Date, encodeURIComponent,
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = watch.freshAnswer; return watch.freshAnswer; },

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha1" // #nosec G505 -- RFC 6238 fixes HMAC-SHA1; the tests compute phone codes independently.
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
@@ -198,8 +199,16 @@ func testWorkbenchAssets(t *testing.T) string {
 	return assets
 }
 
+// testPageKey is the page key of the tests' one browser, and testPage its
+// digest.
+var (
+	testPageKey = strings.Repeat("k", 42) + "A"
+	testPage    = sha256.Sum256([]byte(testPageKey))
+)
+
 func call(g *gate, method, route, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "https://"+localHost+route, strings.NewReader(body))
+	r.Header.Set(pageKeyHeader, testPageKey)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -219,6 +228,7 @@ func call(g *gate, method, route, body string, cookie *http.Cookie) *httptest.Re
 // page's X-Rootwell-Request header.
 func apiCall(g *gate, method, route, body string, cookie *http.Cookie, origin string, header bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "https://"+localHost+route, strings.NewReader(body))
+	r.Header.Set(pageKeyHeader, testPageKey)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -264,8 +274,25 @@ func status(t *testing.T, g *gate, c *http.Cookie) map[string]any {
 	return out
 }
 
+// page opens a page as a browser does: the request for it carries the cookie
+// alone, and the page that comes then says that it is in use (session.js).
 func page(g *gate, path string, c *http.Cookie) int {
-	return call(g, "GET", path, "", c).Code
+	code := loadPage(g, path, c)
+	if code == http.StatusOK && c != nil {
+		call(g, "POST", "/api/session/use", `{}`, c)
+	}
+	return code
+}
+
+// loadPage is the request for a page and nothing after it.
+func loadPage(g *gate, path string, c *http.Cookie) int {
+	r := httptest.NewRequest("GET", "https://"+localHost+path, nil)
+	if c != nil {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	return w.Code
 }
 
 func TestSetupSavesTheAccountOnlyOnceThePhoneIsConfirmed(t *testing.T) {
@@ -434,6 +461,7 @@ func TestSessionsEndWhenIdleOrOldAndAStatusCheckIsNotUse(t *testing.T) {
 func signInFrom(g *gate, source, name, password string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader(`{"name":"`+name+`","password":"`+password+`"}`))
 	r.RemoteAddr = source
+	r.Header.Set(pageKeyHeader, testPageKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://"+localHost)
 	r.Header.Set("X-Rootwell-Request", "1")
@@ -756,7 +784,7 @@ func TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork(t *testing.T) {
 			t.Fatalf("%s signed in: %d", path, w.Code)
 		}
 	}
-	for _, public := range []string{"/login", "/setup", "/auth.js", "/qr.js", "/passkey.js", "/codes.js", "/rootwell.css", "/theme.js", "/favicon.svg", "/schibsted-grotesk.woff2"} {
+	for _, public := range []string{"/login", "/setup", "/page-key.js", "/auth.js", "/qr.js", "/passkey.js", "/codes.js", "/rootwell.css", "/theme.js", "/favicon.svg", "/schibsted-grotesk.woff2"} {
 		if got := page(g, public, nil); got != http.StatusOK {
 			t.Fatalf("%s is not public: %d", public, got)
 		}
@@ -780,6 +808,7 @@ func TestGateRejectsCrossOriginHostAndMalformedRequests(t *testing.T) {
 		}
 	}
 	r := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader(`{"name":"ada","password":"`+testPassword+`"}`))
+	r.Header.Set(pageKeyHeader, testPageKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "http://attacker.invalid")
 	r.Header.Set("X-Rootwell-Request", "1")
@@ -816,6 +845,7 @@ func TestGateRejectsCrossOriginHostAndMalformedRequests(t *testing.T) {
 		t.Fatalf("a password-bearing query: %d", w.Code)
 	}
 	form := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader("name=ada&password="+testPassword))
+	form.Header.Set(pageKeyHeader, testPageKey)
 	form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	form.Header.Set("Origin", "https://"+localHost)
 	form.Header.Set("X-Rootwell-Request", "1")

@@ -38,11 +38,13 @@ certificate authority, `/rootwell-ca.pem`, for a browser that warned about
 the page.
 
 Every page links `/rootwell.css`, loads `/theme.js` for the colour scheme and
-`/session.js` for Sign out, and carries no inline style or script. The
-stylesheet, `theme.js`, `favicon.svg`, the typeface and the sign-in scripts
-(`auth.js`, `qr.js`, `codes.js`, `passkey.js`) are served before sign-in so
-that the sign-in and setup pages work and look like the rest, and so is
-`/rootwell-ca.pem`; everything else needs a signed-in session.
+`/page-key.js` for the headers of its requests, and carries no inline style
+or script. Every page but sign-in and setup also loads `/session.js`. The
+stylesheet, `theme.js`, `page-key.js`, `favicon.svg`, the typeface and the
+sign-in scripts (`auth.js`, `qr.js`, `codes.js`, `passkey.js`) are served
+before sign-in so that the sign-in and setup pages work and look like the
+rest, and so is `/rootwell-ca.pem`; everything else needs a signed-in
+session.
 
 The hidden Renewals page and its older stylesheet were removed on
 23 November 2026; a new Renewals page comes with real renewal in Phase 3c.
@@ -63,7 +65,16 @@ The hidden Renewals page and its older stylesheet were removed on
   escapes kept (an escaped comma never starts another attribute), the chain
   order, drop zones, a ZIP writer and a password maker.
 - `theme.js` — the colour scheme switch; it remembers only that choice.
-- `session.js` — Sign out; it talks only to `/api/session`.
+- `page-key.js`, from `cmd/rootwelld/auth` — the page key, the second half of
+  a session beside its cookie (ADR 0119). It makes the key once, keeps it in
+  the browser's storage for this address, and gives every script the headers
+  of a request: `rootwellPage.headers(json)`. No other script writes those
+  headers or reads the key. `rootwellPage.kept()` says whether the browser
+  keeps it; sign-in and setup send nothing when it does not. It sends nothing
+  itself.
+- `session.js` — tells Rootwell that the page opened, with a POST to
+  `/api/session/use`, and goes to the sign-in page when nobody is signed in;
+  and Sign out. It talks only to those two endpoints of the session.
 - `fresh.js` — the dialog that asks for a code from the phone when Rootwell
   answers 428; it sends the code to `/api/fresh`. When the browser can use
   passkeys, its **Use a passkey** button answers instead, through
@@ -103,7 +114,7 @@ The hidden Renewals page and its older stylesheet were removed on
   `/api/inventory` for the list's count, and reads no file (ADR 0091).
 - Certificates sends what a person adds only to this Rootwell's own
   `/api/inventory`, `/api/certificates` and `/api/requests` endpoints, with the
-  `X-Rootwell-Request` header and same-origin credentials. A PFX is opened in
+  headers of `page-key.js` and same-origin credentials. A PFX is opened in
   its worker first; the server receives its certificate and the key encrypted
   again for the transfer, never the PFX itself or its password.
 - Alerts reads and changes only `/api/alerts`. A saved mail password or bot

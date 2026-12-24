@@ -233,6 +233,7 @@ func TestATryTheServerCouldNotCheckIsGivenBack(t *testing.T) {
 	// slot answers at once.
 	gone := func(g *gate, route, body string, c *http.Cookie) int {
 		r := httptest.NewRequest("POST", "https://"+localHost+route, strings.NewReader(body))
+		r.Header.Set(pageKeyHeader, testPageKey)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", "https://"+localHost)
 		r.Header.Set("X-Rootwell-Request", "1")
@@ -408,6 +409,7 @@ func TestAFloodOfPasswordChecksHoldsBackNoOneKnown(t *testing.T) {
 	defer cancel()
 	r := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader(passwordBody(testPassword))).WithContext(ctx)
 	r.RemoteAddr = "198.51.100.9:7"
+	r.Header.Set(pageKeyHeader, testPageKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://"+localHost)
 	r.Header.Set("X-Rootwell-Request", "1")

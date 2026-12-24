@@ -203,23 +203,23 @@ session-bound ACME automation (ADR 0088).
 
 No reliable runtime/OS zeroization, external anti-rollback anchor,
 cryptographic erasure, CA signer custody, HSM isolation or production
-assurance is provided. The instance key file, or its recovery code,
-together with a backup or a copy of the data directory opens every record it
-holds. A backup keeps the keys it held, even after they are deleted, and a
-key rotation cannot reach it: it still opens with the old key and its old
-code, so that code needs the same care for as long as such backups are kept.
-After a rotation the old key opens no record of the current vault, but it
-still derives the index and one-time-code keys the vault keeps, so with the
-current file it can tell whether a certificate it already knows is kept
-there. A backup downloaded from the page passes through the browser and
-lands where the browser saves files. An older `rootwell.db` swapped in
-whole, or an older backup restored, is not detected. Losing both the key
-file and the recovery code loses every saved certificate and key. The
-account's password, its phone codes, its passkeys and the export password do
-not protect a compromised host. On
-`localhost` the session cookie is shared with other local ports (C112).
-Obtain independent specialist review before
-real-user custody. Do not import production secrets into a development build.
+assurance is provided. The instance key file, or its recovery code, together
+with a backup or a copy of the data directory opens every record it holds. A
+backup keeps the keys it held, even after they are deleted, and a key
+rotation cannot reach it: it still opens with the old key and its old code,
+so that code needs the same care for as long as such backups are kept. After
+a rotation the old key opens no record of the current vault, but it still
+derives the index and one-time-code keys the vault keeps, so with the current
+file it can tell whether a certificate it already knows is kept there. A
+backup downloaded from the page passes through the browser and lands where
+the browser saves files. An older `rootwell.db` swapped in whole, or an older
+backup restored, is not detected. Losing both the key file and the recovery
+code loses every saved certificate and key. The account's password, its phone
+codes, its passkeys and the export password do not protect a compromised
+host. A browser sends the session cookie to the other ports of `localhost`
+too; it opens nothing without the page key, which stays with Rootwell's own
+address (C123). Obtain independent specialist review before real-user
+custody. Do not import production secrets into a development build.
 
 Evidence: certificatepair generated RSA/ECDSA/Ed25519 and encrypted-key tests;
 vault and certstore sealing, atomicity, refusal and record-binding tests; Linux
@@ -228,6 +228,6 @@ volume drill; strict HTTP request tests; bounded stale/hidden/late/read-only UI
 tests, account, session, limit and fresh-code tests, HTTPS and serving
 authority tests, passkey tests with two fuzz targets, backup, restore,
 rotation and export tests, and actual public WASM tests. Invariants C68,
-C69, C107, C108–C114 and C116 name them.
+C69, C107, C108–C114, C116 and C123 name them.
 Exact commands and deliberate sabotage outcomes are recorded in the PR and
 ADR. Green CI and self-review are not independent audit.

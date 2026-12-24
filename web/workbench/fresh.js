@@ -151,7 +151,7 @@
     try {
       const response = await fetch("/api/fresh", {
         method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-        headers: { "Content-Type": "application/json", "X-Rootwell-Request": "1" },
+        headers: rootwellPage.headers(true),
         body: JSON.stringify({ code }),
       });
       const text = response.ok ? "" : await response.text().catch(() => "");
@@ -179,7 +179,7 @@
   function post(path, body) {
     return fetch(path, {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: { "Content-Type": "application/json", "X-Rootwell-Request": "1" },
+      headers: rootwellPage.headers(true),
       body: JSON.stringify(body),
     });
   }
@@ -239,7 +239,7 @@
       // The passkey button shows only when the account has one, on a name.
       parts.passkey.hidden = true;
       if (globalThis.rootwellPasskey && globalThis.rootwellPasskey.supported()) {
-        fetch("/api/session", { credentials: "same-origin", cache: "no-store", redirect: "error", headers: { "X-Rootwell-Request": "1" } })
+        fetch("/api/session", { credentials: "same-origin", cache: "no-store", redirect: "error", headers: rootwellPage.headers(false) })
           .then((r) => (r.ok ? r.json() : null)).then((v) => { parts.passkey.hidden = !(v && v.passkeys === true); }).catch(() => {});
       }
       parts.scrim.hidden = false;

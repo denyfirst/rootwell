@@ -145,6 +145,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/session":
 		g.sessionEndpoint(w, r)
 		return
+	case "/api/session/use":
+		g.useEndpoint(w, r)
+		return
 	case "/api/session/code":
 		g.codeEndpoint(w, r)
 		return
@@ -202,6 +205,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		g.workbenchAsset(w, r)
 		return
+	case "/page-key.js":
+		g.authAsset(w, r, "auth/page-key.js", "text/javascript; charset=utf-8")
+		return
 	case "/auth.js":
 		g.authAsset(w, r, "auth/auth.js", "text/javascript; charset=utf-8")
 		return
@@ -220,6 +226,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.authorityFile(w, r)
 		return
 	}
+	// The API takes the session's cookie and its page key.
 	_, s, ok := g.currentSession(r, true)
 	signedIn := ok && s.stage == stageReady
 	switch r.URL.Path {
@@ -228,10 +235,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w)
 			return
 		}
-		if signedIn {
-			http.Redirect(w, r, "/certificates", http.StatusSeeOther)
-			return
-		}
+		// Someone signed in is sent on by the page itself: it can ask with
+		// its page key. The cookie alone says too little, and a redirect on it
+		// would go round in circles in a browser that lost the key.
 		page := "auth/login.html"
 		if r.URL.Path == "/setup" {
 			page = "auth/setup.html"
@@ -278,7 +284,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
-	if !signedIn {
+	// The pages and their scripts take the cookie alone: a browser sends no
+	// page key when it follows a link.
+	if !g.pagesOpen(r) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -309,8 +317,6 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// stillReady says whether the request's session is still the signed-in one s
-// was: the same account at the same revision.
 // linkHost is the host and port a link in an alert names: the first DNS name
 // Rootwell answers to that is not loopback, else the first address; "" when
 // it answers on loopback only.
@@ -337,6 +343,8 @@ func linkHost(hosts, loopback map[string]bool) string {
 	return ""
 }
 
+// stillReady says whether the request's session is still the signed-in one s
+// was: the same account at the same revision.
 func (g *gate) stillReady(r *http.Request, s session) bool {
 	_, current, ok := g.currentSession(r, false)
 	return ok && current.stage == stageReady && current.name == s.name && current.revision == s.revision

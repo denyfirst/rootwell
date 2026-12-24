@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net"
@@ -47,7 +48,11 @@ const (
 )
 
 type session struct {
-	stage    stage
+	stage stage
+	// page is the digest of the page key the session began with. Every request
+	// must bring that key beside the cookie; a session without one answers to
+	// nobody.
+	page     [32]byte
 	name     string
 	revision uint64
 	created  time.Time
@@ -124,12 +129,15 @@ func newToken() (string, [32]byte, error) {
 	return token, sha256.Sum256([]byte(token)), nil
 }
 
-// currentSession finds the request's live session and returns a copy. touch
+// currentSession finds the request's live session and returns a copy. The
+// request must carry both the session's cookie and its page key: with the
+// cookie alone it has no session, and learns, changes and ends nothing. touch
 // counts the request as use; a page asking for its status does not.
 func (g *gate) currentSession(r *http.Request, touch bool) ([32]byte, session, bool) {
 	id, ok := sessionID(r)
-	if !ok {
-		return id, session{}, false
+	page, keyed := pageKey(r)
+	if !ok || !keyed {
+		return [32]byte{}, session{}, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -137,7 +145,10 @@ func (g *gate) currentSession(r *http.Request, touch bool) ([32]byte, session, b
 	now := g.now()
 	if !ok || !s.live(now) {
 		delete(g.sessions, id)
-		return id, session{}, false
+		return [32]byte{}, session{}, false
+	}
+	if subtle.ConstantTimeCompare(page[:], s.page[:]) != 1 {
+		return [32]byte{}, session{}, false
 	}
 	if touch && s.stage == stageReady {
 		s.seen = now
@@ -252,7 +263,7 @@ func (s *session) shown() int {
 // stillSignedIn is s after a change to how its account signs in: signed in
 // at the account's new revision, and still counted from the sign-in.
 func stillSignedIn(s session, revision uint64) session {
-	return session{stage: stageReady, name: s.name, revision: revision, created: s.created, fresh: s.fresh}
+	return session{stage: stageReady, page: s.page, name: s.name, revision: revision, created: s.created, fresh: s.fresh}
 }
 
 // endOthers ends an account's sessions once how it signs in changed, at

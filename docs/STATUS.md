@@ -27,10 +27,10 @@ The independent review that a release needs (Phase 4) ran from 16 to
 22 December, in three rounds of five AI reviewers and two more readers of the
 last fixes. Every finding of high and medium severity in it is fixed.
 [`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md) has all of them, what stays on
-purpose, and what nobody looked at. No person has audited Rootwell. One
-finding of weight from the first review of 22 November is still open: the
-session cookie on the name `localhost` (RW-02). It has to be closed, or
-accepted in a decision record, before the first release.
+purpose, and what nobody looked at. No person has audited Rootwell. The last
+finding of weight from the first review of 22 November that stood before a
+release, the session cookie on the name `localhost` (RW-02), is fixed since
+24 December: the cookie alone opens nothing (ADR 0119).
 
 Since 24 December every pinned version is compared with the newest once a week
 (ADR 0117). The first look found the public roots of the images out of date;
@@ -233,7 +233,10 @@ Renewal through ACME and delivery to servers come after the first one.
 - Sessions live in memory: they end after 15 minutes without use, after
   8 hours from the sign-in at most, whatever changes meanwhile, and when the
   service restarts. Sign-ins that stop at the password never end a signed-in
-  session.
+  session. A session needs its cookie and a page key the browser keeps for
+  Rootwell's own address, so another program on `localhost` that is sent the
+  cookie gets nothing with it. A browser that keeps no site data for the
+  address cannot sign in, and the page says so.
 - Every try that does not end in a complete sign-in counts, a right password
   without a code too, per account name and per address, or per browser that
   signed in before, with a wait that grows from one minute to fifteen. Every

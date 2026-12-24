@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { Storage, checkHeaders, pageFor } from "./page-key-fixture.mjs";
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 const scripts = {
@@ -140,7 +141,8 @@ const startHidden = ["safety-pill", "safety-codes", "safety-passkeys", "safety-c
   assert.ok(html.indexOf('class="account-side"') < html.indexOf('class="stack account-main"'), "the summary comes before the cards");
 }
 
-function load(mode, server, { fresh = async () => true, credentials = null, hash = "" } = {}) {
+function load(mode, server, { fresh = async () => true, credentials = null, hash = "", storage = new Storage() } = {}) {
+  const rootwellPage = pageFor(storage);
   const replaced = [];
   const nodes = {};
   const $ = (id) => (nodes[id] ??= new Node("div", id));
@@ -162,6 +164,7 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
     addEventListener() {},
   };
   const context = {
+    rootwellPage,
     document, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} }, Blob,
     navigator: { clipboard: { writeText: async (value) => { context.copied = value; } }, ...(credentials ? { credentials } : {}) },
     ...(credentials ? { PublicKeyCredential: function PublicKeyCredential() {} } : {}),
@@ -177,7 +180,7 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
       requests.push({ url, method: options.method, body: sent, headers: { ...options.headers } });
       assert.equal(options.credentials, "same-origin");
       assert.equal(options.redirect, "error");
-      assert.equal(options.headers["X-Rootwell-Request"], "1");
+      checkHeaders(rootwellPage, options);
       return server(url, options.method, sent);
     },
   };
@@ -191,11 +194,45 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   // type puts text in a field as typing, pasting or autofill does: the value
   // changes, then the field hears "input".
   const type = (id, value, inputType = "insertText") => { $(id).value = value; return $(id).fire("input", { inputType }); };
-  return { $, requests, redirects, replaced, context, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
+  return { $, requests, redirects, replaced, context, rootwellPage, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
 function noSecrets(page) {
   assert.doesNotMatch(page.$("status").textContent, secrets);
+}
+
+// ── Whoever is signed in goes on, and a browser that keeps nothing is told ──
+{
+  const stage = (value) => (url, method) => {
+    assert.deepEqual([url, method], ["/api/session", "GET"]);
+    return json(200, { stage: value });
+  };
+  const link = "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=ada";
+  for (const [mode, value, hash, goes] of [["login", "ready", "", ["/certificates"]], ["login", "none", "", []],
+    ["setup", "ready", "", ["/certificates"]], ["setup", "none", "", []], ["setup", "code", "", []]]) {
+    const page = load(mode, stage(value), { hash });
+    await page.settle();
+    await page.settle();
+    assert.deepEqual(page.redirects, goes, `${mode} at stage ${value}`);
+  }
+  // A setup link is there to be used, signed in or not.
+  const linked = load("setup", () => { throw new Error("nothing is asked"); }, { hash: link });
+  await linked.settle();
+  assert.deepEqual([linked.requests.length, linked.redirects.length], [0, 0]);
+  assert.equal(linked.$("setup-code").value, "aaaaaa-bbbbbb-cccccc-dddddd");
+
+  // The browser keeps no data for the address: the next page would have no
+  // page key. The page says so before a password or a setup code leaves it.
+  const password = "an account password for testing";
+  for (const [mode, form, fields] of [["login", "password-form", { name: "ada", password }],
+    ["setup", "setup-form", { "setup-code": "aaaaaa-bbbbbb-cccccc-dddddd", name: "ada", password, confirm: password }]]) {
+    const page = load(mode, stage("none"), { storage: null });
+    await page.settle();
+    for (const [id, value] of Object.entries(fields)) page.$(id).value = value;
+    await page.submit(form);
+    assert.deepEqual(page.requests.map((r) => r.method), ["GET"], `${mode} sends nothing`);
+    assert.match(page.$("status").textContent, /^This browser keeps no data for this address, .* Allow site data for it, then reload this page\.$/);
+  }
 }
 
 // ── Sign in: the password, then the phone code ─────────────────────────────
@@ -218,7 +255,7 @@ function noSecrets(page) {
   page.$("password").value = "an account password for testing";
   await page.submit("password-form");
   assert.deepEqual(page.requests.at(-1), { url: "/api/session", method: "POST", body: { name: "ada", password: "an account password for testing" },
-    headers: { "Content-Type": "application/json", "X-Rootwell-Request": "1" } });
+    headers: { ...page.rootwellPage.headers(true) } });
   assert.equal(page.$("password-form").hidden, true);
   assert.equal(page.$("code-form").hidden, false);
   assert.equal(page.$("code").focused, true);
@@ -394,10 +431,14 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   let setupAnswer = text(401, "no");
   let confirmAnswer = text(401, "That code does not match.");
   const page = load("setup", (url) => {
+    if (url === "/api/session") return json(200, { stage: "none" });
     if (url === "/api/setup") return setupAnswer;
     if (url === "/api/setup/confirm") return confirmAnswer;
     throw new Error("unexpected " + url);
   });
+  await page.settle();
+  assert.deepEqual(page.requests.map((r) => [r.method, r.url]), [["GET", "/api/session"]], "the page asks once who is signed in");
+  page.requests.length = 0;
   const fill = () => {
     page.$("setup-code").value = "aaaaaa-bbbbbb-cccccc-dddddd";
     page.$("name").value = "ada";
@@ -702,11 +743,13 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
     body: { append: (...nodes) => created.push(...nodes) },
     createElement: (tag) => new Node(tag),
   };
+  const rootwellPage = pageFor();
   const context = {
+    rootwellPage,
     document, window: { location: { assign() {} }, addEventListener() {} },
     fetch: async (url, options) => {
       assert.equal(url, "/api/fresh");
-      assert.equal(options.headers["X-Rootwell-Request"], "1");
+      checkHeaders(rootwellPage, options);
       context.last = JSON.parse(options.body);
       return answer;
     },
@@ -915,11 +958,14 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   for (const has of [false, true]) {
     const created = [];
     const sent = [];
+    const rootwellPage = pageFor();
     const context = {
+      rootwellPage,
       document: { body: { append: (...nodes) => created.push(...nodes) }, createElement: (tag) => new Node(tag) },
       window: { location: { assign() {} }, addEventListener() {} },
       rootwellPasskey: { supported: () => true, sign: async (options) => ({ id: "AQID", client_data: "BA", authenticator_data: "BQY", signature: options.challenge }) },
       fetch: async (url, options) => {
+        checkHeaders(rootwellPage, options);
         sent.push({ url, body: options.body ? JSON.parse(options.body) : undefined });
         if (url === "/api/session") return json(200, { stage: "ready", passkeys: has });
         if (url === "/api/passkey/options") return json(200, { challenge: "Cg", rp_id: "localhost", allow: ["AQID"], timeout: 1 });
@@ -972,6 +1018,7 @@ const buffer = (...b) => new Uint8Array(b).buffer;
 {
   const created = [];
   const context = {
+    rootwellPage: pageFor(),
     document: { body: { append: (...nodes) => created.push(...nodes) }, createElement: (tag) => new Node(tag) },
     window: { location: { assign() {} }, addEventListener() {} },
     fetch: async (url, options) => { context.last = JSON.parse(options.body); return empty(204); },

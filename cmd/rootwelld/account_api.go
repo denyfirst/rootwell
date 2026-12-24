@@ -54,7 +54,8 @@ func needFresh(w http.ResponseWriter) {
 	http.Error(w, "Enter a code from your phone first.", http.StatusPreconditionRequired)
 }
 
-// post checks what every change needs: POST from the page itself.
+// post checks what every change needs: POST from the page itself, with the
+// page key it keeps.
 func (g *gate) post(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w)
@@ -62,6 +63,10 @@ func (g *gate) post(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if !g.sameOrigin(r) {
 		http.Error(w, "request origin refused", http.StatusForbidden)
+		return false
+	}
+	if _, ok := pageKey(r); !ok {
+		http.Error(w, "Reload the page, then try again.", http.StatusBadRequest)
 		return false
 	}
 	return true
@@ -120,7 +125,9 @@ type codeInput struct {
 func (in codeInput) value() string { return strings.TrimSpace(in.Code) }
 
 // sessionEndpoint: GET tells a page where its session stands, POST checks a
-// name and password, DELETE signs out.
+// name and password, DELETE signs out. A DELETE with the cookie alone only
+// takes the cookie from the browser that sent it: the session stays with the
+// one that holds its page key.
 func (g *gate) sessionEndpoint(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -151,7 +158,7 @@ func (g *gate) sessionEndpoint(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request origin refused", http.StatusForbidden)
 			return
 		}
-		if id, ok := sessionID(r); ok {
+		if id, _, ok := g.currentSession(r, false); ok {
 			g.end(w, id)
 		} else {
 			clearCookie(w)
@@ -205,8 +212,9 @@ func (g *gate) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A right password stays counted until a code follows it: someone who has
 	// the password alone gets no more tries with it than without (ADR 0112).
-	old, _ := sessionID(r)
-	if err := g.issue(w, old, session{stage: stageCode, name: name, revision: found.Revision, held: a}); err != nil {
+	old, _, _ := g.currentSession(r, false)
+	page, _ := pageKey(r)
+	if err := g.issue(w, old, session{stage: stageCode, page: page, name: name, revision: found.Revision, held: a}); err != nil {
 		g.refund(a)
 		http.Error(w, "Too many sign-ins are open. Try again in a few minutes.", http.StatusServiceUnavailable)
 		return
@@ -258,7 +266,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	// A session that wrong codes sent together ended meanwhile stays ended,
 	// even though this code was right.
-	if err := g.promote(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
+	if err := g.promote(w, id, session{stage: stageReady, page: s.page, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
 		http.Error(w, "Sign in again.", http.StatusUnauthorized)
 		return
 	}
@@ -326,7 +334,8 @@ func (g *gate) setupEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose a password of at least 15 characters that is not a common one.", http.StatusBadRequest)
 		return
 	}
-	g.startPhone(w, r, session{stage: stageSetup, name: name, setupCode: code, password: hash})
+	page, _ := pageKey(r)
+	g.startPhone(w, r, session{stage: stageSetup, page: page, name: name, setupCode: code, password: hash})
 }
 
 // startPhone makes a phone key, keeps it with the session and sends it, with
@@ -342,7 +351,7 @@ func (g *gate) startPhone(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "accounts unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	id, _ := sessionID(r)
+	id, _, _ := g.currentSession(r, false)
 	if s.stage == stageSetup {
 		s.seed = seed
 		if err := g.issue(w, id, s); err != nil {
@@ -401,7 +410,7 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	// sessions end.
 	g.endOthers(s.name, a.Revision, id)
 	g.signedIn(w, r, s.name, a.Revision)
-	if err := g.issue(w, id, session{stage: stageReady, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
+	if err := g.issue(w, id, session{stage: stageReady, page: s.page, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
 		http.Error(w, "The account is ready. Sign in again.", http.StatusUnauthorized)
 		return
 	}

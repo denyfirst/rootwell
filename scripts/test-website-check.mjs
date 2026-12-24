@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkHeaders, pageFor } from "./page-key-fixture.mjs";
+
+const rootwellPage = pageFor();
 
 // Website check: a verdict, the chain the server sends and what to fix, built
 // from the server's report with textContent only; one request per check.
@@ -47,9 +50,9 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
   const document = { getElementById: byId, createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t), hidden: false,
     addEventListener: (name, fn) => { docListeners[name] = fn; } };
   vm.runInNewContext(source, {
-    document, location: { hash }, setTimeout: () => 1, clearTimeout() {}, AbortController, Date, JSON, Number, URL, decodeURIComponent,
-    fetch: async (url, options) => { if (url.startsWith("/api/watch")) return watchReply(url, options);
-      if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET"); assert.equal(options.headers["X-Rootwell-Request"], "1");
+    rootwellPage, document, location: { hash }, setTimeout: () => 1, clearTimeout() {}, AbortController, Date, JSON, Number, URL, decodeURIComponent,
+    fetch: async (url, options) => { checkHeaders(rootwellPage, options); if (url.startsWith("/api/watch")) return watchReply(url, options);
+      if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET");
         await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
@@ -70,7 +73,7 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
   await f.submit("  shop.example.com ");
   assert.equal(f.requests.length, 1);
   assert.equal(f.requests[0].options.method, "POST");
-  assert.equal(f.requests[0].options.headers["X-Rootwell-Request"], "1");
+  assert.equal(f.requests[0].options.credentials, "same-origin");
   assert.deepEqual(JSON.parse(f.requests[0].options.body), { target: "shop.example.com", confirm: true });
   const page = f.ids["site-result"];
   assert.equal(page.hidden, false);

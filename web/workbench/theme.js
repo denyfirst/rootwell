@@ -1,7 +1,7 @@
 "use strict";
 
-// The colour scheme. The only thing this page keeps in the browser is the
-// light or dark choice. Sign out lives in session.js, which reads no files.
+// The colour scheme. This script keeps only the light or dark choice in the
+// browser. Sign out lives in session.js, which reads no files.
 (function () {
   const key = "rootwell-workbench-theme";
   const root = document.documentElement;

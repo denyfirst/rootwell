@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkHeaders, pageFor } from "./page-key-fixture.mjs";
+
+const rootwellPage = globalThis.rootwellPage = pageFor();
 
 // Alerts, driven against a stand-in for /api/alerts: Telegram and e-mail are
 // saved, a saved token or password is never shown and stays when its field is
@@ -28,7 +31,7 @@ const reply = (status, body) => new Response(typeof body === "string" ? body : J
 async function fetch(url, options) {
   const body = options.body ? JSON.parse(options.body) : null;
   api.calls.push({ url, body });
-  assert.equal(options.headers["X-Rootwell-Request"], "1");
+  checkHeaders(rootwellPage, options);
   assert.equal(options.credentials, "same-origin");
   if (url === "/api/alerts") return reply(200, { email: api.email, telegram: api.telegram, log: api.log, authorities: api.authorities });
   if (url === "/api/alerts/test") {

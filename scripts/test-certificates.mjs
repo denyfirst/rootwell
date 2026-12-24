@@ -3,6 +3,9 @@ import { execFileSync } from "node:child_process";
 import { X509Certificate, createPrivateKey } from "node:crypto";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkHeaders, pageFor } from "./page-key-fixture.mjs";
+
+const rootwellPage = globalThis.rootwellPage = pageFor();
 
 // Certificates, driven against a stand-in for the inventory API: the list and
 // its filters, one certificate in the sheet (places, owner, downloads, a key
@@ -109,7 +112,7 @@ const listing = (records) => ({ generation: api.generation, records, requests: a
 async function fetch(url, options) {
   const body = options.body ? JSON.parse(options.body) : null;
   api.requests.push({ url, body, headers: options.headers });
-  assert.equal(options.headers["X-Rootwell-Request"], "1");
+  checkHeaders(rootwellPage, options);
   assert.equal(options.credentials, "same-origin");
   if (url === "/api/alerts" || url === "/api/watch") {
     assert.equal(options.method, "GET");

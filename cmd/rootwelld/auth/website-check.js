@@ -238,7 +238,7 @@
   async function watchCall(path, body) {
     const response = await fetch(path, {
       method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: body ? { "Content-Type": "application/json", "X-Rootwell-Request": "1" } : { "X-Rootwell-Request": "1" },
+      headers: rootwellPage.headers(Boolean(body)),
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await response.text();
@@ -433,7 +433,7 @@
     try {
       const response = await fetch("/api/website-check", {
         method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
-        headers: { "Content-Type": "application/json", "X-Rootwell-Request": "1" },
+        headers: rootwellPage.headers(true),
         body: JSON.stringify({ target: site, confirm: true }),
       });
       const text = await response.text();

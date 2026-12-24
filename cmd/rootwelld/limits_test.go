@@ -17,6 +17,7 @@ import (
 func callFrom(g *gate, source, method, route, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "https://"+localHost+route, strings.NewReader(body))
 	r.RemoteAddr = source
+	r.Header.Set(pageKeyHeader, testPageKey)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -171,7 +172,7 @@ func TestAKnownDeviceIsNotLockedOutByOthers(t *testing.T) {
 	if w.Code != http.StatusNoContent || second == nil || second.Value == first.Value {
 		t.Fatalf("the known device's code: %d, device cookie %v", w.Code, second)
 	}
-	if !e.g.accounts.KnownDevice(testName, sha256.Sum256([]byte(second.Value))) {
+	if !e.g.accounts.KnownDevice(testName, deviceMark(idOf(second), testPage)) {
 		t.Fatal("the account does not know the new device cookie")
 	}
 	// Each sign-in replaces the device cookie: the old one is forgotten.
@@ -342,6 +343,7 @@ func TestATryGivenBackLeavesWhatLaterOnesCounted(t *testing.T) {
 // requestWith is a request that carries c.
 func requestWith(c *http.Cookie) *http.Request {
 	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set(pageKeyHeader, testPageKey)
 	r.AddCookie(c)
 	return r
 }

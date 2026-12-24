@@ -372,6 +372,7 @@ jobs:
           node --check web/workbench/csr-worker.js
           node --check web/workbench/file-worker-client.js
           node --check web/workbench/file-worker.js
+          node --check cmd/rootwelld/auth/page-key.js
           node --check cmd/rootwelld/auth/auth.js
           node --check cmd/rootwelld/auth/website-check.js
           node --check cmd/rootwelld/auth/watched.js
