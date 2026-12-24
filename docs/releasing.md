@@ -173,10 +173,12 @@ git pull
 Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
 
 # What the scheduled checks say today, not on the day they last ran. Read
-# them; a known vulnerability is a stop, and so is a fuzzing failure.
+# them; a known vulnerability is a stop, and so is a fuzzing failure. The last
+# one says what is behind: old public roots are a stop, the rest is yours.
 gh workflow run security-watch.yml
 gh workflow run fuzz.yml
-gh run list --event workflow_dispatch --limit 2
+gh workflow run versions.yml
+gh run list --event workflow_dispatch --limit 3
 
 # Nothing may be waiting. Any output here is a stop: Porch has three times
 # cut a release one merge early. The build workflow refuses such a tag as

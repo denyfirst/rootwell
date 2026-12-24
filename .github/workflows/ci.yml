@@ -400,6 +400,9 @@ jobs:
           node --check scripts/test-container-config.mjs
           node --check scripts/test-release-guards.mjs
           node --check scripts/check-release-workflows.mjs
+          node --check scripts/check-pins.mjs
+          node --check scripts/pins-issue.mjs
+          node --check scripts/test-pins.mjs
           node --check scripts/test-session.mjs
           node --check scripts/test-rootwelld-auth.mjs
           node --check scripts/test-browser-wasm.mjs
@@ -656,6 +659,11 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint"
 
+      # Every pinned version is compared with the newest once a week. A pin
+      # that check cannot read would be watched no more (ADR 0117).
+      - name: Every pinned version is one the weekly look can read
+        run: node scripts/test-pins.mjs
+
   gosec:
     name: Security linter
     runs-on: ubuntu-24.04
@@ -679,5 +687,5 @@ jobs:
           # An analyser must be built by at least the Go version it reads.
           GOTOOLCHAIN="$(awk '$1 == "go" {print "go" $2}' go.mod)"
           export GOTOOLCHAIN
-          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
           "$(go env GOPATH)/bin/gosec" -severity medium -confidence medium ./...
