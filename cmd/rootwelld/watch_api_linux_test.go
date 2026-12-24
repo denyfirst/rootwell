@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/alerts"
@@ -450,60 +451,66 @@ func TestLinuxWatchedChangesGoThroughTheAlertService(t *testing.T) {
 	}
 }
 
-// A person who checks without pause cannot keep a watched check from its
-// turn: while it waits, people and watched checks take turns (ADR 0101).
-func TestLinuxAPersonCheckingWithoutPauseCannotStarveWatchedChecks(t *testing.T) {
-	g, cookie, e := readyGate(t)
-	if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": "shop.example"}); w.code != http.StatusCreated {
-		t.Fatalf("watch: %d", w.code)
-	}
-	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
-		return websitechain.Report{State: "verified", Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-01T00:00:00Z", Position: 1}}}, nil
-	}
-	// The gap waits on the real clock; the session stays young.
-	base, start := e.clock.now(), time.Now()
-	g.now = func() time.Time { return base.Add(time.Since(start)) }
-	stop := make(chan struct{})
-	turns := make(chan int, 1)
-	go func() {
-		taken := 0
-		for {
-			select {
-			case <-stop:
-				turns <- taken
-				return
-			default:
+// While a run of watched checks is under way, a person who checks without
+// pause cannot keep it from its turns, and the run cannot keep the person from
+// theirs: each check of a person's waits behind one watched check at most, and
+// is answered (ADR 0101, ADR 0120).
+func TestLinuxPeopleAndARunOfWatchedChecksShareTheSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, cookie, e := readyGate(t)
+		for i := range 5 {
+			if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": fmt.Sprintf("shop%d.example", i)}); w.code != http.StatusCreated {
+				t.Fatalf("watch: %d", w.code)
 			}
-			w := apiCall(g, "POST", "/api/website-check", `{"target":"website.example.org","confirm":true}`, cookie, "https://"+localHost, true)
-			switch w.Code {
-			case http.StatusOK:
-				taken++
-			case http.StatusTooManyRequests:
-			default:
-				t.Errorf("a person's check: %d %s", w.Code, w.Body)
-			}
-			time.Sleep(5 * time.Millisecond)
 		}
-	}()
-	time.Sleep(200 * time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	err := g.checkWatched(ctx)
-	close(stop)
-	taken := <-turns
-	if err != nil {
-		t.Fatalf("the watched check never got its turn: %v", err)
-	}
-	sites, _ := g.watches.List()
-	if len(sites) != 1 || sites[0].State != "verified" || taken == 0 {
-		t.Fatalf("watched %+v; the person took %d turns", sites, taken)
-	}
-	// Once the watched checks are done, nothing waits: a person may again
-	// take turn after turn.
-	g.mu.Lock()
-	waiting := g.websiteWaiting
-	g.mu.Unlock()
-	if waiting {
-		t.Fatal("a finished run still waits for the slot")
-	}
+		const takes = 10 * time.Second // each watched check, longer than the gap
+		var order []string
+		g.websiteCheck = func(_ context.Context, target websiteprobe.Target, _ []*x509.Certificate, _ func() bool) (websitechain.Report, error) {
+			if target.Host == "website.example.org" {
+				order = append(order, "person")
+			} else {
+				order = append(order, "watched")
+				time.Sleep(takes)
+			}
+			return websitechain.Report{State: "verified", Presented: []websitechain.Certificate{{Fingerprint: "AA", NotAfter: "2027-01-01T00:00:00Z", Position: 1}}}, nil
+		}
+		// The gap waits on the bubble's clock; the session stays young.
+		base, start := e.clock.now(), time.Now()
+		g.now = func() time.Time { return base.Add(time.Since(start)) }
+		ended := make(chan error, 1)
+		go func() { ended <- g.checkWatched(t.Context()) }()
+		synctest.Wait()
+		for running := true; running; {
+			asked := time.Now()
+			w := apiCall(g, "POST", "/api/website-check", `{"target":"website.example.org","confirm":true}`, cookie, "https://"+localHost, true)
+			if waited := time.Since(asked); w.Code != http.StatusOK || waited > websiteGap+takes+2*websiteLook {
+				t.Fatalf("a person's check: %d %s after %v", w.Code, w.Body, waited)
+			}
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Fatalf("the watched checks never got their turns: %v", err)
+				}
+				running = false
+			default:
+			}
+		}
+		// After the last watched check the person has the slot alone, once or
+		// twice before the run says that it is over.
+		turns := strings.Repeat("watched person ", 5)
+		if got := strings.Join(order, " ") + " "; !strings.HasPrefix(got, turns) || strings.Contains(got[len(turns):], "watched") {
+			t.Fatalf("the turns: %s", got)
+		}
+		sites, _ := g.watches.List()
+		for _, site := range sites {
+			if site.State != "verified" {
+				t.Fatalf("watched %+v", sites)
+			}
+		}
+		// Once the run is over, nothing waits: a person may again take turn
+		// after turn.
+		if len(sites) != 5 || g.websiteWatchWaits {
+			t.Fatalf("%d sites; a finished run still waits for the slot", len(sites))
+		}
+	})
 }

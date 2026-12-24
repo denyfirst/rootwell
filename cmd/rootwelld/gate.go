@@ -48,15 +48,16 @@ type gate struct {
 	websiteCheck websiteCheck
 	websiteBusy  bool
 	websiteLast  time.Time
-	// websiteWaiting says a watched check waits for the slot; websitePerson
-	// says a person took the last turn. Together they make people and
-	// watched checks take turns (ADR 0101).
-	websiteWaiting bool
-	websitePerson  bool
-	alertStore     *alerts.Store
-	alerts         *alerts.Service
-	alertBusy      bool
-	alertLast      time.Time
+	// One check of a person's and one watched check may wait for the slot;
+	// websitePersonLast says a person's took the last turn. Together they
+	// make the two take turns (ADR 0101, ADR 0120).
+	websitePersonWaits, websiteWatchWaits bool
+	websitePersonLast                     bool
+
+	alertStore *alerts.Store
+	alerts     *alerts.Service
+	alertBusy  bool
+	alertLast  time.Time
 	// alertTestDay is the UTC day alertTests counts the test messages of.
 	alertTestDay string
 	alertTests   int

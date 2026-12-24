@@ -6,6 +6,8 @@ Accepted on 17 December 2026, for three findings of the independent review of
 16 December. It amends the alert channels of
 [ADR 0092](0092-alerts-by-email-and-telegram.md) and the slot that watched
 checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
+[ADR 0120](0120-a-check-waits-in-line-and-the-ssh-help-has-no-gaps.md) puts a
+person's check in line for that slot too.
 
 ## Context
 
@@ -62,8 +64,9 @@ checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
   slot is taken or its gap runs. It is not put in line, and a watched check may
   take the next turn too, so a person may have to try several times.
   (Corrected on 24 December 2026: this said that a person waits at most one
-  watched check for each of their own;
-  [the review](../AUDIT-2026-12-16.md#what-is-still-open) has it.)
+  watched check for each of their own. Since
+  [ADR 0120](0120-a-check-waits-in-line-and-the-ssh-help-has-no-gaps.md), of the
+  same day, that holds: a person's check waits in line.)
 
 ## Rejected alternatives
 
@@ -82,7 +85,7 @@ checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
 `TestAMailSubjectIsFoldedAndBounded`,
 `TestOneMessageListsABoundedNumberOfCertificates`,
 `TestPeopleAndWatchedChecksTakeTurns`,
-`TestLinuxAPersonCheckingWithoutPauseCannotStarveWatchedChecks`,
+`TestLinuxPeopleAndARunOfWatchedChecksShareTheSlot`,
 `TestLinuxTestMessagesAreBoundedADay`,
 `TestLinuxATestNeedsAChannelAndWaitsBetweenTries` and
 `scripts/test-alerts.mjs`.

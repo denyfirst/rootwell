@@ -4,7 +4,10 @@
 # sshd what the person's account may forward, and the lines it prints, run as
 # a person pastes them, pass sshd -t, let that account reach Rootwell's port
 # over a real SSH connection, change nothing else for it, and nothing at all
-# for any other account (review of 16 December 2026, E-F6; ADR 0105).
+# for any other account (review of 16 December 2026, E-F6; ADR 0105). So do
+# the lines for a server whose SSH reads no files of /etc/ssh/sshd_config.d,
+# put where install.sh says, and what docs/install.md says of a key's own
+# limits (RE-B7; ADR 0120).
 #
 #   sh scripts/test-ssh-rule.sh
 #
@@ -42,9 +45,14 @@ system=$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release)
 echo "${system}, $(ssh -V 2>&1)"
 
 # A person pastes the lines with sudo, and reloads SSH with systemctl; here
-# root runs them as they are, and the daemon is started again instead.
+# root runs them as they are, and the daemon is started again instead. The
+# stand-in systemctl knows the services this system's own package brought.
 printf '#!/bin/sh\nexec "$@"\n' >/usr/local/bin/sudo
-printf '#!/bin/sh\necho "systemctl $*" >>/tmp/systemctl\n' >/usr/local/bin/systemctl
+cat >/usr/local/bin/systemctl <<'END'
+#!/bin/sh
+if [ "$1" = cat ]; then test -e "${UNITS:-/usr/lib/systemd/system}/$2"; exit; fi
+echo "systemctl $*" >>/tmp/systemctl
+END
 chmod 0755 /usr/local/bin/sudo /usr/local/bin/systemctl
 mkdir -p /run/sshd
 cp /etc/ssh/sshd_config /tmp/sshd_config.shipped
@@ -62,7 +70,7 @@ done
 /usr/sbin/sshd -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
 # install.sh's own functions, as it defines them.
-eval "$(awk '/^(connection|person|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
+eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -86,9 +94,9 @@ serve() { # the server's SSH, on port 2222, with the configuration as it is now
   /usr/sbin/sshd -p 2222
 }
 setup() { # the shipped configuration, then the lines $1 at its end
-  cp /tmp/sshd_config.shipped /etc/ssh/sshd_config
+  cp "${shipped:-/tmp/sshd_config.shipped}" /etc/ssh/sshd_config
   printf '%b' "$1" >>/etc/ssh/sshd_config
-  rm -f /etc/ssh/sshd_config.d/00-0-rootwell-*.conf /tmp/systemctl
+  rm -f /etc/ssh/sshd_config.d/00-0-*.conf /tmp/systemctl
   serve
 }
 effective() { # what sshd applies to account $1 connecting as these cases do
@@ -108,6 +116,17 @@ paste() { # run the lines install.sh printed, as a person pastes them
   sed -n 's/^  //p' /tmp/said >/tmp/paste
   test "$(wc -l </tmp/paste)" = 2 && sh -e /tmp/paste >/dev/null && serve
 }
+by_hand() { # put the lines install.sh printed where it says, then run its last one
+  sed -n 's/^  //p' /tmp/said | grep -v '^sudo ' >/tmp/block
+  sed -n 's/^  //p' /tmp/said | grep '^sudo ' >/tmp/paste
+  test "$(wc -l </tmp/paste)" = 1 || return 1
+  awk 'NR == FNR { block = block $0 "\n"; next }
+    !put && tolower($0) ~ /^[ \t]*match[ \t]/ { printf "%s", block; put = 1 }
+    { print }
+    END { if (!put) printf "%s", block }' /tmp/block /etc/ssh/sshd_config >/tmp/sshd_config.edited
+  cat /tmp/sshd_config.edited >/etc/ssh/sshd_config
+  sh -e /tmp/paste >/dev/null && serve
+}
 only() { # only settings among $1 differ between effective files $2 and $3
   for key in $(diff "$2" "$3" | sed -n 's/^[<>] \([a-z0-9]*\) .*/\1/p' | sort -u); do
     case " $1 " in *" ${key} "*) ;; *) echo "  ${key} changed too" >&2; return 1 ;; esac
@@ -115,7 +134,8 @@ only() { # only settings among $1 differ between effective files $2 and $3
 }
 
 # case "what" "lines at the end of the shipped configuration" "settings
-# that may change for alice" "whether alice keeps another address"
+# that may change for alice" "whether alice keeps another address" "hand, for
+# a server whose SSH takes no file of its own"
 case_of() {
   what=$1
   setup "$2"
@@ -125,8 +145,14 @@ case_of() {
   check "${what}: alice is refused before" test "$(reach alice 127.0.0.1:4180)" = no
   ask
   check "${what}: install.sh says the account cannot forward" grep -q 'does not let alice forward' /tmp/said
-  check "${what}: the lines name alice's own file" grep -q '/etc/ssh/sshd_config.d/00-0-rootwell-alice.conf$' /tmp/said
-  check "${what}: the lines pass sshd -t and reload SSH" paste
+  if [ "${5:-}" = hand ]; then
+    check "${what}: the lines go into sshd_config itself" grep -q '^/etc/ssh/sshd_config, above its first Match line' /tmp/said
+    check "${what}: and no line writes a file" test "$(grep -c 'sudo tee' /tmp/said)" = 0
+    check "${what}: the lines, put there, pass sshd -t and reload SSH" by_hand
+  else
+    check "${what}: the lines name alice's own file" grep -q '/etc/ssh/sshd_config.d/00-0-rootwell-alice.conf$' /tmp/said
+    check "${what}: the lines pass sshd -t and reload SSH" paste
+  fi
   check "${what}: SSH is reloaded" grep -qx 'systemctl reload ssh' /tmp/systemctl
   effective alice >/tmp/alice.after
   effective bob >/tmp/bob.after
@@ -160,6 +186,78 @@ check 'AllowTcpForwarding remote: remote forwarding stays for alice' grep -qx 'a
 case_of 'PermitOpen elsewhere' 'PermitOpen 127.0.0.1:2222\n' 'permitopen' yes
 check 'PermitOpen elsewhere: the address alice had stays' grep -qx 'permitopen 127.0.0.1:2222 127.0.0.1:4180' /tmp/alice.after
 case_of 'a Match block for alice' 'Match User alice\n\tAllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no
+
+# --- A Match block in a file read before the person's own ------------------------
+# Their lines are in place and change nothing: install.sh says why, and does
+# not give the same lines again.
+setup 'AllowTcpForwarding no\n'
+printf 'Match User alice\n\tAllowTcpForwarding no\n' >/etc/ssh/sshd_config.d/00-0-first.conf
+ask
+check 'a file read first: the lines are given once' paste
+check 'a file read first: alice is refused still' test "$(reach alice 127.0.0.1:4180)" = no
+ask
+check 'a file read first: run again, install.sh says why' grep -q '^allows it: a Match block in a file that SSH reads before' /tmp/said
+check 'a file read first: and gives no line to run' test "$(grep -c '^  ' /tmp/said)" = 0
+
+# --- SSH takes no files of /etc/ssh/sshd_config.d ----------------------------------
+grep -vi '^[[:space:]]*include' /tmp/sshd_config.shipped >/tmp/sshd_config.alone
+check 'the shipped configuration includes files' test "$(grep -ci '^include /etc/ssh/sshd_config.d/\*.conf' /tmp/sshd_config.shipped)" = 1
+shipped=/tmp/sshd_config.alone
+case_of 'no Include' 'AllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no hand
+case_of 'no Include, DisableForwarding yes' 'DisableForwarding yes\n' \
+  'allowagentforwarding allowstreamlocalforwarding allowtcpforwarding disableforwarding permitopen x11forwarding' no hand
+case_of 'no Include, a Match block for alice' 'Match User alice\n\tAllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no hand
+case_of 'an Include below a Match block' \
+  'Match User alice\n\tAllowTcpForwarding no\nMatch all\n\tInclude /etc/ssh/sshd_config.d/*.conf\n' 'allowtcpforwarding permitopen' no hand
+case_of 'an Include of another file' 'Include /etc/ssh/other.conf\nAllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no hand
+case_of 'an Include written another way' 'AllowTcpForwarding no\n include\tsshd_config.d/*.conf\n' 'allowtcpforwarding permitopen' no
+mv /etc/ssh/sshd_config.d /tmp/sshd_config.d
+shipped=/tmp/sshd_config.shipped
+case_of 'no directory of files' 'AllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no hand
+mv /tmp/sshd_config.d /etc/ssh/sshd_config.d
+
+# --- The service has another name --------------------------------------------------
+check 'this system calls the service ssh' test "$(ssh_service)" = ssh
+mkdir -p /tmp/units
+touch /tmp/units/sshd.service
+UNITS=/tmp/units
+export UNITS
+setup 'AllowTcpForwarding no\n'
+ask
+check 'where it is sshd, the line reloads sshd' grep -qx '  sudo sshd -t && sudo systemctl reload sshd' /tmp/said
+unset UNITS
+
+# --- SSH does not say --------------------------------------------------------------
+# A configuration sshd does not read: it answers nothing, and install.sh says
+# so, for an account it can name and for one it cannot.
+printf 'NoSuchSetting yes\n' >>/etc/ssh/sshd_config
+ask
+check 'no answer: install.sh says so' grep -q 'did not say whether alice may forward' /tmp/said
+check 'no answer: and where the lines are' grep -q 'docs/install.md has the lines' /tmp/said
+check 'no answer: it gives no line to run' test "$(grep -c '^  ' /tmp/said)" = 0
+account=''
+forwarding >/tmp/said
+check 'no answer, and no plain account name: it says so too' grep -q 'did not say whether your account may forward' /tmp/said
+setup ''
+forwarding >/tmp/said
+check 'no plain account name, forwarding allowed: it says nothing' test ! -s /tmp/said
+
+# --- A key's own limits, as docs/install.md has them -------------------------------
+# sshd -T does not see them, so install.sh says nothing.
+key_line() { # alice's key in authorized_keys, with the options $1 before it
+  printf '%s%s\n' "${1:+$1 }" "$(cat /root/.ssh/id.pub)" >/home/alice/.ssh/authorized_keys
+}
+for limit in restrict no-port-forwarding 'permitopen="127.0.0.1:2222"'; do
+  key_line "${limit}"
+  ask
+  check "a key with ${limit}: install.sh says nothing" test ! -s /tmp/said
+  check "a key with ${limit}: SSH refuses Rootwell's port" test "$(reach alice 127.0.0.1:4180)" = no
+done
+allowed='restrict,pty,port-forwarding,permitopen="127.0.0.1:4180"'
+key_line "${allowed}"
+check "a key with ${allowed} reaches Rootwell's port" reaches alice 127.0.0.1:4180
+check "a key with ${allowed} reaches no other address" test "$(reach alice 127.0.0.1:2222)" = no
+key_line ''
 
 # --- Asked as for this connection ----------------------------------------------
 setup 'Match Address 192.0.2.0/24\n\tAllowTcpForwarding no\n'

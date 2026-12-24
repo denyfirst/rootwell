@@ -426,7 +426,12 @@
     active?.abort();
     const controller = new AbortController();
     active = controller;
-    const timer = setTimeout(() => controller.abort(), 20000);
+    // The server answers within a minute. A check may first wait for its turn
+    // behind a watched website, and a wait that long gets a word about it.
+    const timer = setTimeout(() => controller.abort(), 60000);
+    const patience = setTimeout(() => {
+      if (controller === active) status.textContent = "Still checking " + site + "… It may be waiting for its turn behind a watched website.";
+    }, 6000);
     button.disabled = true;
     status.textContent = "Checking " + site + "…";
     status.className = "meta busy";
@@ -458,6 +463,7 @@
       }
     } finally {
       clearTimeout(timer);
+      clearTimeout(patience);
       if (controller === active) {
         active = null;
         button.disabled = false;

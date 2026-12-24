@@ -25,6 +25,16 @@ type websiteCheck func(context.Context, websiteprobe.Target, []*x509.Certificate
 // websiteGap is the least time between two checks. One check runs at a time.
 const websiteGap = 5 * time.Second
 
+// websiteLimit is how long one check may take in all.
+const websiteLimit = websiteprobe.Timeout + time.Second
+
+// websiteWait is how long a person's check may wait for its turn: longer than
+// the check that runs and the one watched check that may come before it.
+const websiteWait = 2*websiteLimit + 3*time.Second
+
+// websiteLook is how often a waiting check looks whether its turn has come.
+const websiteLook = 200 * time.Millisecond
+
 func readWebsiteConsent(w http.ResponseWriter, r *http.Request) (websiteprobe.Target, bool) {
 	none := websiteprobe.Target{}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -108,20 +118,27 @@ func (g *gate) websiteCheckEndpoint(w http.ResponseWriter, r *http.Request, s se
 		http.Error(w, websiteprobe.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	g.mu.Lock()
-	if !g.takeWebsiteTurn(true) {
-		g.mu.Unlock()
-		w.Header().Set("Retry-After", strconv.Itoa(int(websiteGap/time.Second)))
-		http.Error(w, "Another check is running or just finished. Try again in a few seconds.", http.StatusTooManyRequests)
+	// The wait for a turn and the check can take longer than the server gives
+	// an answer, so this answer has a limit of its own.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(websiteWait + websiteLimit + websiteGap))
+	line, leave := context.WithTimeout(r.Context(), websiteWait)
+	turn := g.websiteTurn(line, true, permit)
+	leave()
+	if !turn && !permit() {
+		http.Error(w, "session no longer available", http.StatusUnauthorized)
 		return
 	}
-	g.mu.Unlock()
+	if !turn {
+		w.Header().Set("Retry-After", strconv.Itoa(int(websiteGap/time.Second)))
+		http.Error(w, "Another check is already waiting for its turn. Try again in a few seconds.", http.StatusTooManyRequests)
+		return
+	}
 	defer func() { g.mu.Lock(); g.websiteBusy = false; g.mu.Unlock() }()
 	check := g.websiteCheck
 	if check == nil {
 		check = websiteprobe.Probe
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), websiteprobe.Timeout+time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), websiteLimit)
 	defer cancel()
 	result, err := check(ctx, target, g.savedRoots(), permit)
 	if !permit() || ctx.Err() != nil {
@@ -208,44 +225,44 @@ func watchTarget(input string) (string, bool) {
 	return target.String(), true
 }
 
-// takeWebsiteTurn takes Website check's one slot when it is free and its
-// 5-second gap has passed. While a watched check waits, a person does not take
-// two turns in a row, so people and watched checks take turns and neither
-// can starve the other (ADR 0101). The caller holds g.mu.
-func (g *gate) takeWebsiteTurn(person bool) bool {
-	now := g.now()
-	if g.websiteBusy || (!g.websiteLast.IsZero() && now.Sub(g.websiteLast) < websiteGap) {
+// websiteTurn waits for Website check's one slot, which is free once no check
+// runs and 5 seconds have passed since the last one began, and takes it. One
+// person's check and one watched check may wait; a second of the same kind is
+// refused at once. While both wait, the one that did not have the last turn
+// goes first, so they take turns and neither can keep the other from its own
+// (ADR 0101, ADR 0120). may says whether the check may still be made: it ends
+// the wait of a session that is over.
+func (g *gate) websiteTurn(ctx context.Context, person bool, may func() bool) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	waits, other := &g.websiteWatchWaits, &g.websitePersonWaits
+	if person {
+		waits, other = other, waits
+	}
+	if *waits {
 		return false
 	}
-	if person && g.websiteWaiting && g.websitePerson {
-		return false
-	}
-	g.websiteBusy, g.websiteLast, g.websitePerson = true, now, person
-	return true
-}
-
-// websiteTurn waits for Website check's one slot and its 5-second gap, which
-// the watched checks share with people's checks, taking turns with them.
-func (g *gate) websiteTurn(ctx context.Context) bool {
-	defer func() { g.mu.Lock(); g.websiteWaiting = false; g.mu.Unlock() }()
-	for {
-		g.mu.Lock()
-		if g.closed {
-			g.mu.Unlock()
-			return false
-		}
-		if g.takeWebsiteTurn(false) {
-			g.mu.Unlock()
+	*waits = true
+	defer func() { *waits = false }()
+	for !g.closed {
+		now := g.now()
+		free := !g.websiteBusy && (g.websiteLast.IsZero() || now.Sub(g.websiteLast) >= websiteGap)
+		if free && (!*other || g.websitePersonLast != person) {
+			g.websiteBusy, g.websiteLast, g.websitePersonLast = true, now, person
 			return true
 		}
-		g.websiteWaiting = true
 		g.mu.Unlock()
 		select {
 		case <-ctx.Done():
+		case <-time.After(websiteLook):
+		}
+		still := ctx.Err() == nil && may()
+		g.mu.Lock()
+		if !still {
 			return false
-		case <-time.After(time.Second):
 		}
 	}
+	return false
 }
 
 // checkWatched checks the watched sites not checked in the last six hours, one
@@ -273,13 +290,13 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		if !g.websiteTurn(ctx) {
+		if !g.websiteTurn(ctx, false, func() bool { return true }) {
 			if trouble != nil {
 				return trouble
 			}
 			return ctx.Err()
 		}
-		one, cancel := context.WithTimeout(ctx, websiteprobe.Timeout+time.Second)
+		one, cancel := context.WithTimeout(ctx, websiteLimit)
 		report, err := check(one, target, g.savedRoots(), func() bool { g.mu.Lock(); defer g.mu.Unlock(); return !g.closed })
 		cancel()
 		g.mu.Lock()
