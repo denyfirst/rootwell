@@ -28,6 +28,8 @@ var (
 	ErrTimeout     = errors.New("no answer in time")
 	ErrNotTLS      = errors.New("the server answered, but not with TLS")
 	ErrHandshake   = errors.New("the server did not finish a secure connection")
+	ErrOldKeys     = errors.New("the server takes only RSA key exchange")
+	ErrTooMany     = errors.New("the server sends more certificates than Rootwell reads")
 	ErrConnection  = errors.New("TLS observation could not complete; no certificate trust result is available")
 	ErrTrustStore  = errors.New("server trust store is unavailable; no trust result is available")
 )
@@ -49,6 +51,7 @@ const (
 	dialTimeout      = 3 * time.Second
 	handshakeTimeout = 5 * time.Second
 	maxAddresses     = 16
+	maxConnections   = 3
 )
 
 type dependencies struct {
@@ -62,9 +65,10 @@ type dependencies struct {
 func Available() bool { return runtime.GOOS == "linux" }
 
 // Probe looks the name up once and connects only to the checked numeric
-// addresses: at most one IPv4 and one IPv6 address, and one more attempt with
-// classic key exchange. The caller owns authorization, concurrency and rate
-// limits. saved are roots the person saved in Certificates.
+// addresses, three times at most: to one IPv4 and one IPv6 address, once more
+// with classic key exchange, and once to ask whether the server takes only RSA
+// key exchange. The caller owns authorization, concurrency and rate limits.
+// saved are roots the person saved in Certificates.
 func Probe(ctx context.Context, target Target, saved []*x509.Certificate, permit func() bool) (websitechain.Report, error) {
 	if !Available() {
 		return websitechain.Report{}, ErrUnavailable
@@ -126,19 +130,22 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 	}
 	var last error = ErrConnection
 	lastAddress := ""
-	retried := false // one classic attempt per check, so at most three connections
+	connections := 0
+	retried := false // one classic attempt per check
 	for _, ip := range candidates {
 		if !allowed() {
 			return websitechain.Report{}, ErrConnection
 		}
 		address := ip.String()
-		r, err := observe(ctx, deps, target, address, roots, saved, allowed, false)
+		connections++
+		r, err := observe(ctx, deps, target, address, roots, saved, allowed, current)
 		if err == nil {
 			return r, nil
 		}
-		if errors.Is(err, errClassicMayHelp) && !retried {
+		if (errors.Is(err, errSilent) || errors.Is(err, errClosed)) && !retried {
 			retried = true
-			r, retryErr := observe(ctx, deps, target, address, roots, saved, allowed, true)
+			connections++
+			r, retryErr := observe(ctx, deps, target, address, roots, saved, allowed, classic)
 			if retryErr == nil {
 				r.Findings = append(r.Findings, websitechain.Finding{Code: "classic-key-exchange", Level: "note",
 					Title:        "The first connection failed; a second one without post-quantum key exchange worked",
@@ -149,6 +156,12 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 			}
 			err = retryErr
 		}
+		if (errors.Is(err, errClosed) || errors.Is(err, errNothingCommon)) && connections < maxConnections {
+			connections++
+			if _, answer := observe(ctx, deps, target, address, roots, saved, allowed, askOldKeys); errors.Is(answer, ErrOldKeys) || errors.Is(answer, errUnauthorized) {
+				err = answer
+			}
+		}
 		if errors.Is(err, errUnauthorized) {
 			return websitechain.Report{}, ErrConnection
 		}
@@ -157,21 +170,42 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 			break // the server answered; another address would not say more
 		}
 	}
-	if errors.Is(last, errClassicMayHelp) {
+	if errors.Is(last, errSilent) || errors.Is(last, errClosed) || errors.Is(last, errNothingCommon) {
 		last = ErrHandshake
 	}
 	return websitechain.Report{}, &Failure{Err: last, Address: lastAddress}
 }
 
+// How a greeting can end without a certificate: no answer to it, a closed
+// connection, or the server's word that it shares no encryption with it.
 var (
-	errClassicMayHelp = errors.New("connection dropped during the greeting")
-	errUnauthorized   = errors.New("check no longer authorized")
+	errSilent        = errors.New("no answer to the greeting")
+	errClosed        = errors.New("connection closed during the greeting")
+	errNothingCommon = errors.New("no encryption in common")
+	errUnauthorized  = errors.New("check no longer authorized")
 )
 
+// greeting is what a connection offers the server.
+type greeting int
+
+const (
+	current    greeting = iota // what Go offers: TLS 1.3 and 1.2, post-quantum key exchange first
+	classic                    // the same without post-quantum key exchange
+	askOldKeys                 // only RSA key exchange, to learn whether the server takes it
+)
+
+// oldKeySuites exchange keys by RSA alone. TLS no longer allows them (RFC
+// 10015) and Go does not offer them. Rootwell asks a server that refused a
+// current greeting whether it takes one, and hangs up at its answer, before
+// any key is exchanged (ADR 0121).
+var oldKeySuites = []uint16{
+	tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_RSA_WITH_AES_128_CBC_SHA, tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+}
+
 // observe makes one connection and one handshake to a numeric address, with
-// the target name as SNI when it is a name. classic leaves out post-quantum
-// key exchange.
-func observe(ctx context.Context, deps dependencies, target Target, address string, roots *x509.CertPool, saved []*x509.Certificate, allowed func() bool, classic bool) (websitechain.Report, error) {
+// the target name as SNI when it is a name.
+func observe(ctx context.Context, deps dependencies, target Target, address string, roots *x509.CertPool, saved []*x509.Certificate, allowed func() bool, offer greeting) (websitechain.Report, error) {
 	conn, err := deps.dial(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(target.Port)))
 	if err != nil || conn == nil {
 		if conn != nil {
@@ -206,13 +240,22 @@ func observe(ctx context.Context, deps dependencies, target Target, address stri
 		// an untrusted peer must remain observable, never implicitly trusted.
 		InsecureSkipVerify: true, // #nosec G402 -- deliberately observe invalid chains, independently verified below
 		VerifyConnection: func(state tls.ConnectionState) error {
-			if !allowed() || len(state.PeerCertificates) == 0 || len(state.PeerCertificates) > websitechain.MaxCertificates {
+			if !allowed() || len(state.PeerCertificates) == 0 {
 				return ErrConnection
+			}
+			if offer == askOldKeys {
+				return ErrOldKeys // the server took one; no key was exchanged yet
+			}
+			if len(state.PeerCertificates) > websitechain.MaxCertificates {
+				return ErrTooMany
 			}
 			size := 0
 			for _, c := range state.PeerCertificates {
-				if c == nil || len(c.Raw) > websitechain.MaxCertificateBytes-size {
+				if c == nil {
 					return ErrConnection
+				}
+				if len(c.Raw) > websitechain.MaxCertificateBytes-size {
+					return ErrTooMany
 				}
 				size += len(c.Raw)
 			}
@@ -223,8 +266,14 @@ func observe(ctx context.Context, deps dependencies, target Target, address stri
 	if !target.IsAddress() {
 		config.ServerName = target.Host
 	}
-	if classic {
+	switch offer {
+	case classic:
 		config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}
+	case askOldKeys:
+		// TLS 1.3 has no RSA key exchange. This connection ends in
+		// VerifyConnection, before any key is exchanged.
+		config.MaxVersion = tls.VersionTLS12 // #nosec G402 -- a question about TLS 1.2, never a connection that is used
+		config.CipherSuites = oldKeySuites
 	}
 	secure := tls.Client(bounded, config)
 	handshakeErr := secure.HandshakeContext(ctx)
@@ -313,17 +362,31 @@ func handshakeFailure(err error) error {
 	var header tls.RecordHeaderError
 	var op *net.OpError
 	switch {
+	case errors.Is(err, ErrOldKeys) || errors.Is(err, ErrTooMany):
+		return err
 	case errors.As(err, &header):
 		return ErrNotTLS
 	case errors.As(err, &op) && op.Op == "remote error":
-		return ErrHandshake // the server sent a TLS alert
+		// The server sent a TLS alert. crypto/tls keeps the alert's type to
+		// itself; its text is the same as that of an AlertError.
+		if said := op.Err.Error(); said == handshakeFailureAlert.Error() || said == insufficientSecurityAlert.Error() {
+			return errNothingCommon
+		}
+		return ErrHandshake
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE):
-		return errClassicMayHelp
+		return errClosed
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded):
-		return errClassicMayHelp
+		return errSilent
 	}
 	return ErrHandshake
 }
+
+// The alerts of a server that shares no encryption with the client (RFC 9846,
+// section 6.2).
+const (
+	handshakeFailureAlert     = tls.AlertError(40)
+	insufficientSecurityAlert = tls.AlertError(71)
+)
 
 type boundedConn struct {
 	net.Conn

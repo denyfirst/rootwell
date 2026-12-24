@@ -373,14 +373,15 @@ func TestClassicRetryWhenTheGreetingIsDropped(t *testing.T) {
 	if err != nil || !r.Trusted || len(srv.dialed) != 2 || srv.dialed[1] != "10.0.0.5:443" || r.Findings[len(r.Findings)-1].Code != "classic-key-exchange" || r.State != "verified" {
 		t.Fatalf("no classic retry: %+v %v %v", r, err, srv.dialed)
 	}
-	// A server that drops every greeting gets one classic attempt, not one per
-	// address: the server answered, so the other address would not say more.
+	// A server that drops every greeting gets one classic attempt and the
+	// question about RSA key exchange, not both per address: the server
+	// answered, so the other address would not say more.
 	closer := newServer(t, func(_ int, conn net.Conn) error { _, _ = io.ReadFull(conn, make([]byte, 5)); return conn.Close() })
 	_, err = probe(context.Background(), Target{"website.example.org", 443}, nil, func() bool { return true }, dependencies{
 		lookup: lookupOnly(t, "website.example.org", "fd00::5", "10.0.0.5"), dial: closer.dial,
 		roots: func() (*x509.CertPool, error) { return roots, nil }, now: time.Now,
 	})
-	if !errors.Is(err, ErrHandshake) || len(closer.dialed) != 2 || closer.dialed[1] != "10.0.0.5:443" {
+	if !errors.Is(err, ErrHandshake) || len(closer.dialed) != 3 || closer.dialed[1] != "10.0.0.5:443" || closer.dialed[2] != "10.0.0.5:443" {
 		t.Fatalf("retries not bounded: %v %v", err, closer.dialed)
 	}
 	// The classic attempt times out, so the IPv6 address is tried; it gets no

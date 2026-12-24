@@ -44,7 +44,10 @@ embed an IPv4 address (2002::/16, 2001::/23, 64:ff9b::/96, 64:ff9b:1::/48).
 numeric addresses: the first IPv4 answer, then the first IPv6 answer only when
 nothing answered or the connection timed out, and one more attempt to the same
 address without post-quantum key exchange when the server dropped the first
-greeting. Only a TLS handshake happens; no application data is sent. The SNI
+greeting. (Since 24 December 2026 one of the three may ask a server that
+refused whether it takes only RSA key exchange:
+[ADR 0121](0121-two-website-faults-have-names-of-their-own.md).) Only a TLS
+handshake happens; no application data is sent. The SNI
 is the name, or absent for an address. A check takes at most 15 seconds; each
 connection 3 and each handshake 5.
 

@@ -29,8 +29,10 @@ metadata), multicast, broadcast, reserved and documentation ranges, the
 metadata addresses 100.100.100.200 and fd00:ec2::254, and IPv6 transition
 ranges that embed an IPv4 address. A check makes at most three TCP connections,
 each to a validated numeric address: the first IPv4 answer, the first IPv6
-answer only when the IPv4 one did not answer, and one classic-key-exchange
-retry when a server dropped the first greeting. DNS cannot change the
+answer only when the IPv4 one did not answer, one classic-key-exchange
+retry when a server dropped the first greeting, and one question to a server
+that refused: whether it takes only RSA key exchange. Rootwell hangs up at the
+answer to that, before any key is exchanged (ADR 0121). DNS cannot change the
 connected destination after validation. No HTTP client, proxy, redirect, TLS
 application data, embedded AIA/CRL/OCSP URL or child process is involved.
 
@@ -45,8 +47,10 @@ operator's boundary; resolver compromise and operator routing remain risks.
 The API accepts only exact-key bounded JSON POST with explicit confirmation,
 same-origin header protection, expected Host and a ready session. Setup-only
 and anonymous callers have no connector authority. A global in-memory busy bit
-and a 5-second interval bound concurrent/repeated requests; there is no queue
-or unbounded per-target state. Revalidation occurs before DNS/dial/handshake
+and a 5-second interval bound concurrent/repeated requests. One person's check
+and one watched check may wait for their turn, for a bounded time (ADR 0120).
+No more than these two wait, and nothing is kept per target. Revalidation
+occurs before DNS/dial/handshake
 and result publication. Logout, revision changes, expiry, cancellation or
 server shutdown revoke publication; already transmitted bytes cannot be recalled.
 

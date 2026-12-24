@@ -184,6 +184,8 @@ func TestWebsiteFailuresAreExplainedWithoutPeerText(t *testing.T) {
 		&websiteprobe.Failure{Err: websiteprobe.ErrTimeout, Address: "10.1.2.3"}:   "10.1.2.3 did not answer on port 8443 in time",
 		&websiteprobe.Failure{Err: websiteprobe.ErrNotTLS, Address: "10.1.2.3"}:    "not with HTTPS",
 		&websiteprobe.Failure{Err: websiteprobe.ErrHandshake, Address: "10.1.2.3"}: "TLS 1.0 or 1.1",
+		&websiteprobe.Failure{Err: websiteprobe.ErrOldKeys, Address: "10.1.2.3"}:   "10.1.2.3 refused a current secure connection on port 8443. It takes only the old RSA key exchange",
+		&websiteprobe.Failure{Err: websiteprobe.ErrTooMany, Address: "10.1.2.3"}:   "10.1.2.3 sends more certificates on port 8443 than Rootwell reads: 10 at most, and 128 KiB together.",
 		syscall.ECONNRESET:         "The check did not finish",
 		errors.New("sentinel <b>"): "The check did not finish",
 	} {

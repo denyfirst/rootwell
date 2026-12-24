@@ -120,13 +120,16 @@ function page(watch) {
   const watch = { sites: [
     { target: "intranet.lab:8443", checked_at: "2026-11-30T08:00:00Z", state: "failed", problem: "The chain is incomplete", not_after: days(40) },
     { target: "shop.example.com", checked_at: "2026-11-30T08:00:00Z", state: "verified", not_after: days(80) },
+    { target: "old.lab", checked_at: "2026-11-30T08:00:00Z", state: "unreachable", problem: "10.0.0.5 refused it." },
   ], calls: [], fresh: false, freshAnswer: false, freshAsked: 0 };
   const p = page(watch);
   await settle();
-  assert.equal(p.ids["watched-count"].textContent, "2 websites");
-  const [first, second] = p.ids["watched-list"].children;
+  assert.equal(p.ids["watched-count"].textContent, "3 websites");
+  const [first, second, third] = p.ids["watched-list"].children;
   assert.match(first.text(), /^intranet\.lab:8443 Checked .+ · its certificate lasts until .+ The chain is incomplete Problem Stop watching$/);
   assert.match(second.text(), /^shop\.example\.com Checked .+ Good Stop watching$/);
+  // A server that answered and refused did not give "no answer".
+  assert.match(third.text(), /^old\.lab Checked .+ 10\.0\.0\.5 refused it\. Check failed Stop watching$/);
   const link = first.children[0].children[0];
   assert.equal(link.tag, "a");
   assert.equal(link.href, "/website-check#intranet.lab%3A8443", "the name opens Website check, filled in");
@@ -136,7 +139,7 @@ function page(watch) {
   await settle();
   assert.equal(watch.freshAsked, 1);
   assert.equal(p.ids["watch-status"].textContent, "Nothing changed. That needs a code from your phone.");
-  assert.equal(watch.sites.length, 2);
+  assert.equal(watch.sites.length, 3);
 
   // With the code, the site leaves the list.
   watch.freshAnswer = true;
@@ -144,7 +147,7 @@ function page(watch) {
   await settle();
   assert.deepEqual(watch.calls.filter((c) => c.url === "/api/watch/remove").map((c) => c.body).at(-1), { target: "intranet.lab:8443" });
   assert.equal(p.ids["watch-status"].textContent, "Rootwell no longer watches intranet.lab:8443.");
-  assert.equal(p.ids["watched-count"].textContent, "1 website");
+  assert.equal(p.ids["watched-count"].textContent, "2 websites");
 }
 
 // A list that cannot be read says so, and shows nothing stale.

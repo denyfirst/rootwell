@@ -176,6 +176,10 @@ func websiteFailure(target websiteprobe.Target, err error) string {
 		return at + " did not answer on port " + port + " in time. A firewall may block Rootwell, or the server is off."
 	case errors.Is(err, websiteprobe.ErrNotTLS):
 		return at + " answered on port " + port + ", but not with HTTPS. Check the port; HTTPS is usually 443."
+	case errors.Is(err, websiteprobe.ErrOldKeys):
+		return at + " refused a current secure connection on port " + port + ". It takes only the old RSA key exchange, which the TLS standard no longer allows. Turn on TLS 1.3 on the server, or TLS 1.2 ciphers with ECDHE in their names."
+	case errors.Is(err, websiteprobe.ErrTooMany):
+		return at + " sends more certificates on port " + port + " than Rootwell reads: " + strconv.Itoa(websitechain.MaxCertificates) + " at most, and " + strconv.Itoa(websitechain.MaxCertificateBytes>>10) + " KiB together. A website needs its own certificate and its issuers', usually two to four in all. Check the certificate file on the server: it may hold a whole list of authorities."
 	case errors.Is(err, websiteprobe.ErrHandshake):
 		return at + " did not finish a secure connection on port " + port + ". It may accept only TLS 1.0 or 1.1, which browsers no longer allow."
 	case errors.Is(err, websiteprobe.ErrTrustStore):

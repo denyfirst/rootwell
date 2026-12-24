@@ -363,8 +363,8 @@
       if (!found.length) continue;
       const first = found[0];
       const title = found.length > 1 ? found.length + " watched websites " + (kind === "bad" ? "have a problem" : "need a look") :
-        first.target + (first.state === "unreachable" ? " gives no answer" : kind === "bad" ? " has a problem" : " needs a look");
-      const detail = clip(first.problem) || (first.state === "unreachable" ? "Rootwell could not reach it at its last check." : "See what its last check found.");
+        first.target + (first.state === "unreachable" ? " could not be checked" : kind === "bad" ? " has a problem" : " needs a look");
+      const detail = clip(first.problem) || (first.state === "unreachable" ? "Rootwell saw no certificate at its last check." : "See what its last check found.");
       items.push({ kind, icon: "eye", title, detail: found.length > 1 ? first.target + ": " + detail : detail, action: ["Watched sites", "/watched"] });
     }
     return items;
