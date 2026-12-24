@@ -111,7 +111,9 @@ intermediate positions, and leaves root omission informational. Comparison
 never supplies the verifier with uploaded issuers/roots or changes its verdict.
 
 A verified result means this hostname and current server-auth path passed this
-observation under this host's trust roots. It says nothing about every browser,
+observation under this host's trust roots. In the images those are Mozilla's
+list for websites, without the limits Mozilla puts on a few single roots
+(ADR 0118). It says nothing about every browser,
 every load-balancer address, old TLS profiles, future responses, revocation or
 Certificate Transparency. A compromised host, browser extension, same-origin
 script, root store or network environment is outside this guarantee.

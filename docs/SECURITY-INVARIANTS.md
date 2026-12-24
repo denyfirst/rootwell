@@ -219,9 +219,11 @@ development build left there change nothing.
 
 The image is written byte by byte by `internal/ociimage`: entries sorted,
 owned by root, at a fixed time, with no time in the configuration. It holds
-`rootwelld`, the public roots of the Dockerfile's pinned Go image, and exactly
-the files `rootwelld` serves, taken by name, so nothing else lying beside the
-pages reaches it (RW-05). A name that could reach outside the image is
+`rootwelld`, the public roots, and exactly the files `rootwelld` serves, taken
+by name, so nothing else lying beside the pages reaches it (RW-05). The public
+roots are Mozilla's list for websites, unchanged: `deploy/ca-certificates.crt`,
+which the development image copies too. Neither a build nor a running Rootwell
+fetches roots (ADR 0118). A name that could reach outside the image is
 refused. The release compose file starts only that digest, with the same
 boundary as the development one. Only the release command imports the image
 tool, the one place outside the service allowed to reach a registry. Its

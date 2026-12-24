@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -255,6 +258,58 @@ func TestTheImageStartsWhatTheDockerfileStarts(t *testing.T) {
 	}
 	if strings.Join(img.Cmd, " ") != strings.Join(wantCmd, " ") {
 		t.Errorf("the image runs %v, the Dockerfile %v", img.Cmd, wantCmd)
+	}
+}
+
+// The public roots are Mozilla's list as it came (ADR 0118): authorities, each
+// once, and nothing beside them. Go leaves out a certificate it cannot read
+// and says nothing, so each one is read here.
+func TestThePublicRootsAreAuthoritiesAndNothingElse(t *testing.T) {
+	roots, err := os.ReadFile("../../deploy/ca-certificates.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[[sha256.Size]byte]bool{}
+	var again bytes.Buffer
+	for block, rest := pem.Decode(roots); block != nil; block, rest = pem.Decode(rest) {
+		c, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			t.Fatalf("Go cannot read root %d: %v", len(seen)+1, err)
+		}
+		if !c.BasicConstraintsValid || !c.IsCA || !bytes.Equal(c.RawIssuer, c.RawSubject) {
+			t.Errorf("%s is not a root authority", c.Subject)
+		}
+		if seen[sha256.Sum256(c.Raw)] {
+			t.Errorf("%s stands in the list twice", c.Subject)
+		}
+		seen[sha256.Sum256(c.Raw)] = true
+		if err := pem.Encode(&again, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(again.Bytes(), roots) {
+		t.Error("the list holds something beside its certificates")
+	}
+	// Mozilla trusts more than a hundred; a short list is a broken download.
+	if len(seen) < 50 {
+		t.Errorf("the list holds %d roots", len(seen))
+	}
+}
+
+// The development image, which the drills run, and the release image trust one
+// list: the file the test above reads.
+func TestBothImagesCarryOneListOfPublicRoots(t *testing.T) {
+	for name, line := range map[string]string{
+		"../../Dockerfile":       "\nFROM scratch AS trust-base\nCOPY deploy/ca-certificates.crt /" + RootsPath + "\n",
+		"../../scripts/build.sh": ` -roots deploy/ca-certificates.crt \`,
+	} {
+		file, err := os.ReadFile(filepath.FromSlash(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(file), line) != 1 || strings.Count(string(file), RootsPath) > 1 {
+			t.Errorf("%s does not take the public roots from deploy/ca-certificates.crt alone", name)
+		}
 	}
 }
 

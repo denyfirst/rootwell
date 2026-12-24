@@ -1,7 +1,9 @@
 # ADR 0050 — Opt-in staging directory reachability, not enrollment
 
 Date: 2026-10-08. Development boundary; independent release audit outstanding.
-Porch is excluded.
+Porch is excluded. Amended on 24 December 2026 by
+[ADR 0118](0118-the-public-roots-come-from-mozilla.md): the roots of both
+targets are Mozilla's list from this repository, not the Go build image's.
 
 ## Decision
 

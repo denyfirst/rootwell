@@ -47,7 +47,7 @@ script worked out what an earlier run had begun from the names of files. It now
 writes that down first. All of these were fixed before any of it was merged,
 and all of it comes before any release. Since 24 December every pinned version is
 compared with the newest once a week (ADR 0117). The first look found the public
-roots of the release image out of date; they change before the first release.
+roots of the images out of date; they are Mozilla's own list now (ADR 0118).
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists

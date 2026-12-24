@@ -320,7 +320,8 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
   them, CI verifies their checksums, and govulncheck reads them on every
   change, every night and before every release build. Once a week every pinned
   version, and the public roots of the release image, are compared with the
-  newest ones, and what is behind is told in an issue (ADR 0117).
+  newest ones, and what is behind is told in an issue (ADR 0117). The public
+  roots are Mozilla's own list for websites, moved by hand (ADR 0118).
 - Adding a dependency requires a committed decision record covering ownership,
   maintenance, vulnerability history, transitive code, license, parser limits,
   and the security benefit over the standard library.

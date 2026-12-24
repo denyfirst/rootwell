@@ -18,9 +18,11 @@ if [[ "$drill_root" != "${RUNNER_TEMP}/rootwell-volume-"* ]]; then
   exit 1
 fi
 cleanup() {
-  if [[ -n "${maintenance_probe_id:-}" ]]; then
-    docker rm -f "$maintenance_probe_id" >/dev/null 2>&1 || true
-  fi
+  for probe_id in "${maintenance_probe_id:-}" "${roots_probe_id:-}"; do
+    if [[ -n "$probe_id" ]]; then
+      docker rm -f "$probe_id" >/dev/null 2>&1 || true
+    fi
+  done
   docker compose -f compose.yaml -p rootwell-volume-ci down --remove-orphans >/dev/null 2>&1 || true
   rm -rf -- "$drill_root"
 }
@@ -53,6 +55,16 @@ fi
 docker build --target volume-drill -t rootwell-volume-drill:ci .
 docker build -t rootwell:local .
 docker build --target ca-trust-drill -t rootwell-ca-trust-drill:ci .
+# The image this drill runs trusts the list a release ships, not the one its
+# build image happens to carry (ADR 0118).
+roots_probe_id="$(docker create rootwell:local)"
+docker cp "${roots_probe_id}:/etc/ssl/certs/ca-certificates.crt" "$drill_root/roots.crt"
+docker rm "$roots_probe_id" >/dev/null
+roots_probe_id=''
+if ! cmp "$drill_root/roots.crt" deploy/ca-certificates.crt; then
+  echo "the image does not carry deploy/ca-certificates.crt" >&2
+  exit 1
+fi
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --env ROOTWELL_CA_TRUST_DRILL=1 rootwell-ca-trust-drill:ci \

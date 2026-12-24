@@ -10,6 +10,9 @@ follows on this.
 Amended on 22 December 2026 by
 [ADR 0115](0115-what-the-second-re-review-changed.md): the number in the
 install and verify lines is written before the release, not by the reader.
+Amended on 24 December 2026 by
+[ADR 0118](0118-the-public-roots-come-from-mozilla.md): the public roots are
+Mozilla's list, not the Go image's.
 
 ## Context
 

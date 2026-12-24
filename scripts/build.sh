@@ -126,8 +126,8 @@ cp -- "$(go env GOROOT)/lib/wasm/wasm_exec.js" "${work}/assets/wasm_exec.js"
 # cannot answer with anything else. go run, not a flag on go build: the tool
 # builds no release binary, so the release build command stays in one place.
 #
-# The roots are deploy/ca-certificates.crt, the bundle the Dockerfile's pinned
-# Go image carries; CI checks the two are the same file.
+# The roots are deploy/ca-certificates.crt, Mozilla's list as it came
+# (ADR 0118). The Dockerfile copies the same file.
 go run ./internal/ociimage/rootwell-image build -tag "${tag}" -dist "${out}" \
     -assets "${work}/assets" -roots deploy/ca-certificates.crt \
     -compose deploy/docker-compose.yml

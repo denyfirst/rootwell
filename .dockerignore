@@ -45,3 +45,5 @@
 !internal/acmecertificate/staging-roots.pem
 # Separate exact public-only production receipt asset; never operator material.
 !internal/acmecertificate/production-roots.pem
+# The public roots both images trust, Mozilla's list as it came (ADR 0118).
+!deploy/ca-certificates.crt
