@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-22 December 2026. Rootwell is in development and has not been released: use
+24 December 2026. Rootwell is in development and has not been released: use
 only test material. The plan is
 [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
 [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -20,34 +20,22 @@ installed a release build on a new machine, Docker included, and upgraded,
 went back and removed it ([`install.md`](install.md)). From then on the owner
 installed each release candidate from zero on a clean machine and used it as
 a new user would; what they ran into is fixed, and on 14 December the
-retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. The independent review
-that a release needs (Phase 4) ran on 16 December; its fixes land one at a
-time, the sign-in limits first, then the install lines and the release
-checks, which a dry run on `v0.1.0-rc6` passed the same day, then the
-limits on certificate files, then on mail replies and the server's log, then
-the alerts about watched websites, then the alert channels and the mail
-server's authority, then what the vault file keeps after a removal, then
-how `install.sh` meets a terminal, links and partial failures, then SSH
-forwarding for one account, a restore that opens every record and the
-recovery guides, then a page engine with no key function, then start dates
-and PFX chains on the pages, then the recovery guide's lines for a release
-server and a regular check of the latest release, then every module at its
-latest version. A second review of those fixes ran on 18 December; what it
-found is being fixed the same way: the release chain and the installer, then
-the vault file, then the sign-in limits (ADR 0112), then what a certificate or
-key file may cost (ADR 0113), then what an alert says and how often
-(ADR 0114). Those fixes were read again in the same way: five fresh readers
-found nothing of high severity, one finding of medium and fifteen of low, and
-all of them are fixed together (ADR 0115). A sixth reader of these last fixes
-found one of high severity in the new way back to an older release, one of
-medium and five of low. A seventh then read the installer alone, killed it at
-every step in more than two thousand orders, and found one more of high
-severity, five of medium and eight of low, most of them from one cause: the
-script worked out what an earlier run had begun from the names of files. It now
-writes that down first. All of these were fixed before any of it was merged,
-and all of it comes before any release. Since 24 December every pinned version is
-compared with the newest once a week (ADR 0117). The first look found the public
-roots of the images out of date; they are Mozilla's own list now (ADR 0118).
+retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. A dry run on `v0.1.0-rc6`
+followed on 16 December.
+
+The independent review that a release needs (Phase 4) ran from 16 to
+22 December, in three rounds of five AI reviewers and two more readers of the
+last fixes. Every finding of high and medium severity in it is fixed.
+[`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md) has all of them, what stays on
+purpose, and what nobody looked at. No person has audited Rootwell. One
+finding of weight from the first review of 22 November is still open: the
+session cookie on the name `localhost` (RW-02). It has to be closed, or
+accepted in a decision record, before the first release.
+
+Since 24 December every pinned version is compared with the newest once a week
+(ADR 0117). The first look found the public roots of the images out of date;
+they are Mozilla's own list now (ADR 0118).
+
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists

@@ -44,9 +44,10 @@ checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
   [ADR 0114](0114-an-alert-names-each-problem-once-and-means-what-it-shows.md);
   the first line was up to 81).
 - While a watched check waits for the slot, a person does not take two turns
-  in a row: people and watched checks take turns, and neither starves the
-  other. With nobody waiting, a person's checks are only five seconds apart,
-  as before.
+  in a row, so a person cannot keep the watched checks from theirs. With
+  nobody waiting, a person's checks are only five seconds apart, as before.
+  (Corrected on 24 December 2026: this said that neither side can starve the
+  other.)
 - At most 20 test messages go out in a UTC day, besides the ten seconds
   between two; the 21st is refused until the next day, with `Retry-After`.
 
@@ -57,8 +58,12 @@ checks share with people's checks ([ADR 0093](0093-watched-websites.md)).
 - A long alert reaches Telegram as several messages. If one of them is
   refused, the alert counts as not delivered there and the next run sends
   all of them again.
-- During a run of watched checks, a person waits at most one watched check
-  for each of their own.
+- During a run of watched checks, a person's own check is refused while the
+  slot is taken or its gap runs. It is not put in line, and a watched check may
+  take the next turn too, so a person may have to try several times.
+  (Corrected on 24 December 2026: this said that a person waits at most one
+  watched check for each of their own;
+  [the review](../AUDIT-2026-12-16.md#what-is-still-open) has it.)
 
 ## Rejected alternatives
 

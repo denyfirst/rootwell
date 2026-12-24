@@ -385,9 +385,15 @@ a page of its own for watched websites, plainer pages and messages, and the
 public key on Inspect (ADRs 0095 to 0097); the retest of `v0.1.0-rc4`
 passed on 14 December, and its three small findings are fixed.
 
-**Next:** Phase 4 (an independent review), which the owner moved to the
-time of going to production, then the first release, with the owner's
-go-ahead.
+**Phase 4, where it stands.** The independent review ran from 16 to
+22 December 2026, and its findings of high and medium severity are fixed
+([`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md)). It was done by AI reviewers; no
+person has audited Rootwell. RW-02 from the review of 22 November is still
+open.
+
+**Next:** RW-02, closed or accepted in a decision record; a dry run of the
+release with the installer and the signing script as they are now; then the
+first release, with the owner's go-ahead.
 
 **Later:**
 - roles and invites;

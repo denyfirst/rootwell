@@ -337,7 +337,9 @@ each a sealed vault record under an HMAC of its target, read strictly.
 The hourly loop checks each site not checked for six hours through the same
 checker, address rule, saved roots and limits as Website check (C103), and
 takes the same single slot and 5-second gap; while it waits, a person does
-not take two turns in a row, so neither starves the other (ADR 0101). It
+not take two turns in a row, so nobody can keep it from its turn. A person's
+own check is refused while the slot is taken, not put in line, and may have to
+be tried again (ADR 0101). It
 keeps the verdict, the first problem in a sentence of Rootwell's own chosen
 by the finding's code, the code of every problem, and the served
 certificate's fingerprint and end; no name or other text a server sent is
