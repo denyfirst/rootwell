@@ -1234,7 +1234,10 @@ network path from the file pages (Inspect, Convert, Request) or the offline
 port; paths, credentials and queries are refused. All bounded DNS answers must
 be allowed: public or private, never loopback, link-local, metadata, reserved
 or IPv4-embedding transition addresses (ADR 0090). At most three connections
-go to validated numeric addresses, and the name remains SNI. One global
+go to validated numeric addresses, and the name remains SNI. One of them may
+ask a server that refused a current greeting whether it takes only RSA key
+exchange; it ends at the answer, before any key is exchanged, and shows no
+certificate (ADR 0121). One global
 in-flight observation, a 5-second interval, deadlines and socket byte bounds
 apply. One person's check may wait for its turn, up to 35 seconds; a second
 beside it is refused, and one whose session ends or whose request is given up
@@ -1268,6 +1271,11 @@ Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestMalformedAndBoundedInput`, `TestTargetIsAnOriginNotAFetchURL`,
 `TestOwnMachineLinkLocalAndReservedAddressesAreRefused`,
 `TestFailuresSayWhatHappened`, `TestClassicRetryWhenTheGreetingIsDropped`,
+`TestAServerThatTakesOnlyRSAKeyExchangeIsNamed`,
+`TestRSAKeyExchangeIsAskedAboutAndNeverUsed`,
+`TestTheQuestionStaysWithinThreeConnections`,
+`TestAQuestionAskedForAnEndedSessionSaysNothing`,
+`TestMoreCertificatesThanRootwellReadsAreNamed`,
 `TestIncompleteHandshakeStillShowsCertificatesAndRepeatsAreNamed`,
 `TestAServerThatCannotProveItsKeyIsNeverVerified`,
 `TestSavedRootTrustsAPrivateChainAndNothingElse`,

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -417,10 +418,17 @@ func TestAnUnknownNameTakesTheSameWork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The fewest allocations of many lookups are compared. Any one lookup may
+	// take more, whatever the name: Go's pools drop objects at random under
+	// the race detector, and what was dropped is allocated again.
 	work := func(name string) float64 {
-		return testing.AllocsPerRun(50, func() { s.KnownDevice(name, device(99)) })
+		fewest := math.Inf(1)
+		for range 100 {
+			fewest = min(fewest, testing.AllocsPerRun(1, func() { s.KnownDevice(name, device(99)) }))
+		}
+		return fewest
 	}
-	if ada, bob := work("ada"), work("bob"); ada < 20 || ada-bob > 2 || bob-ada > 2 {
+	if ada, bob := work("ada"), work("bob"); ada < 20 || ada != bob {
 		t.Fatalf("looking up a device allocates %v times for an account's name, %v for another", ada, bob)
 	}
 	restarted := New(v, c.now)

@@ -68,7 +68,7 @@
 
   const watchState = {
     verified: ["pill pill-good", "Good"], attention: ["pill pill-soon", "Needs a look"],
-    failed: ["pill pill-bad", "Problem"], unreachable: ["pill pill-bad", "No answer"],
+    failed: ["pill pill-bad", "Problem"], unreachable: ["pill pill-bad", "Check failed"],
   };
 
   function dateOf(value) {

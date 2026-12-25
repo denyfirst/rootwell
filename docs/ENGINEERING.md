@@ -94,7 +94,8 @@ The exact commands evolve with the implementation, but CI must cover:
 
 No required check may be bypassed for convenience.
 
-The initial local gate set is:
+The initial local gate set, with each tool at the version that
+`.github/workflows/ci.yml` installs, is:
 
 ```text
 gofmt -l .

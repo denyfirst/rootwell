@@ -1232,7 +1232,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   ]);
   api.sites = [{ target: "nas.lab:8443", added_at: at, state: "unreachable" }];
   await fresh();
-  assert.deepEqual(strip(), [["bad", "nas.lab:8443 gives no answer Rootwell could not reach it at its last check.", "Watched sites", "/watched"]]);
+  assert.deepEqual(strip(), [["bad", "nas.lab:8443 could not be checked Rootwell saw no certificate at its last check.", "Watched sites", "/watched"]]);
   // Worst first, whichever page it comes from.
   api.records = [later, ending];
   api.alerts = { email: null, telegram: null, log: [] };

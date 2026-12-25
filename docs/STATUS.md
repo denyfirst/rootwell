@@ -165,6 +165,8 @@ Renewal through ACME and delivery to servers come after the first one.
   the certificates kept here, the soonest to end first; a press checks one.
   Until the first check, four tiles say what a check shows.
 - Trusts public roots and the roots saved in Certificates.
+- When a check fails, says why in its own words: among others too many
+  certificates, and a server that takes only the old RSA key exchange (ADR 0121).
 - One check runs at a time. A check pressed while another runs, one of a watched
   website say, waits for its turn, and the page says so when it takes long
   (ADR 0120).
