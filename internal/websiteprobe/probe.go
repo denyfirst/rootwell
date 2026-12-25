@@ -199,7 +199,7 @@ const (
 // current greeting whether it takes one, and hangs up at its answer, before
 // any key is exchanged (ADR 0121).
 var oldKeySuites = []uint16{
-	tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_256_GCM_SHA384, // #nosec G402 -- a question the server answers, never a key exchange
 	tls.TLS_RSA_WITH_AES_128_CBC_SHA, tls.TLS_RSA_WITH_AES_256_CBC_SHA,
 }
 
