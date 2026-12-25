@@ -16,9 +16,10 @@ passphrase is typed can sign what they like, though not in secret:
 Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
-**Nothing has been released.** The install on a clean host (Phase 3e) and
-the dry runs are done; the first release waits for the independent review
-(Phase 4) and the owner's go-ahead.
+**Nothing has been released.** The install on a clean host (Phase 3e) and the
+review (Phase 4) are done. The first release waits for one more dry run, since
+`release.ps1` and `build.sh` have changed after `v0.1.0-rc7`, and for the
+owner's go-ahead.
 
 ---
 
@@ -78,6 +79,18 @@ gh pr merge --merge
 Straight after `gh pr create`, `gh pr checks --watch` reports that no checks
 exist and exits, because none is queued yet. Wait a few seconds.
 
+**After the merge, read how CI ended on `main`,** before the next change. It
+runs there again, on the merge commit, and nobody is waiting for it:
+Keybash's `main` was red for two days in December 2026 while every pull
+request was green. Nothing printed means that it still runs, or never
+started. Anything but `success` is found out and fixed first.
+
+```powershell
+git checkout main
+git pull
+gh run list --workflow ci.yml --branch main --event push --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion --jq '.[].conclusion'
+```
+
 ---
 
 ## Before the first time
@@ -131,6 +144,8 @@ if ("$(git remote get-url --push --all origin)" -notmatch '^(https://github\.com
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
 } elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0-rc1^{commit}')`trefs/heads/main") {
 Write-Host "STOP: v0.1.0-rc1 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
+} elseif ("$(gh run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit (git rev-parse 'v0.1.0-rc1^{commit}') --limit 1 --json conclusion --jq '.[].conclusion')" -cne 'success') {
+Write-Host "STOP: CI on main has not said success for the commit of v0.1.0-rc1; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0-rc1"
 } else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
@@ -139,7 +154,7 @@ Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc6` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc7` are used; the next dry run takes the
 next free number in every line above. After a `STOP`, end the wait for a build
 with Ctrl+C: there will be none.
 
@@ -190,16 +205,19 @@ git log --oneline -1              # the commit this will release
 git tag -s v0.1.0 -m "rootwell v0.1.0"
 
 # Pushed only from this repository, and only on the commit GitHub's main is
-# on, asked at this moment: a pushed tag stays for ever. On 22 December 2026 a
-# tag meant for Porch went into another product's repository, because the window
-# was open in its folder. The local main is not asked: a commit made on it by
-# mistake is on no branch of GitHub, and git pull does not say so.
+# on, asked at this moment, once CI has passed it there: a pushed tag stays
+# for ever. On 22 December 2026 a tag meant for Porch went into another
+# product's repository, because the window was open in its folder. The local
+# main is not asked: a commit made on it by mistake is on no branch of GitHub,
+# and git pull does not say so.
 # A tag that is there already means either that this version is released or
 # that something older than you think is about to be: cut the next number.
 if ("$(git remote get-url --push --all origin)" -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
 } elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0^{commit}')`trefs/heads/main") {
 Write-Host "STOP: v0.1.0 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
+} elseif ("$(gh run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit (git rev-parse 'v0.1.0^{commit}') --limit 1 --json conclusion --jq '.[].conclusion')" -cne 'success') {
+Write-Host "STOP: CI on main has not said success for the commit of v0.1.0; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0"
 } else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id

@@ -195,6 +195,11 @@ jobs:
 
           echo "One copy: scripts/build.sh"
 
+      # Two builds that agree say nothing of a setting that lets an unchecked
+      # toolchain in: the bytes are the same until the day one is served.
+      - name: scripts/build.sh takes no Go setting of the machine's
+        run: bash scripts/test-build-settings.sh
+
       - name: docs/verify.md points at that script
         run: |
           set -eu

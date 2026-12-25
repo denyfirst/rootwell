@@ -5,16 +5,17 @@
 #
 #   - it checks the tag with the tag's own check, and runs nothing the
 #     default branch holds, not even a copy of the check that would pass;
-#   - a file changed or added in the checkout, one git ignores included, or
-#     another commit checked out stops it before anything runs, and one added
-#     while it runs stops it before the rebuild;
+#   - a file changed or added in the checkout, one git ignores or was told not
+#     to look at included, or another commit checked out stops it before
+#     anything runs, and one added while it runs stops it before the rebuild;
 #   - the signers are the default branch's, also when the server has a tag
-#     with that branch's name;
+#     with that branch's name, and a tag the check refuses is where it ends;
 #   - a program put into the checkout while it runs is not run;
 #   - a draft is not signed when its record, its list or one of its files is
 #     not the tag's;
 #   - a draft that matches is rebuilt, compared and signed for Rootwell
-#     releases, and the signature verifies;
+#     releases, and the signature verifies; one by a key the tag does not name
+#     is taken away;
 #   - the lines of docs/releasing.md sign in a folder of the tag's own, from a
 #     folder that would be refused, and take the new one away again.
 #
@@ -146,6 +147,7 @@ else
 	stubs="${tmp}/bin"
 fi
 
+key=release # the key it signs with
 run() { # $1 the stand-in's mode, [$2 the draft]; the output goes to ${tmp}/out
 	rm -f "${tmp}/main-ran"
 	status=0
@@ -153,10 +155,10 @@ run() { # $1 the stand-in's mode, [$2 the draft]; the output goes to ${tmp}/out
 		PATH="${stubs}:${PATH}" GH_STUB="$1" GH_DRAFT="${2:-${draft}}" GH_CHECKOUT="${repo}" \
 			GH_MARK="$(cygpath -w "${tmp}")\\planted-ran" \
 			powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/release.ps1)" \
-			-Tag "${tag}" -SigningKey "$(cygpath -w "${tmp}/release")" >"${tmp}/out" 2>&1 || status=$?
+			-Tag "${tag}" -SigningKey "$(cygpath -w "${tmp}/${key}")" >"${tmp}/out" 2>&1 || status=$?
 	else
 		PATH="${stubs}:${PATH}" GH_STUB="$1" GH_DRAFT="${2:-${draft}}" GH_CHECKOUT="${repo}" \
-			pwsh -NoProfile -File scripts/release.ps1 -Tag "${tag}" -SigningKey "${tmp}/release" \
+			pwsh -NoProfile -File scripts/release.ps1 -Tag "${tag}" -SigningKey "${tmp}/${key}" \
 			>"${tmp}/out" 2>&1 || status=$?
 	fi
 	# On one line: PowerShell breaks an error at the window's width, and puts a
@@ -196,6 +198,24 @@ else
 fi
 git checkout -q -- .gitignore
 
+# The tag's own check, changed so that it leaves a mark, and git told not to
+# look at it.
+for unseen in assume-unchanged skip-worktree; do
+	git update-index "--${unseen}" scripts/check-release-tag.sh
+	printf ': >"%s"\n' "${tmp}/changed-ran" >>scripts/check-release-tag.sh
+	[ -z "$(git status --porcelain)" ] || wrong "git status sees the change despite --${unseen}, so this tries nothing"
+	run none
+	if [ "${status}" = 0 ] || ! has 'has changes before anything runs' || ! has 'M scripts/check-release-tag.sh' ||
+		has 'Checking the tag' || [ -e "${tmp}/changed-ran" ]; then
+		wrong "a changed file under git update-index --${unseen} did not stop it before anything ran"
+	else
+		echo "ok    a changed file under git update-index --${unseen} stops it before anything runs"
+	fi
+	rm -f "${tmp}/changed-ran"
+	git update-index "--no-${unseen}" scripts/check-release-tag.sh
+	git checkout -q -- scripts/check-release-tag.sh
+done
+
 for stray in scripts/build.log .github/build.log git.exe; do
 	: >"${stray}"
 	run none
@@ -206,6 +226,15 @@ for stray in scripts/build.log .github/build.log git.exe; do
 	fi
 	rm "${stray}"
 done
+# git cannot answer: a setting it reads for status alone.
+git config status.branch neither
+run none
+if [ "${status}" = 0 ] || ! has 'git status could not read the checkout before anything runs' || has 'Checking the tag'; then
+	wrong 'it went on where git could not say whether anything changed'
+else
+	echo 'ok    where git cannot say whether anything changed, it stops before anything runs'
+fi
+git config --unset status.branch
 mkdir scratch .editor
 : >scratch/notes
 : >.editor/settings
@@ -234,11 +263,25 @@ git checkout -q --detach "${tag}"
 run none
 if [ "${status}" = 0 ] || ! has "is not signed by a key in refs/remotes/origin/main's"; then
 	wrong 'it checked the tag against signers the default branch no longer trusts'
+elif ! has "${tag} is not a tag this script signs for" || has 'Downloading the draft release'; then
+	# The check's own words are not enough: until 25 December 2026 this passed a
+	# release.ps1 that went on after them.
+	wrong 'it went on after the check had refused the tag'
 else
-	echo 'ok    the signers are the ones the default branch has now, whatever tags the server has'
+	echo 'ok    the signers are the ones the default branch has now, whatever tags the server has, and it ends there'
 fi
 git push -q origin :refs/tags/main
 git push -q --force origin "${trusting}:refs/heads/main"
+
+# Without an answer from GitHub, what is here may be a signer who is gone.
+git remote set-url origin "${tmp}/gone.git"
+run none
+if [ "${status}" = 0 ] || ! has 'Could not fetch the default branch' || has "release tag ${tag}: annotated"; then
+	wrong 'it checked the tag without asking who signs now'
+else
+	echo 'ok    where the default branch cannot be fetched, it stops before it checks the tag'
+fi
+git remote set-url origin "${origin}"
 
 run none
 if [ "${status}" = 0 ] || ! has "release tag ${tag}: annotated, named ${tag}" || ! has "No release found for ${tag}"; then
@@ -304,6 +347,16 @@ else
 	sed 's/^buildscript ......../buildscript 00000000/' "${draft}/BUILD" >"${tmp}/other/BUILD"
 	list "${tmp}/other"
 	unsigned 'a draft built by another script' "was not built by ${tag}'s own scripts/build.sh" 'Rebuilding locally'
+
+	key=maintainer
+	run draft
+	key=release
+	if [ "${status}" = 0 ] || ! has '5 identical, 0 different' || ! has 'did not verify against .allowed_signers' ||
+		has 'Signed.' || [ -e "${signature}" ]; then
+		wrong 'a signature by a key the tag does not name was left, or called one'
+	else
+		echo 'ok    a signature by a key the tag does not name is taken away, and nothing is called signed'
+	fi
 
 	run draft
 	if [ "${status}" != 0 ] || ! has '5 identical, 0 different' || ! has 'Signed.' || [ ! -f "${signature}" ]; then
