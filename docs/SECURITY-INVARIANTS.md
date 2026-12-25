@@ -225,7 +225,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122, ADR 0123)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image and
@@ -267,8 +267,14 @@ says not to look at is seen too. It takes no program named
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
 administrator can create one, and a published release cannot change
-(repository settings). The statement in `docs/releasing.md` that pushes a tag
-does so only once CI has passed its commit on `main` itself.
+(repository settings). The statement in `docs/releasing.md` that makes a release's
+tag does so only when everything that runs on `main` by itself is green on that
+commit: CI, known vulnerabilities, the public roots and every fuzz target
+(ADR 0123). The one that pushes a tag does so only once CI has passed its commit on
+`main` itself.
+While one of those checks is red, an issue says which, and nothing of what it
+found. Every page that names the release key names the one of `.allowed_signers`,
+by its letters and by its fingerprint.
 CI refuses a second copy of the build command. That command takes no Go
 setting of the machine it runs on, but those that say where things are kept or
 fetched from: a toolchain it fetches is always checked against the public
@@ -385,7 +391,8 @@ which it runs, `scripts/test-build-settings.sh`,
 `scripts/test-install-on-docker.sh`, `scripts/test-install-settings.sh`,
 `scripts/test-container-config.mjs`, `scripts/test-ssh-rule.sh`,
 `scripts/test-release-tag.sh`, `scripts/test-release-list.sh`,
-`scripts/test-release-script.sh`, `scripts/test-tag-push.sh` and
+`scripts/test-release-script.sh`, `scripts/test-main-checks.sh`,
+`scripts/test-fuzz.sh`, `scripts/test-pins.mjs`, `scripts/test-tag-push.sh` and
 `scripts/check-release-workflows.mjs`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114, ADR 0115)

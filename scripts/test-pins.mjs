@@ -41,11 +41,12 @@ const ask = (changed = {}) => ({
   },
   roots: async () => changed.roots ?? `"PEM"\n${roots(60)}`,
 });
-const look = async (changedFiles, changedAnswers, today = '2026-12-24') => {
+const look = async (changedFiles, changedAnswers, today = '2026-12-24', options = []) => {
   const lines = [];
   const errors = [];
   const code = await run({
-    files: files(changedFiles), ask: ask(changedAnswers), today, print: (one) => lines.push(one), complain: (one) => errors.push(one),
+    files: files(changedFiles), ask: ask(changedAnswers), today, options,
+    print: (one) => lines.push(one), complain: (one) => errors.push(one),
   });
   const table = lines.join('\n');
   const state = (name) => new RegExp(`^\\| ${name} \\|.* \\| ([^|]*) \\| ([^|]*) \\|$`, 'm').exec(table)?.slice(1).join(' / ');
@@ -82,6 +83,22 @@ for (const [answers, name, state] of [
   assert.equal(seen.state(name), state);
   assert.equal(seen.table.match(/\*\*/g).length, 2, 'only that one is behind');
 }
+
+// The nightly look at the public roots, which ends red when they are old and
+// asks about nothing else: what else is behind does not stop a release.
+const nightly = (answers, ...options) => look({}, answers, undefined, ['--roots', ...options]);
+asked.length = 0;
+seen = await nightly({ go: 'go1.28\ntime x\n', 'example.test/a': newer('v1.2.4') });
+assert.equal(seen.code, 0);
+assert.equal(seen.table.split('\n').length, 3);
+assert.equal(seen.state('Public roots'), '60 roots / current');
+assert.deepEqual(asked, []);
+assert.equal((await nightly({ roots: roots(61) })).code, 3);
+assert.equal((await nightly({ roots: roots(59) })).code, 3);
+assert.equal((await nightly({ roots: 'try again later' })).code, 1);
+seen = await nightly({}, '--all');
+assert.equal(seen.code, 1);
+assert.match(seen.errors, /no such option/);
 
 // A hold keeps one version back from one newer version until its day.
 const hold = {

@@ -23,8 +23,8 @@ a new user would; what they ran into is fixed, and on 14 December the
 retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. A dry run on `v0.1.0-rc6`
 followed on 16 December, and one on `v0.1.0-rc7` on 25 December. The files of
 that one upgraded the owner's installation, and showed that the way back failed
-on a real Docker. It is fixed (ADR 0122), and one more dry run is owed before
-the first release.
+on a real Docker. It is fixed (ADR 0122), and a dry run with the fixed scripts,
+on `v0.1.0-rc8`, passed the same day.
 
 The independent review that a release needs (Phase 4) ran from 16 to
 22 December, in three rounds of five AI reviewers and two more readers of the
@@ -38,6 +38,12 @@ release, the session cookie on the name `localhost` (RW-02), is fixed since
 Since 24 December every pinned version is compared with the newest once a week
 (ADR 0117). The first look found the public roots of the images out of date;
 they are Mozilla's own list now (ADR 0118).
+
+Since 25 December a check that is red on `main` opens an issue, and no release is
+tagged while one is (ADR 0123). Fuzzing had been red on 18 nights since September
+and nobody was told. None of them was a fault of Rootwell's: twelve were Go's own
+time limit, four a test that was wrong and is fixed since 5 October, two a network
+that did not answer.
 
 Renewal through ACME and delivery to servers come after the first one.
 
@@ -336,9 +342,10 @@ Renewal through ACME and delivery to servers come after the first one.
   - since 25 December 2026, `release.ps1` also sees a changed file that git
     was told not to look at, `build.sh` takes no Go setting of the machine's
     that says what is built or whether it is checked, and a release tag is
-    pushed only once CI has passed its commit on `main` (ADR 0122). Both
-    scripts changed after `v0.1.0-rc7`, so a dry run is owed before the first
-    release;
+    pushed only once CI has passed its commit on `main` (ADR 0122);
+  - since the same day, no release tag is made while anything that runs on
+    `main` by itself is not green on that commit: CI, known vulnerabilities, the
+    public roots and every fuzz target (ADR 0123);
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;
@@ -372,7 +379,12 @@ Renewal through ACME and delivery to servers come after the first one.
     installer as the review left them: the same 15 files from the workflow, the
     maintainer's rebuild and a build made before the tag; and a signature good
     for `rootwell-release@denyfirst.dev`, but not for `file`, for another
-    product or over a changed list. The draft was deleted; the tag stays.
+    product or over a changed list. The draft was deleted; the tag stays;
+  - one the same day on `v0.1.0-rc8`, because `release.ps1` and `build.sh` had
+    changed (ADR 0122): the same 15 files in all three builds again, and the
+    signature good for Rootwell alone. Its signed `rootwelld` restores without a
+    terminal where the key file is there, as going back needs, and refuses, with
+    nothing made, where it is not. The draft was deleted; the tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if

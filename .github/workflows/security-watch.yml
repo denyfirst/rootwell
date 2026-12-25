@@ -1,13 +1,13 @@
 name: Security watch
 
+# Every night, and on the commit of a release before its tag. What it finds ends
+# red: scripts/main-checks.sh reads how a job ended and no issue, and no release
+# is tagged while one is red (ADR 0123).
+
 on:
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "A release tag to read instead of the latest release"
-        required: false
 
 permissions: {}
 
@@ -42,33 +42,50 @@ jobs:
           "$(go env GOPATH)/bin/govulncheck" ./...
           GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/govulncheck" ./cmd/rootwell-browser
 
+  # The roots say which servers Rootwell believes, and an installed server has
+  # those of its release. A list that is not Mozilla's of today is no list to
+  # release with. Any other version that is only behind stops nothing:
+  # versions.yml.
+  roots:
+    name: The public roots are current
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the default branch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - name: Compare them with Mozilla's
+        run: node scripts/check-pins.mjs --roots
+
   # A release keeps the modules and the Go it was built with. Main moving on
   # fixes nothing on a server that runs it, so the latest published release
-  # is read again every night too (review of 16 December 2026). A dispatch
-  # can name an older one that servers still run.
+  # is read again every night too (review of 16 December 2026). It is always the
+  # latest: how this job ended says whether a check on main is red, and an older
+  # release, named by hand, would answer in its place (ADR 0123).
   release:
     name: Known vulnerabilities in the latest release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-    env:
-      ASKED: ${{ inputs.tag }}
     steps:
       - name: Check out the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -n "${ASKED}" ]; then
-            tag="${ASKED}"
-          else
-            tag="$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases \
-              --limit 1 --json tagName --jq '.[0].tagName // ""')"
-            if [ -z "${tag}" ]; then
-              echo "No release is published yet: there is nothing to read."
-              exit 0
-            fi
+          tag="$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases \
+            --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -z "${tag}" ]; then
+            echo "No release is published yet: there is nothing to read."
+            exit 0
           fi
           # A release's name, before it goes into a refspec or $GITHUB_ENV:
           # its characters first, since grep matches a name with a line break

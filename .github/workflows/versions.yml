@@ -2,6 +2,8 @@ name: Pinned versions
 
 # Once a week, every version this repository pins is compared with the newest
 # one (ADR 0117). What is behind stands in one issue, which closes by itself.
+# The run passes all the same, since being behind stops no release; the public
+# roots do, and security-watch.yml has them every night as well (ADR 0123).
 # Nothing is moved here: this job cannot write to the repository. Known
 # vulnerabilities do not wait for it, security-watch.yml looks every night.
 on:

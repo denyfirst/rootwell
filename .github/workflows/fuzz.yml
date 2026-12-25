@@ -126,26 +126,30 @@ jobs:
           - target: FuzzCertificateCAResponse
             package: ./internal/acmestaging
     steps:
-      - name: Check out the default branch
+      # Fifty-two jobs ask at once, and one is refused now and then: by GitHub on
+      # 11 December 2026, by Go's checksum database on the 15th. What gave no
+      # answer is asked for again, twice, and what is wrong three times is red.
+      - name: Check out the default branch, and fetch Go and the modules
         run: |
           set -eu
+          again() {
+            for pause in 10 30; do
+              if "$@"; then return 0; fi
+              sleep "${pause}"
+            done
+            "$@"
+          }
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          again git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
           # Every Go step uses exactly the toolchain go.mod names, never the runner's.
-          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_ENV"
+          GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod)"
+          export GOTOOLCHAIN
+          echo "GOTOOLCHAIN=${GOTOOLCHAIN}" >> "$GITHUB_ENV"
+          again go mod download
 
+      # Says what go test does not: that inputs were tried, and which failure is
+      # only go's own time limit. A failing input is in the log.
       - name: Fuzz for five minutes
-        run: go test "${{ matrix.package }}" -run=^$ -fuzz="^${{ matrix.target }}$" -fuzztime=5m
-
-      # Keep the failing input readable in the log; no third-party upload action.
-      - name: Show a new failing input
-        if: failure()
-        run: |
-          set -eu
-          git status --porcelain --untracked-files=all | sed -n 's/^?? //p' | grep '/testdata/fuzz/' | while IFS= read -r input; do
-            echo "== ${input}"
-            head -c 65536 "${input}"
-            echo
-          done
+        run: bash scripts/fuzz.sh "${{ matrix.package }}" "${{ matrix.target }}" 300

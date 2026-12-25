@@ -1,0 +1,65 @@
+name: Main checks
+
+# Opens an issue while a check on main is red, and closes it when none is
+# (ADR 0123, from Porch).
+#
+# A pull request is merged on its own green checks. Then main runs them again,
+# and the scheduled workflows run by themselves, and nobody waits for any of
+# it. Fuzzing was red here on 18 nights from September to December 2026, and
+# nobody was told.
+#
+# This looks each time one of them ends. scripts/main-checks.sh reads how all
+# of them stand, so an ending that never arrived here is read with the next.
+# scripts/check-release-workflows.mjs holds the list of names below to the
+# workflows.
+#
+# What runs is main's own two scripts, whatever started the run, and nothing
+# is taken from that run: it is a workflow of its own so that none of the code
+# that reads hostile input runs beside its token.
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Pinned versions
+      - Scheduled fuzzing
+      - Security watch
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: main-checks
+  cancel-in-progress: false
+
+jobs:
+  issue:
+    name: A red check on main has an issue
+    # A fork's branch can be called main too.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD
+
+      - name: Read how the checks on main stand
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/main-checks.sh > "${RUNNER_TEMP}/report"
+
+      - name: Say it in an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/main-checks-issue.sh "${RUNNER_TEMP}/report"

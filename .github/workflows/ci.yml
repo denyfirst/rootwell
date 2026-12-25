@@ -9,10 +9,11 @@ on:
 # Deny by default. Each job receives only read access to repository contents.
 permissions: {}
 
+# A newer push to a pull request ends the run before it. Each commit on main has
+# a group of its own, so no merge ends or replaces the run of another (ADR 0123).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Cancel superseded pull-request runs, never a run on main.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 # This workflow uses no third-party GitHub actions. The runner's git client
 # checks out the exact event SHA, and pinned Go tools are verified through the
@@ -254,6 +255,11 @@ jobs:
           sh scripts/test-release-script.sh
           node scripts/check-release-workflows.mjs
 
+      # What tells the maintainer that a check on main is red, and what makes a
+      # release's tag, against a stand-in for GitHub (ADR 0123).
+      - name: A red check on main has an issue and stops a release tag
+        run: sh scripts/test-main-checks.sh
+
   # The maintainer rebuilds and signs on Windows. A build that came out
   # otherwise there, or a release.ps1 that did not work there, would show on
   # the day of a release (ADR 0116).
@@ -306,6 +312,11 @@ jobs:
       - name: A release tag goes only to its own repository
         shell: bash
         run: sh scripts/test-tag-push.sh
+
+      # The statement before it, which makes the tag.
+      - name: No release tag where a check on main is not green
+        shell: bash
+        run: sh scripts/test-main-checks.sh
 
   build:
     name: Build and test
@@ -524,10 +535,13 @@ jobs:
       - name: Verify every fuzz target is scheduled
         run: |
           set -eu
-          grep -rhoE '^func (Fuzz[A-Za-z0-9_]+)\(' --include='*_test.go' . \
-            | sed -E 's/^func //; s/\($//' | sort -u > /tmp/in-tree
-          grep -oE 'target: (Fuzz[A-Za-z0-9_]+)' .github/workflows/fuzz.yml \
-            | sed -E 's/^target: //' | sort -u > /tmp/in-matrix
+          # Each with its package: go test passes, having tried nothing, where
+          # no target of the package has the name.
+          grep -roE '^func (Fuzz[A-Za-z0-9_]+)\(' --include='*_test.go' . \
+            | sed -E 's#^(.*)/[^/]+:func (.*)\($#\2 \1#' | sort -u > /tmp/in-tree
+          awk '$2 == "target:" { target = $3 } $1 == "package:" { print target, $2 }' \
+            .github/workflows/fuzz.yml | sort -u > /tmp/in-matrix
+          test -s /tmp/in-tree
 
           missing="$(comm -23 /tmp/in-tree /tmp/in-matrix)"
           stale="$(comm -13 /tmp/in-tree /tmp/in-matrix)"
@@ -544,6 +558,11 @@ jobs:
           fi
 
           echo "Every fuzz target is scheduled."
+
+      # The scheduled run goes by this script, so a night is red when a target
+      # finds something or does not run, and for nothing else (ADR 0123).
+      - name: A scheduled target is red for what it should be
+        run: bash scripts/test-fuzz.sh
 
   commit-signatures:
     name: Commit signatures

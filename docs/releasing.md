@@ -17,9 +17,8 @@ Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
 **Nothing has been released.** The install on a clean host (Phase 3e) and the
-review (Phase 4) are done. The first release waits for one more dry run, since
-`release.ps1` and `build.sh` have changed after `v0.1.0-rc7`, and for the
-owner's go-ahead.
+review (Phase 4) are done, and the dry run on `v0.1.0-rc8` passed with the
+scripts as they are. The first release waits for the owner's go-ahead.
 
 ---
 
@@ -83,7 +82,9 @@ exist and exits, because none is queued yet. Wait a few seconds.
 runs there again, on the merge commit, and nobody is waiting for it:
 Keybash's `main` was red for two days in December 2026 while every pull
 request was green. Nothing printed means that it still runs, or never
-started. Anything but `success` is found out and fixed first.
+started. Anything but `success` is found out and fixed first. While anything
+that runs on `main` by itself is red, an issue called "A check on main is not
+green" is open as well (`main-checks.yml`, ADR 0123).
 
 ```powershell
 git checkout main
@@ -154,9 +155,10 @@ Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc7` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc8` are used; the next dry run takes the
 next free number in every line above. After a `STOP`, end the wait for a build
-with Ctrl+C: there will be none.
+with Ctrl+C: there will be none. A dry run's tag waits for CI and not for the
+scheduled checks, which a release's does.
 
 Stop there: do not upload or publish. Tags cannot be deleted or moved, so the
 `-rc1` tag stays for ever; that is the rule working. Delete the draft, without
@@ -187,13 +189,12 @@ git pull
 # check would refuse the tag, and the tag exists for ever.
 Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
 
-# What the scheduled checks say today, not on the day they last ran. Read
-# them; a known vulnerability is a stop, and so is a fuzzing failure. The last
-# one says what is behind: old public roots are a stop, the rest is yours.
+# The scheduled checks, on this commit and not on yesterday's. The statement
+# that makes the tag waits for the first two. The third says which versions are
+# behind, in an issue: that stops nothing, so read it and decide.
 gh workflow run security-watch.yml
 gh workflow run fuzz.yml
 gh workflow run versions.yml
-gh run list --event workflow_dispatch --limit 3
 
 # Nothing may be waiting. Any output here is a stop: Porch has three times
 # cut a release one merge early. The build workflow refuses such a tag as
@@ -202,7 +203,12 @@ gh pr list --state open
 
 git log --oneline -1              # the commit this will release
 
+# No tag while a check on this commit is not green: CI after the merge, known
+# vulnerabilities, the public roots and every fuzz target. It waits for what
+# still runs, about twenty minutes and forty at most, and names what is red.
+if ("$(git -c 'alias.checks=!sh scripts/main-checks.sh' checks HEAD)" -ceq 'green') {
 git tag -s v0.1.0 -m "rootwell v0.1.0"
+} else { Write-Host 'STOP: a check on main is not green, or gave no answer; no tag was made' }
 
 # Pushed only from this repository, and only on the commit GitHub's main is
 # on, asked at this moment, once CI has passed it there: a pushed tag stays
@@ -223,9 +229,17 @@ do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --b
 gh run watch $id
 ```
 
-After a `STOP`, end the wait for a build with Ctrl+C. CI runs the statement that
-pushes the tag from this repository and from others
-(`scripts/test-tag-push.sh`).
+After a `STOP`, end the wait for a build with Ctrl+C. Where no tag was made, the
+push says so and pushes nothing. Find out why the check is red. One that failed
+for a reason outside the code, such as a network, is started again, and the
+statement pasted again: the newest answer counts. A known vulnerability in the
+release before this one stops nothing, since this one is its cure.
+
+CI runs both statements as they are written here: the one that makes the tag
+against a stand-in for GitHub (`scripts/test-main-checks.sh`), the one that
+pushes it from this repository and from others (`scripts/test-tag-push.sh`).
+CodeQL is not asked about again. It is a required check of every pull request,
+and `main` holds the same files after the merge.
 
 Always give `gh run watch` the run's id; without one it opens a menu. The run
 can wait in GitHub's queue for several minutes, with one job listed and no
@@ -390,6 +404,7 @@ release and its tag never change.
 
 | Step | What it establishes |
 |---|---|
+| The look before the tag | Everything that runs on `main` by itself passed on this very commit |
 | Signed tag | Which commit is being released, and by whom |
 | Public build | The binaries and the image correspond to that commit, in a log anyone can read |
 | Gates in the workflow | That commit passes its own tests and carries no known reachable vulnerability |
