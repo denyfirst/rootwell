@@ -51,15 +51,7 @@ func run(args []string) int {
 		return 0
 	}
 	if isOfflineCommand(args) {
-		if handlesSecrets(args) && (!terminal(os.Stdin) || !terminal(os.Stdout)) {
-			fmt.Fprintln(os.Stderr, "this command needs an interactive local terminal; no secret was read or shown")
-			return 2
-		}
-		if err := runOfflineCommand(args, readTerminalSecret, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		return 0
+		return offline(args, terminal(os.Stdin) && terminal(os.Stdout), readTerminalSecret, os.Stdout, os.Stderr)
 	}
 	if (len(args) == 3 || len(args) == 4 && args[3] == "--no-setup-code") && args[0] == "init" {
 		if !terminal(os.Stdin) || !terminal(os.Stdout) {

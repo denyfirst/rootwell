@@ -196,8 +196,8 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 	}
 	var key []byte
 	writeKey := false
-	// #nosec G703 -- keyFile is a local operator CLI path.
-	if _, err := os.Lstat(keyFile); err == nil {
+	if keyFileThere(keyFile) {
+		var err error
 		if key, err = vault.ReadKeyFile(keyFile); err != nil {
 			return errors.New("the instance key file could not be read; it must be a private 0600 file of this user")
 		}
