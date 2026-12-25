@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -179,6 +180,23 @@ func TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens(t *te
 	}
 	if got, err := readRecord(t, empty, key, id); err != nil || got != "still here" {
 		t.Fatalf("restored: %q %v", got, err)
+	}
+	// So too without a terminal, as install.sh --back runs it: there is nothing
+	// to ask. Without the key file there is, so it makes nothing.
+	byScript := filepath.Join(t.TempDir(), "by-script")
+	var out, errs bytes.Buffer
+	if code := offline([]string{"restore", backup, byScript, keyFile}, false, ceremonySecrets(t), &out, &errs); code != 0 || errs.Len() != 0 || !strings.Contains(out.String(), "Backup restored into ") {
+		t.Fatalf("restore without a terminal: %d %q %q", code, out.String(), errs.String())
+	}
+	if got, err := readRecord(t, byScript, key, id); err != nil || got != "still here" {
+		t.Fatalf("restored without a terminal: %q %v", got, err)
+	}
+	unmade := filepath.Join(t.TempDir(), "unmade")
+	if code := offline([]string{"restore", backup, unmade, keyFile + ".gone"}, false, ceremonySecrets(t), &out, &errs); code != 2 {
+		t.Fatalf("restore without a terminal or a key file: %d %q", code, errs.String())
+	}
+	if _, err := os.Lstat(unmade); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore without a terminal or a key file made the directory: %v", err)
 	}
 	// No key file: the recovery code restores the vault and the key file.
 	again := filepath.Join(t.TempDir(), "again")

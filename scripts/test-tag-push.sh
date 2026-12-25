@@ -3,8 +3,9 @@
 # run's and the release's, as they are written there (ADR 0116). A pushed tag
 # stays for ever, so each pushes only from a checkout of this repository, by
 # every address a push goes to, and only a tag on the commit GitHub's main is
-# on at that moment, whatever the local main holds. Anywhere else, and where
-# GitHub does not answer, it says STOP and pushes nothing.
+# on at that moment, whatever the local main holds, and only where CI passed
+# that commit on main (ADR 0122). Anywhere else, and where GitHub does not
+# answer, it says STOP and pushes nothing.
 #
 #   sh scripts/test-tag-push.sh
 #
@@ -41,6 +42,20 @@ exec git "${program#git-}" "${HUB}/${path#/}"
 EOF
 export HUB="${at}/hub" GIT_SSH_VARIANT=simple GIT_SSH_COMMAND="sh '${at}/ssh.sh'"
 
+# What gh answers: how CI ended, as the file ci has it, for the one question
+# that is right to ask of the commit in it.
+cat >"${tmp}/gh.sh" <<'EOF'
+read -r commit ended <"${HUB}/../ci" || true
+[ "$*" = "run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit ${commit} --limit 1 --json conclusion --jq .[].conclusion" ] || exit 0
+[ -z "${ended}" ] || printf '%s\n' "${ended}"
+EOF
+mkdir "${tmp}/bin"
+# sh would take the brackets of --jq for a pattern of file names, and crashes on
+# them; noglob says that they are none.
+printf '@set MSYS=noglob\r\n@"%s" "%s" %%*\r\n@exit /b %%ERRORLEVEL%%\r\n' "$(cygpath -w "$(command -v sh)")" "${at}/gh.sh" >"${tmp}/bin/gh.cmd"
+PATH="${tmp}/bin:${PATH}"
+ci() { printf '%s %s\n' "$(git rev-parse "$1")" "$2" >"${tmp}/ci"; } # commit $1 ended with $2 on main
+
 # Each statement, whole, from its first line to its last.
 tr -d '\r' <"${here}/docs/releasing.md" |
 	awk -v out="${tmp}/push" '/^if \("\$\(git remote get-url/ { on = 1; n++ } on { print >(out n) } /^} else { git push/ { on = 0 }'
@@ -66,6 +81,7 @@ git commit -q --allow-empty -m 'the release'
 git tag -a -m earlier earlier
 git remote add origin "${ours}"
 git push -q origin main
+ci HEAD success
 
 failed=0
 try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
@@ -84,11 +100,20 @@ try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
 }
 elsewhere="this is not rootwell's repository"
 another="is not on the commit GitHub's main is on"
+red='CI on main has not said success for the commit of'
 
 git tag -a -m dry "${dry}"
 git tag -a -m release "${release}"
 try push1 "${dry}" 'the dry run pushes its tag from this repository'
 try push2 "${release}" 'the release pushes its tag from this repository'
+for ended in failure cancelled '' 'success failure'; do
+	ci HEAD "${ended}"
+	try push2 "${release}" "no release tag is pushed where CI on main says ${ended:-nothing}" "${red} ${release}"
+done
+try push1 "${dry}" 'nor a dry run'"'"'s' "${red} ${dry}"
+ci HEAD^{tree} success
+try push2 "${release}" 'nor where it passed another commit' "${red} ${release}"
+ci HEAD success
 git remote set-url origin ssh://git@github.com/denyfirst/rootwell
 try push2 "${release}" 'and by the other way to write its address'
 git remote set-url origin https://github.com/denyfirst/rootwell.git
@@ -138,4 +163,4 @@ try push1 "${dry}" 'nor is a dry run'"'"'s' "${dry} ${another}"
 	echo 'tag push: it did something wrong' >&2
 	exit 1
 }
-echo "A release tag goes only to its own repository, on the commit GitHub's main is on."
+echo "A release tag goes only to its own repository, on the commit GitHub's main is on, once CI passed it there."

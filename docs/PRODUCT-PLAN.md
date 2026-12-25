@@ -391,8 +391,12 @@ passed on 14 December, and its three small findings are fixed.
 person has audited Rootwell. RW-02 from the review of 22 November is fixed
 since 24 December (ADR 0119).
 
-**Next:** a dry run of the release with the installer and the signing script
-as they are now; then the first release, with the owner's go-ahead.
+The dry run on `v0.1.0-rc7` passed on 25 December. Its files, on the owner's test
+machine, showed that `install.sh --back` failed on a real Docker; that is fixed,
+with four gaps in the release path (ADR 0122).
+
+**Next:** one more dry run, since the signing and build scripts changed with it;
+then the first release, with the owner's go-ahead.
 
 **Later:**
 - roles and invites;

@@ -163,10 +163,27 @@ try {
     # folder whose name begins with a dot, and nothing else reads one but
     # .github. build.sh makes the two engine files again and drops the ones
     # that lie there.
+    #
+    # Asked with an index made for the question, out of the commit. The
+    # checkout's own index can say that a file is not to be looked at
+    # (git update-index --assume-unchanged, --skip-worktree): git status then
+    # said nothing of a changed check-release-tag.sh, and this script ran it
+    # (found by Keybash, 25 December 2026). In a new index git has read no file
+    # yet, so it reads every one.
     $ignoredAndUnread = '^!! (dist|dist-local|bin|scratch|tmp|local|\.(?!github/)[A-Za-z0-9_-]+)/|^!! web/workbench/(rootwell\.wasm|wasm_exec\.js)$'
     function Assert-TagCheckout([string]$when) {
-        $changes = @(git status --porcelain --untracked-files=all --ignored=matching)
-        if ($LASTEXITCODE -ne 0) { throw "git status could not read the checkout $($when). Nothing was signed." }
+        $index = Join-Path ([System.IO.Path]::GetTempPath()) "denyfirst-index-$([System.IO.Path]::GetRandomFileName())"
+        $env:GIT_INDEX_FILE = $index
+        try {
+            git read-tree HEAD
+            if ($LASTEXITCODE -ne 0) { throw "git could not list the files of $Tag $($when). Nothing was signed." }
+            $changes = @(git -c core.fsmonitor=false status --porcelain --untracked-files=all --ignored=matching)
+            if ($LASTEXITCODE -ne 0) { throw "git status could not read the checkout $($when). Nothing was signed." }
+        }
+        finally {
+            Remove-Item Env:GIT_INDEX_FILE
+            Remove-Item -Force $index -ErrorAction SilentlyContinue
+        }
         $changes = @($changes | Where-Object { $_ -cnotmatch $ignoredAndUnread })
         if ($changes.Count -gt 0) {
             throw "The checkout of $Tag has changes $($when):`n  $($changes -join "`n  ")`nThe checks and the build this script runs are read from it, so it has to hold the tag and nothing else. A line with !! is a file git ignores and the build may not: move it or delete it. Nothing was signed."

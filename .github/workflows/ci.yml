@@ -117,6 +117,23 @@ jobs:
             | node scripts/check-container-config.mjs
           echo "deploy/docker-compose.yml keeps the boundary"
 
+      # What a person does, with the files a release holds and nothing in their
+      # place (ADR 0122). Docker's newer image store loads an image file, and
+      # the runner may have the older one. Changing it hides every image the
+      # steps above made, so this is the last step.
+      - name: install.sh installs, upgrades and goes back on a real Docker
+        run: |
+          set -eu
+          for n in 1 2; do bash scripts/build.sh "v0.0.0-rc${n}" "${RUNNER_TEMP}/rc${n}" >/dev/null; done
+          newer() { docker info --format '{{json .DriverStatus}}' | grep -qF '"io.containerd.snapshotter.v1"'; }
+          if ! newer; then
+            settings="$(cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+            jq '.features["containerd-snapshotter"] = true' <<< "${settings}" | sudo tee /etc/docker/daemon.json
+            sudo systemctl restart docker
+            newer
+          fi
+          sudo env ROOTWELL_INSTALL_DRILL=1 sh scripts/test-install-on-docker.sh "${RUNNER_TEMP}/rc1" "${RUNNER_TEMP}/rc2"
+
   # A release is only reproducible if there is one build command to reproduce
   # (ADR 0094, from Porch, where a second copy in a document drifted and made
   # every honest release look tampered with). scripts/build.sh is that copy;
@@ -177,6 +194,11 @@ jobs:
           fi
 
           echo "One copy: scripts/build.sh"
+
+      # Two builds that agree say nothing of a setting that lets an unchecked
+      # toolchain in: the bytes are the same until the day one is served.
+      - name: scripts/build.sh takes no Go setting of the machine's
+        run: bash scripts/test-build-settings.sh
 
       - name: docs/verify.md points at that script
         run: |

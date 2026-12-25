@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +23,34 @@ func TestOfflineCommandClassificationAndNoSecretArgv(t *testing.T) {
 			t.Fatalf("%q classified as an offline command", command)
 		}
 	}
-	for command, secret := range map[string]bool{"key-restore": true, "setup-code": true, "key-export": true, "key-rotate": true, "restore": true, "serving-names": false} {
-		if handlesSecrets([]string{command}) != secret {
-			t.Fatalf("%q handles secrets: %v", command, !secret)
+	// Whether the key file is there or not makes a difference to restore alone:
+	// without it, restore asks for the recovery code.
+	there := filepath.Join(t.TempDir(), "instance.key")
+	if err := os.WriteFile(there, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := there + ".gone"
+	for command, secret := range map[string][2]bool{
+		"key-restore": {true, true}, "setup-code": {true, true}, "key-export": {true, true}, "key-rotate": {true, true},
+		"restore": {false, true}, "serving-names": {false, false},
+	} {
+		for i, key := range []string{there, missing} {
+			if handlesSecrets([]string{command, "a", "b", key}) != secret[i] {
+				t.Fatalf("%q handles secrets, with the key file %q: %v", command, key, !secret[i])
+			}
+		}
+	}
+	for _, args := range [][]string{{"restore"}, {"restore", "a", there}, {"restore", "a", "b", there, there}} {
+		if !handlesSecrets(args) {
+			t.Fatalf("%q runs without a terminal", args)
+		}
+	}
+	// Without a terminal nothing is read or printed.
+	for _, args := range [][]string{{"key-restore", "a", missing}, {"setup-code", "a", there}, {"key-export", "a", there}, {"key-rotate", "a", there}, {"restore", "a", "b", missing}} {
+		var out, errs bytes.Buffer
+		asked := func(string) (string, error) { t.Errorf("%q asked for a secret", args); return "", errors.New("asked") }
+		if code := offline(args, false, asked, &out, &errs); code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), "needs an interactive local terminal") {
+			t.Fatalf("%q without a terminal: %d %q %q", args, code, out.String(), errs.String())
 		}
 	}
 	if isOfflineCommand(nil) {

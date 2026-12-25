@@ -10,8 +10,8 @@
 //     nobody thought of its name (re-review of 22 December 2026);
 //   - release.ps1 reads no file of the default branch, fetches that branch by
 //     its full name, checks the tag with the checkout's own check, and asks
-//     git for changed, added and ignored files before anything runs and again
-//     before the rebuild;
+//     git for changed, added and ignored files, with an index of its own
+//     (ADR 0122), before anything runs and again before the rebuild;
 //   - every workflow that matches a tag line by line first refuses any
 //     character a tag does not hold, so a line break cannot pass on its
 //     first line;
@@ -178,8 +178,8 @@ if (/origin\/main:/.test(ps)) problems.push('release.ps1 reads a file of the def
 if (!ps.includes('& $bash.Source scripts/check-release-tag.sh $Tag refs/remotes/origin/main')) {
   problems.push("release.ps1 does not check the tag with the checkout's own check");
 }
-if (!ps.includes('git status --porcelain --untracked-files=all --ignored=matching')) {
-  problems.push('release.ps1 does not ask git for added and ignored files');
+if (!/^\s*\$env:GIT_INDEX_FILE = \$index\n\s*try \{\n\s*git read-tree HEAD\n[^\n]*\n\s*\$changes = @\(git -c core\.fsmonitor=false status --porcelain --untracked-files=all --ignored=matching\)$/m.test(ps)) {
+  problems.push('release.ps1 does not ask git, with an index made for the question, for changed, added and ignored files');
 }
 if (!ps.includes("git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'")) {
   problems.push('release.ps1 does not fetch the default branch by its full name');

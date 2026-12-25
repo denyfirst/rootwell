@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -10,8 +11,21 @@ import (
 
 type secretReader func(prompt string) (string, error)
 
-// isOfflineCommand names the commands that run with the service stopped, at a
-// local terminal: each reads or prints a secret.
+// offline runs one of the commands below and gives its exit code. One that
+// reads or prints a secret starts only at a terminal.
+func offline(args []string, atTerminal bool, read secretReader, out, errs io.Writer) int {
+	if handlesSecrets(args) && !atTerminal {
+		_, _ = fmt.Fprintln(errs, "this command needs an interactive local terminal; no secret was read or shown")
+		return 2
+	}
+	if err := runOfflineCommand(args, read, out); err != nil {
+		_, _ = fmt.Fprintln(errs, err)
+		return 1
+	}
+	return 0
+}
+
+// isOfflineCommand names the commands that run with the service stopped.
 func isOfflineCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
@@ -27,15 +41,27 @@ func isOfflineCommand(args []string) bool {
 // handlesSecrets names the offline commands that read or print a secret: they
 // run only at an interactive terminal, so nothing lands in a pipe or a log.
 // serving-names prints only a public fingerprint, and may run from a script.
+// So may restore where the key file is there: it asks for the recovery code
+// only without one, and install.sh --back runs it with nothing to type
+// (ADR 0122).
 func handlesSecrets(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
 	switch args[0] {
-	case "key-restore", "setup-code", "key-export", "key-rotate", "restore":
+	case "key-restore", "setup-code", "key-export", "key-rotate":
 		return true
+	case "restore":
+		return len(args) != 4 || !keyFileThere(args[3])
 	}
 	return false
+}
+
+// keyFileThere is what restore goes by: anything at that path, and it reads
+// the key there and asks for no code.
+func keyFileThere(path string) bool {
+	_, err := os.Lstat(path) // #nosec G703 -- a local operator CLI path, never an HTTP input.
+	return err == nil
 }
 
 // readTerminalSecret never accepts a recovery code through argv, environment,

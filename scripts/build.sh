@@ -33,7 +33,12 @@ export GOWORK=off
 # names, also where the Go on PATH is a newer one.
 export GOENV=off GOFLAGS='' GOEXPERIMENT='' GOFIPS140=off
 export GOAMD64=v1 GOARM64=v8.0 GOWASM=''
-unset GOOS GOARCH
+unset GOOS GOARCH GOROOT GODEBUG GO111MODULE GOCACHEPROG
+# What arrives is checked, whatever mirror GOPROXY names: go.sum holds the
+# modules' hashes, and the public checksum database the toolchain's. These
+# settings switch that database off, for everything or for some of it
+# (ADR 0122).
+export GOSUMDB=sum.golang.org GONOSUMDB='' GOPRIVATE='' GONOPROXY='' GOINSECURE=''
 GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod | tr -d '\r')"
 export GOTOOLCHAIN
 
