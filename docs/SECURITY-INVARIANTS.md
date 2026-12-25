@@ -225,15 +225,15 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
-offline tools for five platforms, `rootwelld` for two, the container image
-and the compose file that names the image by its digest. It runs on a
-GitHub runner from the signed tag, which cannot sign; the maintainer rebuilds
-on their own machine, signs `SHA256SUMS` only if every byte matches, and
-`reproduce.yml` rebuilds once more after publication and checks the
-signature against `.allowed_signers`. The signing key is never in GitHub.
+offline tools for five platforms, `rootwelld` for two, the container image and
+the compose file that names the image by its digest. It runs on a GitHub
+runner from the signed tag, which cannot sign; the maintainer rebuilds on
+their own machine, signs `SHA256SUMS` only if every byte matches, and
+`reproduce.yml` rebuilds once more after publication and checks the signature
+against `.allowed_signers`. The signing key is never in GitHub.
 
 Nothing is built, signed or called reproduced for a tag that
 `scripts/check-release-tag.sh` refuses: its name is `vX.Y.Z` or
@@ -260,13 +260,19 @@ workflow writes, in printable characters.
 `release.ps1` runs it on the draft before it prints or reads any of it, and
 `reproduce.yml` on the published release. `release.ps1` needs the tag checked
 out with nothing changed or added, ignored files the build could read
-included, and asks git again before the rebuild. It takes no program named
+included, and asks git again before the rebuild. It asks with an index made
+from the commit for that question, so a changed file the checkout's own index
+says not to look at is seen too. It takes no program named
 `git` or `ssh-keygen` from the checkout and the build script only from the
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
 administrator can create one, and a published release cannot change
-(repository settings).
-CI refuses a second copy of the build command. The browser engine and its
+(repository settings). The statement in `docs/releasing.md` that pushes a tag
+does so only once CI has passed its commit on `main` itself.
+CI refuses a second copy of the build command. That command takes no Go
+setting of the machine it runs on, but those that say where things are kept or
+fetched from: a toolchain it fetches is always checked against the public
+checksum database. The browser engine and its
 runtime are always built, never taken from the checkout, so files a
 development build left there change nothing.
 
@@ -371,15 +377,16 @@ Guarded by `TestTheSameFilesMakeTheSameImage`, `TestTheImageRecordsNoTime`,
 `TestTheImageIsPushedByDigestAndReadBackExactly`,
 `TestARegistryServingOtherBytesFailsTheCheck`,
 `TestTheCredentialsGoNowhereButTheRegistry`,
-`TestAPushWithoutCredentialsIsRefused`,
-`TestRootwelldSaysWhichReleaseItIs`, `TestWorkbenchHasNoNetworkOrProcessImports`,
-`scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`, which
-it runs, `scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
-`scripts/test-install-settings.sh`, `scripts/test-container-config.mjs`,
-`scripts/test-ssh-rule.sh`,
-`scripts/test-release-tag.sh`,
-`scripts/test-release-list.sh`, `scripts/test-release-script.sh`
-and `scripts/check-release-workflows.mjs`.
+`TestAPushWithoutCredentialsIsRefused`, `TestRootwelldSaysWhichReleaseItIs`,
+`TestWorkbenchHasNoNetworkOrProcessImports`,
+`scripts/test-reproducible-build.sh` and `scripts/install-lines-test.sh`,
+which it runs, `scripts/test-build-settings.sh`,
+`scripts/test-install-versions.sh`, `scripts/test-install-script.sh`,
+`scripts/test-install-on-docker.sh`, `scripts/test-install-settings.sh`,
+`scripts/test-container-config.mjs`, `scripts/test-ssh-rule.sh`,
+`scripts/test-release-tag.sh`, `scripts/test-release-list.sh`,
+`scripts/test-release-script.sh`, `scripts/test-tag-push.sh` and
+`scripts/check-release-workflows.mjs`.
 
 ## C118 — A watched website is checked every six hours exactly as a person's check, and each change is told once, in Rootwell's own words (ADR 0093, ADR 0100, ADR 0114, ADR 0115)
 
@@ -1792,11 +1799,13 @@ now comes from the Installation page, and `rootwelld restore` puts it back
 
 ## C44 — Offline Linux ceremonies never take secrets from argv or a live daemon
 
-`rootwelld init`, `setup-code`, `key-restore`, `key-export`, `key-rotate` and
-`restore` need an interactive local terminal for both input and output;
-without one they read and print nothing. `key-restore`, and `restore` when
-the key file is missing, read the instance key's recovery code without echo,
-never from argv, the environment, a pipe or a file; `key-export` and
+`rootwelld init`, `setup-code`, `key-restore`, `key-export` and `key-rotate`,
+and `restore` when the key file is missing, need an interactive local terminal
+for both input and output; without one they read, print and make nothing.
+`key-restore`, and `restore` without the key file, read the instance key's
+recovery code without echo, never from argv, the environment, a pipe or a
+file; with the key file there, `restore` asks for nothing and runs without a
+terminal too, as `install.sh --back` runs it (ADR 0122). `key-export` and
 `key-rotate` print a recovery code there (C114). Their argv holds only paths
 and, for `setup-code`, an account name, which is not secret. While
 `rootwelld serve` holds the vault, `setup-code`, `key-restore`, `key-export`

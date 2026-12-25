@@ -38,19 +38,24 @@ Cloudflare test, or an independent audit.
 
 [`STATUS.md`](STATUS.md) records each one. In short:
 
-- **Six dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
-  `v0.1.0-rc6`, which are not releases. Each time the workflow built the
+- **Seven dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
+  `v0.1.0-rc7`, which are not releases. Each time the workflow built the
   files and pushed the image, which read back anonymously from `ghcr.io` by
   its digest; the maintainer's rebuild on Windows made the same files, and
   only then was `SHA256SUMS` signed. The draft was deleted; the tag stays.
-  The last one, `v0.1.0-rc6`, ran under the release checks the review of
-  16 December added.
+  `v0.1.0-rc6` was the first under the release checks the review of
+  16 December added, and `v0.1.0-rc7` the first with the signing script and
+  the installer as that review left them.
 - **Install, upgrade, going back and removal**, on a new Ubuntu machine on
   30 November 2026, from release builds signed with a throwaway key: the
   upgrade kept everything, going back restored the copy it made, Rootwell
   came back after a reboot, and removal left the machine clean. On the same
   machine, the install lines with the real release key then started
   `v0.1.0-rc1`, then `v0.1.0-rc2`, from the dry runs' signed files.
+- **An upgrade from `v0.1.0-rc5` to `v0.1.0-rc7`** on the owner's test machine
+  on 25 December, also cut half way, and left waiting for an image. All of it
+  held. Going back did not work, and is fixed; CI now installs, upgrades and
+  goes back on a real Docker with every change (ADR 0122).
 - **The owner's own tests**, from zero on a clean machine, on `v0.1.0-rc2`
   to `v0.1.0-rc5`, using the pages as a new user would.
 

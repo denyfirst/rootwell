@@ -21,7 +21,10 @@ went back and removed it ([`install.md`](install.md)). From then on the owner
 installed each release candidate from zero on a clean machine and used it as
 a new user would; what they ran into is fixed, and on 14 December the
 retests of `v0.1.0-rc4` and `v0.1.0-rc5` passed. A dry run on `v0.1.0-rc6`
-followed on 16 December.
+followed on 16 December, and one on `v0.1.0-rc7` on 25 December. The files of
+that one upgraded the owner's installation, and showed that the way back failed
+on a real Docker. It is fixed (ADR 0122), and one more dry run is owed before
+the first release.
 
 The independent review that a release needs (Phase 4) ran from 16 to
 22 December, in three rounds of five AI reviewers and two more readers of the
@@ -329,8 +332,13 @@ Renewal through ACME and delivery to servers come after the first one.
     tag's own files, from a checkout with nothing changed or added; the
     workflows check the tag in a job of its own that holds no token; and the
     publish block publishes a draft only while it is still exactly what was
-    signed (ADR 0108). `release.ps1` changed, so a dry run is owed before
-    the first release;
+    signed (ADR 0108);
+  - since 25 December 2026, `release.ps1` also sees a changed file that git
+    was told not to look at, `build.sh` takes no Go setting of the machine's
+    that says what is built or whether it is checked, and a release tag is
+    pushed only once CI has passed its commit on `main` (ADR 0122). Both
+    scripts changed after `v0.1.0-rc7`, so a dry run is owed before the first
+    release;
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;
@@ -359,7 +367,12 @@ Renewal through ACME and delivery to servers come after the first one.
     of the tag push shows the creation rule refusing it and only the
     administrator's bypass letting it through, while the rule against
     moving or deleting a tag needed no bypass. The draft was deleted; the
-    tag stays.
+    tag stays;
+  - one on 25 December on `v0.1.0-rc7`, with the signing script and the
+    installer as the review left them: the same 15 files from the workflow, the
+    maintainer's rebuild and a build made before the tag; and a signature good
+    for `rootwell-release@denyfirst.dev`, but not for `file`, for another
+    product or over a changed list. The draft was deleted; the tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -420,8 +433,17 @@ Renewal through ACME and delivery to servers come after the first one.
     `/etc/rootwell/last-step` says what was begun, so a run stopped anywhere
     is finished by the same line, and a line that would do something else is
     refused. Its test kills it before every step of a first install, of an
-    upgrade and of going back (ADR 0115). Not yet done with a real Docker:
-    that is part of the next dry run.
+    upgrade and of going back (ADR 0115).
+  - On 25 December the signed files of `v0.1.0-rc7` were tried on the owner's
+    installation of `v0.1.0-rc5`. The guide's lines upgraded it in 8 seconds;
+    an upgrade whose connection was cut half way was finished by the same
+    line; one that waited for an image without a network was ended by the line
+    `install.sh` gives, and then finished. Each time the account, the
+    certificates and the certificate authority were the same. Then
+    `v0.1.0-rc5` was put back from a copy and upgraded once more, and is left
+    so. Going back failed: `restore` asked for a terminal it did not need.
+    Since then it asks for one only to type the recovery code, and CI
+    installs, upgrades and goes back on a real Docker (ADR 0122).
   - With each dry run's signed files, on the same machine: the install
     lines as they are, with the real release key, only the download
     address pointed at the files, verified the signature, pulled the image
@@ -467,7 +489,8 @@ Renewal through ACME and delivery to servers come after the first one.
   - a container volume drill: seed, reopen, serve over HTTPS, refusals and
     restart; the release image's roots; both compose files held to a list
     of every setting they may have; `install.sh` against a stand-in Docker,
-    and its reading of the settings against Docker Compose itself.
+    and on a real one with a release's own files, and its reading of the
+    settings against Docker Compose itself.
 - Every week, govulncheck reads main and, once there is one, the latest
   published release, for Linux and for the pages' WebAssembly engine. A
   release build reads the tagged source for both too.
