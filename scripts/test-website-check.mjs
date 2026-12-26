@@ -245,6 +245,7 @@ for (const [session, expected] of [
   [() => answer(200, { stage: "ready", fresh: true }), "The check was stopped. Try again."],
   [() => answer(200, { stage: "code" }), "Your session has ended. Sign in again."],
   [() => answer(503, "busy"), "Your session has ended. Sign in again."],
+  [() => answer(401, { stage: "ready" }), "Your session has ended. Sign in again."],
   [() => answer(200, "{not json"), "Your session has ended. Sign in again."],
   [() => { throw new Error("offline"); }, "Your session has ended. Sign in again."],
 ]) {

@@ -16,6 +16,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -293,6 +294,8 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 		}
 		return sent
 	}
+	// With its own bytes and the message's around it, 44 short of 262,144.
+	largest := 262100 - len(certificate.Certificate[0]) - (len(extra(99, 200<<10)) - 200<<10) - 16
 	for _, tc := range []struct {
 		name string
 		sent [][]byte
@@ -305,7 +308,7 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 		{"two too large together", chain(2, 65<<10), ErrTooMany},
 		// Past 256 KiB crypto/tls refuses them by itself, and just below it
 		// Rootwell has read all it reads from one connection.
-		{"a hair under what Go takes", [][]byte{certificate.Certificate[0], extra(99, 261<<10)}, ErrTooMany},
+		{"a hair under what Go takes", [][]byte{certificate.Certificate[0], extra(99, largest)}, ErrTooMany},
 		{"more than Go takes", chain(5, 60<<10), ErrTooMany},
 		{"one that cannot be read", [][]byte{certificate.Certificate[0], []byte("no certificate")}, ErrUnreadable},
 		{"one with a larger key than Go takes", [][]byte{certificate.Certificate[0], largeKey(t)}, ErrUnreadable},
@@ -341,18 +344,25 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 func TestWhatIsKnownOutlastsTheTimeOfTheCheck(t *testing.T) {
 	_, roots := rsaFixture(t)
 	for _, tc := range []struct {
-		name         string
-		way, closing time.Duration
-		dials        int
+		name    string
+		ways    []time.Duration // how long each connection takes to be there
+		closing time.Duration   // and how long the server then waits to hang up
+		dials   int
 	}{
-		{"the question runs out of time", 250 * time.Millisecond, 4800 * time.Millisecond, 3},
-		{"the second greeting runs out of time", 2900 * time.Millisecond, time.Hour, 2},
+		{"the question's answer runs out of time", []time.Duration{250 * time.Millisecond, 250 * time.Millisecond, 250 * time.Millisecond}, 4800 * time.Millisecond, 3},
+		{"the question runs out of time", []time.Duration{time.Second, time.Second, time.Minute}, time.Second, 3},
+		{"the second greeting runs out of time, after silence", []time.Duration{time.Second, time.Minute}, time.Hour, 2},
+		{"the second greeting runs out of time, after a hang-up", []time.Duration{time.Second, time.Minute}, time.Second, 2},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			dials, began := 0, time.Now()
 			_, err := probeAt(t, roots, func(ctx context.Context, _, _ string) (net.Conn, error) {
 				dials++
-				time.Sleep(tc.way)
+				select {
+				case <-time.After(tc.ways[dials-1]):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
 				ours, theirs := net.Pipe()
 				go func() { _, _ = io.Copy(io.Discard, theirs) }()
 				go func() { time.Sleep(tc.closing); _ = theirs.Close() }()
@@ -364,6 +374,19 @@ func TestWhatIsKnownOutlastsTheTimeOfTheCheck(t *testing.T) {
 			}
 			time.Sleep(2 * time.Hour) // the pipes close
 		})
+	}
+	// Nor is it lost when the question gets no connection, and no other address
+	// is asked for that.
+	var dialed []string
+	refuses := newServer(t, alertAlways(40))
+	_, err := probeAt(t, roots, func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dialed = append(dialed, address); len(dialed) == 2 {
+			return nil, syscall.ECONNREFUSED
+		}
+		return refuses.dial(ctx, network, address)
+	}, "10.0.0.5", "fd00::5")
+	if !errors.Is(err, ErrHandshake) || !slices.Equal(dialed, []string{"10.0.0.5:443", "10.0.0.5:443"}) {
+		t.Errorf("a question that was refused: %v, dialed %v", err, dialed)
 	}
 	// Where nothing answers at all, the check ends with its time.
 	synctest.Test(t, func(t *testing.T) {

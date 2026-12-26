@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/denyfirst/rootwell/internal/accountstore"
 )
 
 // otherPageKey is the page key of someone else's browser or program.
@@ -351,5 +353,60 @@ func TestNoCookieMakesOrUnmakesAKnownBrowser(t *testing.T) {
 				t.Fatalf("the owner's code: %d", w.Code)
 			}
 		})
+	}
+}
+
+// Each way to sign in completely makes the browser a known one: a phone code, a
+// passkey and a setup. A password alone does not. What the account keeps is no
+// digest a session is compared with.
+func TestEveryCompleteSignInMakesAKnownBrowser(t *testing.T) {
+	const origin = "https://" + localHost
+	e := newTestEnv(t).withAccount(t)
+	known := func(key string) bool {
+		t.Helper()
+		r := httptest.NewRequest("GET", origin+"/api/session", nil)
+		r.Header.Set(pageKeyHeader, key)
+		page, ok := pageKey(r)
+		if !ok {
+			t.Fatal("no page key")
+		}
+		if e.g.accounts.KnownDevice(testName, page) {
+			t.Fatal("the account keeps the digest its sessions are compared with")
+		}
+		return e.g.accounts.KnownDevice(testName, deviceMark(page))
+	}
+	c := e.passwordStep(t, testPassword)
+	if known(testPageKey) {
+		t.Fatal("a password alone made the browser known")
+	}
+	w := call(e.g, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, c)
+	if w.Code != http.StatusNoContent || !known(testPageKey) || known(otherPageKey) {
+		t.Fatalf("after a phone code: %d", w.Code)
+	}
+	p, ready := newSoftPasskey(t), sessionCookie(t, w)
+	o := options(t, e.g, "/api/passkeys/options", ready)
+	if w = call(e.g, "POST", "/api/passkeys", asJSON(p.register("localhost", origin, o["challenge"].(string))), ready); w.Code != http.StatusCreated {
+		t.Fatalf("add a passkey: %d", w.Code)
+	}
+	e.clock.add(accountstore.DeviceLife)
+	if known(testPageKey) {
+		t.Fatal("a browser is known after thirty days")
+	}
+	c = e.passwordStep(t, testPassword)
+	o = options(t, e.g, "/api/passkey/options", c)
+	if w = call(e.g, "POST", "/api/passkey", asJSON(p.assert("localhost", origin, o["challenge"].(string))), c); w.Code != http.StatusNoContent || !known(testPageKey) {
+		t.Fatalf("after a passkey: %d", w.Code)
+	}
+	e.clock.add(accountstore.DeviceLife)
+	code, _, err := e.g.accounts.NewSetupCode(testName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, seed := startSetup(t, e.g, "127.0.0.1:5", code, nextTestPassword)
+	if known(testPageKey) {
+		t.Fatal("a setup made the browser known before its phone was confirmed")
+	}
+	if w = callFrom(e.g, "127.0.0.1:5", "POST", "/api/setup/confirm", `{"code":"`+phoneCode(t, seed, e.clock.now())+`"}`, setup); w.Code >= 300 || !known(testPageKey) {
+		t.Fatalf("after a setup: %d %s", w.Code, w.Body)
 	}
 }

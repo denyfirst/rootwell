@@ -212,12 +212,20 @@ for (const [status, goes] of [[204, []], [401, ["/login"]], [503, []], [400, []]
   await page.act("keydown");
   assert.equal(page.opens.length, 5, "it asks again at once while it is signed out");
   assert.equal(page.inner.children.length, 1, "and says so once");
+  answer = 503;
+  await page.act("pointerdown");
+  assert.equal(page.inner.children.length, 1, "a busy server says nothing about the session");
   answer = 204;
+  page.clock.now += 60_000;
   await page.act("pointerdown");
   assert.equal(page.inner.children.length, 0, "signed in again");
   const before = page.opens.length;
   await page.act("pointerdown");
   assert.equal(page.opens.length, before);
+  answer = 401;
+  page.clock.now += 20 * 60_000;
+  await page.act("pointerdown");
+  assert.equal(page.inner.children.length, 1, "a second end is said as well");
 }
 // A fresh code gives the session a new cookie. What was on its way with the
 // old one is no end of the session.

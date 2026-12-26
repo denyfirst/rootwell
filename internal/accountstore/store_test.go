@@ -479,8 +479,9 @@ func TestDevicesAreKnownForAWhileAndForgottenWithThePassword(t *testing.T) {
 		t.Fatal("a device is known after thirty days")
 	}
 	// Ten at most, each once: the one that signed in longest ago goes first.
-	// The first of these signs in again after the others, so it stays.
-	for _, n := range []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10} {
+	// The first of these signs in again after the others, so it stays, and the
+	// last one twice in a row, which takes nobody's place.
+	for _, n := range []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10, 10} {
 		c.at = c.at.Add(time.Minute)
 		if err := s.RememberDevice("ada", 1, device(10+n)); err != nil {
 			t.Fatal(err)
