@@ -114,7 +114,16 @@ case "${method} ${path#"repos/${REPOSITORY}/"}" in
 *) exit 2 ;;
 esac
 EOF
-chmod +x "${bin}/gh"
+# A run that was just started, which GitHub lists a moment later.
+cat >"${bin}/sleep" <<'EOF'
+#!/bin/sh
+set -eu
+if [ -e "${HUB}/started" ]; then
+	cp "${HUB}/started/"* "${HUB}/"
+	rm -r "${HUB}/started"
+fi
+EOF
+chmod +x "${bin}/gh" "${bin}/sleep"
 REPOSITORY=${repository}
 PATH="${bin}:${PATH}"
 export REPOSITORY PATH
@@ -261,6 +270,61 @@ if [ "${shell}" != powershell.exe ]; then
 	job 'The public roots are current' skipped
 	says 'and a job of one that has' 'Security watch: The public roots are current|has not run'
 
+	# A run that failed, and no job of it did.
+	fresh
+	passed "${new}"
+	run "${first}" schedule completed failure
+	job 'The work' success
+	says 'a run that says it failed, though every job of it passed' "${name}: the run itself|failure"
+	run "${first}" workflow_dispatch completed success
+	job 'The work' success
+	says 'and is forgotten once it passes' green
+
+	# Before a release: this commit, the last day, and what is only on its way.
+	late='has not run on this commit in the last day, so start it: gh workflow run'
+	longer=$(date -u -d '30 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+	fresh
+	passed "${new}"
+	says 'for a release: all passed on its commit' green HEAD
+	for one in ${scheduled}; do
+		case " ${outside} " in *" ${one} "*) continue ;; esac
+		title=$(sed -n 's/^name: //p' ".github/workflows/${one}")
+		fresh
+		passed "${new}"
+		rm "${HUB}/runs-${one}"
+		run "${one}" schedule completed success "${old}"
+		job 'The work' success
+		says "${one} passed the commit before, and not this one" "${title}|${late} ${one}" HEAD
+		rm "${HUB}/runs-${one}"
+		run "${one}" schedule completed success "${new}" main "${longer}"
+		job 'The work' success
+		says "${one} passed this one, longer than a day ago" "${title}|${late} ${one}" HEAD
+		rm "${HUB}/runs-${one}"
+		run "${one}" push completed success
+		job 'The work' success
+		says "${one} ran for another reason" "${title}|${late} ${one}" HEAD
+	done
+	fresh
+	passed "${new}"
+	rm "${HUB}/runs-ci.yml"
+	run ci.yml push completed success "${new}" main "${longer}"
+	job 'Build and test' success
+	says 'CI runs once a commit, so its answer keeps' green HEAD
+	mkdir "${HUB}/started"
+	cp "${HUB}/runs-${first}" "${tmp}/before"
+	run "${first}" workflow_dispatch completed failure
+	job 'The work' failure
+	mv "${HUB}/runs-${first}" "${HUB}/started/"
+	cp "${tmp}/before" "${HUB}/runs-${first}"
+	says 'a run GitHub lists a moment after it was started is the one that counts' "${name}: The work|failure" HEAD
+	fresh
+	passed "${new}"
+	rm "${HUB}/runs-${first}"
+	mkdir "${HUB}/later"
+	run "${first}" workflow_dispatch completed success "${new}" main "${today}" "${HUB}/later"
+	job 'The work' success
+	says 'a release waits for a run that is not there yet' green HEAD
+
 	fresh
 	passed "${new}"
 	printf '1\n2\n' >"${HUB}/silent"
@@ -307,20 +371,25 @@ fi
 
 # The statement that makes the tag, whole, from its first line to its last.
 tr -d '\r' <"${here}/docs/releasing.md" |
-	awk '/^if \("\$\(git -c .alias\.checks=/ { on = 1; n++ } on { print } on && /^} else / { on = 0 } END { exit n != 1 }' >"${tmp}/statement" || {
+	awk '/^if \(\(\$commit = git rev-parse HEAD\) -and "\$\(git -c .alias\.checks=/ { on = 1; n++ } on { print } on && /^} else / { on = 0 } END { exit n != 1 }' >"${tmp}/statement" || {
 	echo 'docs/releasing.md does not make a tag by one statement that looks at the checks' >&2
 	exit 1
 }
 tag=$(sed -n 's/^git tag -s \(v[0-9.]*\) .*/\1/p' "${tmp}/statement")
+# What the push asks for afterwards.
+echo 'Write-Host "kept: $commit"' >>"${tmp}/statement"
 cd "${work}/scripts"
-makes() { # $1 yes or no, $2 what
+makes() { # $1 yes or no, $2 what, [$3 the commit of the tag]
 	: >"${tmp}/err"
 	{ cat "${tmp}/statement" && echo; } | "${shell}" -NoProfile -NonInteractive -Command - >"${tmp}/out" 2>&1 || true
 	there=no
 	if [ -n "$(git tag -l "${tag}")" ]; then there=yes; fi
 	said=yes
 	if grep -q 'STOP: a check on main is not green' "${tmp}/out"; then said=no; fi
-	if [ "${there}${said}" = "$1$1" ]; then echo "ok    $2"; else wrong "$2"; fi
+	kept=none
+	if [ "$1" = yes ]; then kept=${3-${new}}; fi
+	if [ "${there}${said}" = "$1$1" ] && grep -q "^kept: ${kept}" "${tmp}/out" &&
+		{ [ "$1" = no ] || [ "$(git rev-parse "${tag}^{commit}")" = "${kept}" ]; }; then echo "ok    $2"; else wrong "$2"; fi
 	git tag -d "${tag}" >/dev/null 2>&1 || true
 }
 fresh
@@ -350,4 +419,18 @@ fresh
 passed "${new}"
 printf '1\n2\n3\n' >"${HUB}/silent"
 makes no 'no tag where GitHub does not answer'
+
+# Somebody else's window moves this folder on while the checks are asked.
+cat >"${bin}/sleep" <<'EOF'
+#!/bin/sh
+if [ -e "${HUB}/moves" ]; then
+	rm "${HUB}/moves"
+	git commit -q --allow-empty -m 'somebody else merges'
+fi
+EOF
+fresh
+passed "${new}"
+: >"${HUB}/moves"
+makes yes 'the tag goes on the commit that was asked about, not on where this folder is by then'
+if [ "$(git rev-parse HEAD)" = "${new}" ]; then wrong 'the folder did not move on, so this tried nothing'; fi
 exit "${failed}"

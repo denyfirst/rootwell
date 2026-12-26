@@ -190,6 +190,12 @@ try {
         }
     }
 
+    # A name in refs/replace makes git read another commit in a commit's place,
+    # under the name of the first, and then nothing here differs from HEAD. A
+    # clone and a fetch bring no such names, and this script reads past them
+    # (read of 27 December 2026).
+    $env:GIT_NO_REPLACE_OBJECTS = '1'
+
     # cmd, used below for its redirection, looks for a program in the current
     # folder before it looks on PATH, and the current folder is the checkout.
     $env:NoDefaultCurrentDirectoryInExePath = '1'

@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   fuzz:
-    name: ${{ matrix.target }}
+    name: Fuzz (${{ matrix.package }}, ${{ matrix.target }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

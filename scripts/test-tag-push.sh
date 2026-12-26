@@ -3,9 +3,10 @@
 # run's and the release's, as they are written there (ADR 0116). A pushed tag
 # stays for ever, so each pushes only from a checkout of this repository, by
 # every address a push goes to, and only a tag on the commit GitHub's main is
-# on at that moment, whatever the local main holds, and only where CI passed
-# that commit on main (ADR 0122). Anywhere else, and where GitHub does not
-# answer, it says STOP and pushes nothing.
+# on at that moment, whatever the local main holds, only where CI passed
+# that commit on main (ADR 0122), and only the commit the tag was to be made on
+# in this window, so none goes out that an earlier try left (ADR 0124). Anywhere
+# else, and where GitHub does not answer, it says STOP and pushes nothing.
 #
 #   sh scripts/test-tag-push.sh
 #
@@ -84,8 +85,9 @@ git push -q origin main
 ci HEAD success
 
 failed=0
+kept=$(git rev-parse HEAD)
 try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
-	(cat "${tmp}/$1" && echo) | powershell.exe -NoProfile -NonInteractive -Command - >"${tmp}/out" 2>&1 || true
+	(if [ -n "${kept}" ]; then printf "\$commit = '%s'\n" "${kept}"; fi && cat "${tmp}/$1" && echo) | powershell.exe -NoProfile -NonInteractive -Command - >"${tmp}/out" 2>&1 || true
 	there=$(for r in "${hub}"/*/*.git; do git -C "${r}" tag; done)
 	if [ -z "${4-}" ]; then
 		[ "$(git -C "${hub}/denyfirst/rootwell.git" tag)" = "${there}" ] && [ "${there}" = "$2" ] && ! grep -q STOP "${tmp}/out"
@@ -101,6 +103,7 @@ try() { # $1 the statement, $2 its tag, $3 what, [$4 what it says when it stops]
 elsewhere="this is not rootwell's repository"
 another="is not on the commit GitHub's main is on"
 red='CI on main has not said success for the commit of'
+other='is not on the commit it was to be made on in this window'
 
 git tag -a -m dry "${dry}"
 git tag -a -m release "${release}"
@@ -114,6 +117,13 @@ try push1 "${dry}" 'nor a dry run'"'"'s' "${red} ${dry}"
 ci HEAD^{tree} success
 try push2 "${release}" 'nor where it passed another commit' "${red} ${release}"
 ci HEAD success
+# The statement before this one made no tag, and one was here already.
+asked=${kept}
+for kept in none '' "$(git rev-parse 'HEAD^{tree}')"; do
+	try push2 "${release}" "nor a tag left from an earlier try, where this window kept ${kept:-nothing}" "${release} ${other}"
+	try push1 "${dry}" 'nor a dry run'"'"'s' "${dry} ${other}"
+done
+kept=${asked}
 git remote set-url origin ssh://git@github.com/denyfirst/rootwell
 try push2 "${release}" 'and by the other way to write its address'
 git remote set-url origin https://github.com/denyfirst/rootwell.git
