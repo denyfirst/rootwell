@@ -365,7 +365,9 @@ changes nothing (ADR 0109). When the server's SSH, asked with
 its `Match` blocks as for the person's connection, would not let their
 account forward to Rootwell's port, it prints lines for that one account
 and address: they keep what the account may forward already, open nothing
-else, and change nothing for any other account (ADR 0105). It changes no SSH
+else, and change nothing for any other account (ADR 0105). They hold for every
+connection of the account, so where one of SSH's `Match` blocks goes by where a
+connection comes from, it gives none and says so (ADR 0124). It changes no SSH
 setting itself: where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes

@@ -146,7 +146,8 @@ The browser then does not connect, and the window with the `ssh` line shows
 `Match` blocks, as for the connection you run it in. If Rootwell's port is
 not among it, `install.sh` prints lines that allow your account that one
 address and nothing more; every other account stays as it is (ADR 0105). If
-SSH does not answer it, it says so. On a server that refuses with
+SSH does not answer it, or goes by where a connection comes from, it says so
+and prints no lines. On a server that refuses with
 `AllowTcpForwarding no`, they are these two. Run from another account, they
 allow that account the same:
 
@@ -169,7 +170,24 @@ sudo sshd -t && sudo systemctl reload ssh
   ```
 
   Then run the last line above, and stay connected until a new connection works.
-- **`install.sh` printed no lines, and SSH still refuses?** Then the key you sign
+- **`install.sh` says that SSH has rules that go by where a connection comes
+  from.** These are `Match` lines with `Address`, `Host`, `LocalAddress`,
+  `LocalPort` or `RDomain` in `/etc/ssh/sshd_config` or a file it includes. The
+  lines above hold for every connection of the account and come before all those
+  rules, so they would open for every place what one may reach, or take away
+  what another has. If no such rule has `AllowTcpForwarding`, `PermitOpen` or
+  `DisableForwarding` in it, the lines above are right for you. If one does, add
+  Rootwell's port to the rule that holds for your connection, and leave what is
+  there:
+
+  ```text
+  Match Address 192.0.2.0/24
+      AllowTcpForwarding local
+      PermitOpen 10.0.0.5:443 127.0.0.1:4180
+  ```
+
+  Then run the last line above, and stay connected until a new connection works.
+- **`install.sh` said nothing of SSH, and SSH still refuses?** Then the key you sign
   in with may have limits of its own, which `install.sh` does not see. Look at its
   line in `~/.ssh/authorized_keys` on the server: `restrict`,
   `no-port-forwarding` or `permitopen="…"` before the key stop it. With this in
