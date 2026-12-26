@@ -436,7 +436,9 @@ told, or a problem not told yet, also on a site that has another one; a
 problem that is gone is told again if it comes back (ADR 0114). A certificate
 that ends soon, is outside its dates or is weak is told for itself, also when
 another one of the chain was told for the same; a check that got no answer
-forgets no problem, since it saw none (ADR 0115). It counts as
+forgets no problem, since it saw none (ADR 0115). A check that the end of the
+run cut short is not recorded at all: that is no fault of the website, which
+stays due (ADR 0124). A change counts as
 told only once a channel delivered it, or when none is set up, and then also
 when the vault cannot record it; otherwise the next check that still finds it
 says it again. Trouble with one site's alert keeps no other site from its
@@ -459,6 +461,7 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestAlertTroubleIsNamed`,
 `TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
 `TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
+`TestLinuxTheEndOfARunIsNoFaultOfTheWebsite`,
 `TestLinuxACopiedChainIsToldOnASiteThatEndsSoon`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
@@ -1263,13 +1266,15 @@ port; paths, credentials and queries are refused. All bounded DNS answers must
 be allowed: public or private, never loopback, link-local, metadata, reserved
 or IPv4-embedding transition addresses (ADR 0090). At most three connections
 go to validated numeric addresses, and the name remains SNI. One of them may
-ask a server that refused a current greeting whether it takes only RSA key
+ask a server that refused a current greeting whether it takes RSA key
 exchange; it ends at the answer, before any key is exchanged, and shows no
 certificate (ADR 0121). One global
 in-flight observation, a 5-second interval, deadlines and socket byte bounds
-apply. One person's check may wait for its turn, up to 35 seconds; a second
-beside it is refused, and one whose session ends or whose request is given up
-while it waits connects to nothing (ADR 0120). No application
+apply. The next one may begin once the check is over, whether or not anybody
+takes its answer (ADR 0124). One person's check may wait for its turn, up to 35
+seconds; a second beside it is refused, and one whose session ends or whose
+request is given up while it waits connects to nothing (ADR 0120). A stop
+signal ends the wait too, and no check begins after it. No application
 data, credentials, proxy, redirects or certificate-URL retrieval is sent.
 Native non-Linux production calls refuse before network work. Peer roots do
 not become trusted; only self-signed authorities the owner saved in
@@ -1319,6 +1324,9 @@ Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestAPersonsCheckWaitsInLineAndEndsWithItsSession`,
 `TestTheAnswerToACheckMayComeLaterThanOthers`,
 `TestThePageWaitsLongerThanACheckCanTake`,
+`TestAnAnswerNobodyTakesKeepsNoSlot`, `TestAStopBeginsNoCheck`,
+`TestWhatIsKnownOutlastsTheTimeOfTheCheck`,
+`TestNoServerIsGreetedForAnEndedSession`,
 `TestCancellationAndRevocationAfterDialCloseWithoutHandshake`,
 `TestHandshakeCancellationAndPostHandshakeRevocationPublishNothing`,
 `TestBoundedConnectionStopsUnboundedPeerInputAndWrites`,

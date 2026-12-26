@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,8 +29,9 @@ var (
 	ErrTimeout     = errors.New("no answer in time")
 	ErrNotTLS      = errors.New("the server answered, but not with TLS")
 	ErrHandshake   = errors.New("the server did not finish a secure connection")
-	ErrOldKeys     = errors.New("the server takes only RSA key exchange")
+	ErrOldKeys     = errors.New("the server refused a current greeting and took RSA key exchange")
 	ErrTooMany     = errors.New("the server sends more certificates than Rootwell reads")
+	ErrUnreadable  = errors.New("the server sends a certificate that cannot be read")
 	ErrConnection  = errors.New("TLS observation could not complete; no certificate trust result is available")
 	ErrTrustStore  = errors.New("server trust store is unavailable; no trust result is available")
 )
@@ -66,8 +68,8 @@ func Available() bool { return runtime.GOOS == "linux" }
 
 // Probe looks the name up once and connects only to the checked numeric
 // addresses, three times at most: to one IPv4 and one IPv6 address, once more
-// with classic key exchange, and once to ask whether the server takes only RSA
-// key exchange. The caller owns authorization, concurrency and rate limits.
+// with classic key exchange, and once to ask whether the server takes RSA key
+// exchange. The caller owns authorization, concurrency and rate limits.
 // saved are roots the person saved in Certificates.
 func Probe(ctx context.Context, target Target, saved []*x509.Certificate, permit func() bool) (websitechain.Report, error) {
 	if !Available() {
@@ -154,15 +156,19 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 					Certificates: []string{}})
 				return r, nil
 			}
-			err = retryErr
+			// A second connection that ran out of the check's time says nothing
+			// about the server; the first one's answer stands.
+			if !errors.Is(retryErr, errUnauthorized) {
+				err = retryErr
+			}
 		}
-		if (errors.Is(err, errClosed) || errors.Is(err, errNothingCommon)) && connections < maxConnections {
+		if (errors.Is(err, errClosed) || errors.Is(err, errNothingCommon)) && connections < maxConnections && allowed() {
 			connections++
-			if _, answer := observe(ctx, deps, target, address, roots, saved, allowed, askOldKeys); errors.Is(answer, ErrOldKeys) || errors.Is(answer, errUnauthorized) {
+			if _, answer := observe(ctx, deps, target, address, roots, saved, allowed, askOldKeys); errors.Is(answer, ErrOldKeys) {
 				err = answer
 			}
 		}
-		if errors.Is(err, errUnauthorized) {
+		if errors.Is(err, errUnauthorized) || !permit() {
 			return websitechain.Report{}, ErrConnection
 		}
 		last, lastAddress = err, address
@@ -200,7 +206,7 @@ const (
 // any key is exchanged (ADR 0121).
 var oldKeySuites = []uint16{
 	tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_256_GCM_SHA384, // #nosec G402 -- a question the server answers, never a key exchange
-	tls.TLS_RSA_WITH_AES_128_CBC_SHA, tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+	tls.TLS_RSA_WITH_AES_128_CBC_SHA, tls.TLS_RSA_WITH_AES_256_CBC_SHA, tls.TLS_RSA_WITH_AES_128_CBC_SHA256,
 }
 
 // observe makes one connection and one handshake to a numeric address, with
@@ -364,6 +370,10 @@ func handshakeFailure(err error) error {
 	switch {
 	case errors.Is(err, ErrOldKeys) || errors.Is(err, ErrTooMany):
 		return err
+	case strings.HasSuffix(err.Error(), tooLongForGo):
+		return ErrTooMany
+	case strings.HasPrefix(err.Error(), unreadableToGo) || strings.HasPrefix(err.Error(), keyTooLargeForGo):
+		return ErrUnreadable
 	case errors.As(err, &header):
 		return ErrNotTLS
 	case errors.As(err, &op) && op.Op == "remote error":
@@ -381,6 +391,14 @@ func handshakeFailure(err error) error {
 	return ErrHandshake
 }
 
+// What crypto/tls says of certificates it does not take, before Rootwell is
+// asked about them. It has no error values for these; the tests hold the words.
+const (
+	tooLongForGo     = "exceeds maximum of 262144 bytes" // the certificates together
+	unreadableToGo   = "tls: failed to parse certificate from server: "
+	keyTooLargeForGo = "tls: server sent certificate containing RSA key larger than "
+)
+
 // The alerts of a server that shares no encryption with the client (RFC 9846,
 // section 6.2).
 const (
@@ -388,6 +406,8 @@ const (
 	insufficientSecurityAlert = tls.AlertError(71)
 )
 
+// boundedConn bounds what one connection may send and be sent. Before a
+// handshake is over, only certificates are as large as what it reads.
 type boundedConn struct {
 	net.Conn
 	remainingRead, remainingWrite int
@@ -395,7 +415,7 @@ type boundedConn struct {
 
 func (c *boundedConn) Read(p []byte) (int, error) {
 	if c.remainingRead <= 0 {
-		return 0, io.ErrUnexpectedEOF
+		return 0, ErrTooMany
 	}
 	if len(p) > c.remainingRead {
 		p = p[:c.remainingRead]

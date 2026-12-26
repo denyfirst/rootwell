@@ -13,10 +13,11 @@ const css = fs.readFileSync(new URL("../web/workbench/rootwell.css", import.meta
 for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "localStorage", "sessionStorage"]) {
   assert.ok(!source.includes(forbidden), `website-check.js must not use ${forbidden}`);
 }
-assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/api/website-check"]);
+assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/api/session", "/api/website-check"]);
 // Besides the check, the page asks only for the watched sites, to watch one,
-// and for the kept certificates to compare with; stopping is on Watched sites.
-assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/inventory", "/api/watch", "/api/watch/add", "/api/website-check"]);
+// and for the kept certificates to compare with, and after a refusal whether the
+// person is still signed in; stopping is on Watched sites.
+assert.deepEqual([...new Set([...source.matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]))].sort(), ["/api/inventory", "/api/session", "/api/watch", "/api/watch/add", "/api/website-check"]);
 assert.match(html, /<link rel="stylesheet" href="\/rootwell\.css">/);
 assert.match(html, /<a class="nav-item" href="\/website-check" aria-current="page">/);
 assert.doesNotMatch(html, /type="checkbox"|demo|see an example|website-examples|synthetic/i, "no consent box, examples or demos on the page");
@@ -35,7 +36,8 @@ class Node {
 // watch is the stand-in for /api/watch: the sites, and whether a phone code
 // was entered lately.
 // inventory is the stand-in for /api/inventory: the kept certificates.
-function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAsked: 0, calls: [] }, inventory = { status: 200, records: [], calls: 0 } } = {}) {
+function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAsked: 0, calls: [] }, inventory = { status: 200, records: [], calls: 0 }, session = () => answer(401, "sign in first") } = {}) {
+  const asked = [];
   const ids = {}; const byId = (id) => ids[id] ??= new Node("div");
   const requests = []; const docListeners = {}; const timers = [];
   const watchReply = (url, options) => {
@@ -53,12 +55,13 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
     rootwellPage, document, location: { hash }, AbortController, Date, JSON, Number, URL, decodeURIComponent,
     setTimeout: (run, after) => timers.push({ run, after, set: true }), clearTimeout: (id) => { if (id) timers[id - 1].set = false; },
     fetch: async (url, options) => { checkHeaders(rootwellPage, options); if (url.startsWith("/api/watch")) return watchReply(url, options);
+      if (url === "/api/session") { assert.equal(options.method, "GET"); asked.push(url); return session(); }
       if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET");
         await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
   });
   ids["site-form"].requestSubmit = () => ids["site-form"].listeners.submit({ preventDefault() {} });
-  return { ids, requests, watch, docListeners, timers, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
+  return { ids, requests, asked, watch, docListeners, timers, submit: async (site) => { ids.site.value = site; await ids["site-form"].listeners.submit({ preventDefault() {} }); } };
 }
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const days = (n) => new Date(Date.now() + n * 86400000).toISOString();
@@ -222,7 +225,7 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
 for (const [reply, expected] of [
   [() => answer(400, "Enter a website name or address, with its port if it is not 443."), /name or address/],
   [() => answer(502, "Nothing answers on port 8443 at 10.0.0.5."), /Nothing answers on port 8443/],
-  [() => answer(401, "sign in first"), /Sign in again/],
+  [() => answer(401, "sign in first"), /^Your session has ended\. Sign in again\.$/],
   [() => answer(200, "{not json"), /did not finish/],
   [() => answer(200, { hostname: "x" }), /did not finish/],
   [() => { throw new Error("offline"); }, /did not finish/],
@@ -231,8 +234,38 @@ for (const [reply, expected] of [
   await f.submit("shop.example.com");
   assert.match(f.ids["site-status"].textContent, expected);
   assert.equal(f.ids["site-status"].className, "error-text", "a failure stops the ring");
+  assert.equal(f.asked.length, reply.toString().includes("401") ? 1 : 0, "only a refusal asks who is signed in");
   assert.equal(f.ids["site-check"].disabled, false);
   assert.equal(f.ids["site-result"].children.length, 0, "a failed check draws no result");
+}
+
+// A fresh code in another tab ends a check that was under way, but not the
+// session: the page asks before it says that the session ended.
+for (const [session, expected] of [
+  [() => answer(200, { stage: "ready", fresh: true }), "The check was stopped. Try again."],
+  [() => answer(200, { stage: "code" }), "Your session has ended. Sign in again."],
+  [() => answer(503, "busy"), "Your session has ended. Sign in again."],
+  [() => answer(200, "{not json"), "Your session has ended. Sign in again."],
+  [() => { throw new Error("offline"); }, "Your session has ended. Sign in again."],
+]) {
+  const f = fixture({ reply: () => answer(401, "session or check no longer available"), session });
+  await f.submit("shop.example.com");
+  assert.equal(f.ids["site-status"].textContent, expected);
+  assert.equal(f.ids["site-status"].className, "error-text");
+  assert.equal(f.ids["site-check"].disabled, false);
+  assert.equal(f.asked.length, 1);
+}
+// What it learns about an older check never lands under a newer one.
+{
+  let release, n = 0;
+  const f = fixture({ reply: () => (n++ === 0 ? answer(401, "sign in first") : answer(200, healthy)), session: () => new Promise((resolve) => { release = resolve; }) });
+  const first = f.submit("old.example.com");
+  await new Promise(setImmediate);
+  await f.submit("shop.example.com");
+  release(answer(401, "sign in first"));
+  await first;
+  assert.equal(f.ids["site-status"].textContent, "");
+  assert.equal(f.ids["site-result"].hidden, false);
 }
 
 // A new check clears the last result first: a failure never stands above an

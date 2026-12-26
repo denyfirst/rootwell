@@ -341,13 +341,17 @@ const maxHeaderBytes = 64 << 10
 // newServer is the HTTPS server serve runs: bounded reads, writes and
 // headers, and its own messages bounded on their way to messages.
 func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
-	return &http.Server{
+	server := &http.Server{
 		Handler: handler, TLSConfig: tlsConfig(current),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: maxHeaderBytes,
 		ErrorLog:       log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
 	}
+	if g, ok := handler.(*gate); ok {
+		server.RegisterOnShutdown(g.stop)
+	}
+	return server
 }
 
 func serve(dir, keyFile, assetsDir string, listen []string) error {

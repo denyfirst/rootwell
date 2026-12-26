@@ -45,6 +45,7 @@ type gate struct {
 	vault        *vault.Store
 	backups      chan struct{}
 	closed       bool
+	stopping     bool // a stop signal came; requests under way may finish
 	websiteCheck websiteCheck
 	websiteBusy  bool
 	websiteLast  time.Time
@@ -104,6 +105,13 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 	g.alertSite = siteLink(linkHost(g.hosts, g.loopback))
 	g.notify = g.alerts.Notify
 	return g, nil
+}
+
+// stop ends the line at Website check, so a stop begins no new check.
+func (g *gate) stop() {
+	g.mu.Lock()
+	g.stopping = true
+	g.mu.Unlock()
 }
 
 func (g *gate) Close() error {

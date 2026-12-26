@@ -410,6 +410,19 @@
     });
   }
 
+  // A fresh code in another tab gives the session a new cookie, which ends a
+  // check begun with the old one. The person is still signed in.
+  async function signedIn() {
+    try {
+      const response = await fetch("/api/session", {
+        method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", headers: rootwellPage.headers(false),
+      });
+      return response.ok && JSON.parse(await response.text()).stage === "ready";
+    } catch {
+      return false;
+    }
+  }
+
   async function check(event) {
     event.preventDefault();
     const site = target(input.value);
@@ -444,7 +457,10 @@
       const text = await response.text();
       if (controller !== active) return;
       if (!response.ok) {
-        status.textContent = response.status === 401 ? "Your session has ended. Sign in again." :
+        const ended = response.status === 401 && !(await signedIn());
+        if (controller !== active) return;
+        status.textContent = ended ? "Your session has ended. Sign in again." :
+          response.status === 401 ? "The check was stopped. Try again." :
           text.length > 0 && text.length < 300 ? text.trim() : "The website could not be checked.";
         status.className = "error-text";
         return;

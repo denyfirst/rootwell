@@ -180,17 +180,23 @@ func TestWebsiteFailuresAreExplainedWithoutPeerText(t *testing.T) {
 		websiteprobe.ErrBlocked:  "does not check its own machine",
 		websiteprobe.ErrNotFound: "intranet.example.org was not found",
 		websiteprobe.ErrDNS:      "did not answer for intranet.example.org",
-		&websiteprobe.Failure{Err: websiteprobe.ErrRefused, Address: "10.1.2.3"}:   "Nothing answers on port 8443 at 10.1.2.3",
-		&websiteprobe.Failure{Err: websiteprobe.ErrTimeout, Address: "10.1.2.3"}:   "10.1.2.3 did not answer on port 8443 in time",
-		&websiteprobe.Failure{Err: websiteprobe.ErrNotTLS, Address: "10.1.2.3"}:    "not with HTTPS",
-		&websiteprobe.Failure{Err: websiteprobe.ErrHandshake, Address: "10.1.2.3"}: "TLS 1.0 or 1.1",
-		&websiteprobe.Failure{Err: websiteprobe.ErrOldKeys, Address: "10.1.2.3"}:   "10.1.2.3 refused a current secure connection on port 8443. It takes only the old RSA key exchange",
-		&websiteprobe.Failure{Err: websiteprobe.ErrTooMany, Address: "10.1.2.3"}:   "10.1.2.3 sends more certificates on port 8443 than Rootwell reads: 10 at most, and 128 KiB together.",
+		&websiteprobe.Failure{Err: websiteprobe.ErrRefused, Address: "10.1.2.3"}:    "Nothing answers on port 8443 at 10.1.2.3",
+		&websiteprobe.Failure{Err: websiteprobe.ErrTimeout, Address: "10.1.2.3"}:    "10.1.2.3 did not answer on port 8443 in time",
+		&websiteprobe.Failure{Err: websiteprobe.ErrNotTLS, Address: "10.1.2.3"}:     "not with HTTPS",
+		&websiteprobe.Failure{Err: websiteprobe.ErrHandshake, Address: "10.1.2.3"}:  "TLS 1.0 or 1.1",
+		&websiteprobe.Failure{Err: websiteprobe.ErrOldKeys, Address: "10.1.2.3"}:    "10.1.2.3 refused a current secure connection on port 8443, but took the old RSA key exchange, which the TLS standard no longer allows. Turn on TLS 1.3 on the server, or TLS 1.2 ciphers with both ECDHE and GCM in their names.",
+		&websiteprobe.Failure{Err: websiteprobe.ErrUnreadable, Address: "10.1.2.3"}: "10.1.2.3 sends a certificate on port 8443 that Rootwell cannot read",
+		&websiteprobe.Failure{Err: websiteprobe.ErrTooMany, Address: "10.1.2.3"}:    "10.1.2.3 sends more certificates on port 8443 than Rootwell reads: 10 at most, and 128 KiB together.",
 		syscall.ECONNRESET:         "The check did not finish",
 		errors.New("sentinel <b>"): "The check did not finish",
 	} {
 		if got := websiteFailure(target, err); !strings.Contains(got, want) || strings.Contains(got, "sentinel") || strings.Contains(got, "reset") {
 			t.Fatalf("%v explained as %q", err, got)
+		}
+		// The page shows an answer of less than 300 characters.
+		longest := &websiteprobe.Failure{Err: err, Address: "2001:db8:1111:2222:3333:4444:5555:6666"}
+		if got := websiteFailure(websiteprobe.Target{Host: "intranet.example.org", Port: 65535}, longest); len(got) >= 300 {
+			t.Fatalf("%v is %d characters long", err, len(got))
 		}
 	}
 }
