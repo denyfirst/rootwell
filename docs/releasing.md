@@ -16,9 +16,9 @@ passphrase is typed can sign what they like, though not in secret:
 Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
-**Nothing has been released.** The install on a clean host (Phase 3e) and the
-review (Phase 4) are done, and the dry run on `v0.1.0-rc8` passed with the
-scripts as they are. The first release waits for the owner's go-ahead.
+**The first release is `v0.1.0`.** The install on a clean host (Phase 3e) and the
+review (Phase 4) came before it, and the dry run on `v0.1.0-rc8` passed with the
+scripts as they are.
 
 ---
 

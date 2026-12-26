@@ -1,7 +1,7 @@
 # Verifying a release
 
-**Nothing has been released yet.** This is how every Rootwell release will be
-checked; it is the same procedure as Porch's (ADR 0094), with the same key.
+This is how every Rootwell release is checked, from the first one, `v0.1.0`. It
+is the same procedure as Porch's (ADR 0094), with the same key.
 
 Two questions are worth asking about a binary or an image you are about to
 run, and they are different questions.
@@ -212,7 +212,9 @@ change what it says about itself.
 
 Verification confirms the files match the source. It does not confirm the
 source is correct: a signed, reproducible build of a subtly wrong check is
-still wrong. `docs/SECURITY-INVARIANTS.md` states what Rootwell guarantees
-and which test protects each guarantee, and the independent review of Phase 4
-comes before the first release. Those are the parts worth reading if you
+still wrong. [`SECURITY-INVARIANTS.md`](SECURITY-INVARIANTS.md) states what
+Rootwell guarantees and which test protects each guarantee.
+[`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md) says what the review before the
+first release found, what came after it, and what nobody looked at. AI reviewers
+did it; no person has audited Rootwell. Those are the parts worth reading if you
 intend to rely on it.

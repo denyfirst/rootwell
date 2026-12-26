@@ -75,8 +75,8 @@ Browser private-key conversion is scoped by
 [`ADR 0034`](adr/0034-browser-encrypted-private-key-conversion.md).
 Browser PFX work follows ADR 0037 and has an additional development gate: specific
 origin/CSP, extension and download threat analysis, memory-retention tests,
-and no hidden upload evidence. The release candidate still requires an
-independent audit before real-user deployment. The public Convert picker,
+and no hidden upload evidence. No person has audited it, and a specialist
+should before it opens keys that matter. The public Convert picker,
 Inspect, Verify, and Inventory continue to refuse PFX and private keys as
 public input (Inspect gives the key of a combined file only to its one-shot
 key check, ADR 0089);

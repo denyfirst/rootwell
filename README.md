@@ -1,15 +1,20 @@
 # Rootwell, by denyfirst
 
 Rootwell is a self-hosted place for TLS certificates and their private keys.
-It keeps them encrypted, will renew them without anyone signing in, and checks
-what a website really serves. Its offline tools open and convert certificate,
-key and PFX files without uploading them anywhere.
+It keeps them encrypted, says when one is about to end, and checks what a
+website really serves. Its offline tools open and convert certificate, key and
+PFX files without uploading them anywhere. Renewing certificates without anyone
+signing in comes in a later release.
 
 > Your private root of trust.
 
-**Status:** in development, not released. Use only test material. What works
-today is in [`docs/STATUS.md`](docs/STATUS.md). Where it is going is in
-[`docs/PRODUCT-PLAN.md`](docs/PRODUCT-PLAN.md).
+**Status:** the first release is `v0.1.0`. No person has audited Rootwell: AI
+reviewers read it before the release
+([what they found](docs/AUDIT-2026-12-16.md)). Until a specialist has read how
+it keeps keys, give it only certificates and keys you can replace.
+
+What works today is in [`docs/STATUS.md`](docs/STATUS.md). Where it is going is
+in [`docs/PRODUCT-PLAN.md`](docs/PRODUCT-PLAN.md).
 
 Rootwell is one of three separate Denyfirst products:
 
@@ -73,7 +78,7 @@ signature, and runs the checked `install.sh`. That script installs Docker if
 it is missing, makes the vault, starts the image the compose file names by
 digest, and prints how to open it. The same lines with a newer version
 upgrade it. Install, upgrade, going back and removal are in
-[`docs/install.md`](docs/install.md). No release has been made yet.
+[`docs/install.md`](docs/install.md).
 
 ## Run the web service for development
 

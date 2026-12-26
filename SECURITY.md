@@ -1,7 +1,16 @@
 # Security policy
 
-Rootwell will process certificates and, in later phases, private cryptographic
-material. Security reports are treated as product work, not support noise.
+Rootwell keeps certificates and private keys. Security reports are treated as
+product work, not support noise.
+
+## Supported versions
+
+Only the newest release is supported. A fix comes as a new release, never as a
+change to an old one: a published release and its tag never change.
+
+No person has audited Rootwell. [`docs/AUDIT-2026-12-16.md`](docs/AUDIT-2026-12-16.md)
+says what the review by AI before the first release found, and what nobody
+looked at.
 
 ## Reporting
 

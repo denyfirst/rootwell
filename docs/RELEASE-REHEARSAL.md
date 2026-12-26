@@ -1,10 +1,9 @@
 # Rootwell upgrades, rollback and release preparation
 
-**Status:** development. Nothing has been released. The independent review a
-release needs ran from 16 to 22 December 2026, and its findings are fixed or
-recorded ([`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md)). An AI review is not a
-guarantee: a specialist's review still comes before Rootwell holds keys that
-matter
+**Status:** the first release is `v0.1.0`. The independent review a release needs
+ran from 16 to 22 December 2026, and its findings are fixed or recorded
+([`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md)). An AI review is not a guarantee:
+a specialist's review still comes before Rootwell holds keys that matter
 ([`ENGINEERING.md`](ENGINEERING.md)).
 
 The install and backup commands are in
