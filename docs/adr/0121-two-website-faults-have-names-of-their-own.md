@@ -5,7 +5,7 @@
 Accepted on 24 December 2026. It closes RW-19 from the
 [review of 22 November](../AUDIT-2026-11-22.md), and amends the connections of
 [ADR 0090](0090-website-check-internal-servers.md).
-[ADR 0124](0124-what-the-second-read-found.md) changes what is said of a server
+[ADR 0124](0124-what-the-read-before-the-release-found.md) changes what is said of a server
 that takes RSA key exchange, and adds to what has a name.
 
 ## Context

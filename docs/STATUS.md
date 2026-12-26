@@ -45,6 +45,10 @@ and nobody was told. None of them was a fault of Rootwell's: twelve were Go's ow
 time limit, four a test that was wrong and is fixed since 5 October, two a network
 that did not answer.
 
+On 26 December three AI readers read what was changed since the 24th. They found
+nothing of high severity and one point of medium; all twenty points are closed since 27
+December (ADR 0124).
+
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists
@@ -175,7 +179,8 @@ Renewal through ACME and delivery to servers come after the first one.
   Until the first check, four tiles say what a check shows.
 - Trusts public roots and the roots saved in Certificates.
 - When a check fails, says why in its own words: among others too many
-  certificates, and a server that takes only the old RSA key exchange (ADR 0121).
+  certificates, one that cannot be read, and a server that takes the old RSA key
+  exchange and nothing current that Rootwell offers (ADR 0121, ADR 0124).
 - One check runs at a time. A check pressed while another runs, one of a watched
   website say, waits for its turn, and the page says so when it takes long
   (ADR 0120).
@@ -346,6 +351,9 @@ Renewal through ACME and delivery to servers come after the first one.
   - since the same day, no release tag is made while anything that runs on
     `main` by itself is not green on that commit: CI, known vulnerabilities, the
     public roots and every fuzz target (ADR 0123);
+  - since 27 December 2026, those answers are of the last day, the tag goes on the
+    commit that was asked about, only an administrator can create a tag of any
+    name, and `release.ps1` reads no replaced git object (ADR 0124);
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;

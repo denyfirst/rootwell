@@ -110,10 +110,10 @@ gh run list --workflow ci.yml --branch main --event push --commit "$(git rev-par
   GitHub created the package private, make it public, link it to this
   repository, and run the workflow again for the same tag.
 - **Tags that nobody can delete or move, and that only an administrator
-  can create**: two `v*` tag rulesets on this repository. "Released tags
-  are immutable" restricts updates and deletions, with no bypass at all.
-  "Only admins create release tags" restricts creations, with Repository
-  admin allowed through. They are separate because a bypass applies to
+  can create**: two tag rulesets on this repository. "Released tags are
+  immutable" restricts updates and deletions of `v*`, with no bypass at all.
+  "Only admins create release tags" restricts creations, for every name, with
+  Repository admin allowed through. They are separate because a bypass applies to
   every rule in its ruleset: one ruleset with the admin bypass would let
   an administrator move a release tag too. Without the first, a signature
   over a tag says nothing about what was released; without the second,

@@ -6,6 +6,9 @@ Accepted on 25 December 2026. It adds to [ADR
 0116](0116-one-release-standard-for-every-denyfirst-product.md) and [ADR
 0122](0122-the-way-back-is-tried-on-a-real-docker.md), and amends [ADR
 0117](0117-what-is-behind-is-said-once-a-week.md) for the public roots.
+[ADR 0124](0124-what-the-read-before-the-release-found.md) takes only answers of the last
+day for a release, ties the tag to the commit that was asked about, and fetches `main`
+by its full name.
 
 ## Context
 

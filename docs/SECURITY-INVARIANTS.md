@@ -239,7 +239,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122, ADR 0123)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122, ADR 0123, ADR 0124)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image and
@@ -276,16 +276,19 @@ workflow writes, in printable characters.
 out with nothing changed or added, ignored files the build could read
 included, and asks git again before the rebuild. It asks with an index made
 from the commit for that question, so a changed file the checkout's own index
-says not to look at is seen too. It takes no program named
+says not to look at is seen too, and it reads no object that `git replace` on that
+machine put in another's place (ADR 0124). It takes no program named
 `git` or `ssh-keygen` from the checkout and the build script only from the
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
-administrator can create one, and a published release cannot change
+administrator can create a tag, of any name, and a published release cannot change
 (repository settings). The statement in `docs/releasing.md` that makes a release's
 tag does so only when everything that runs on `main` by itself is green on that
-commit: CI, known vulnerabilities, the public roots and every fuzz target
-(ADR 0123). The one that pushes a tag does so only once CI has passed its commit on
-`main` itself.
+commit: CI, and in the last day known vulnerabilities, the public roots and every fuzz
+target (ADR 0123). The tag goes on the commit that was asked about, and the statement
+that pushes it stops where it is on another, or where CI has not passed that commit on
+`main` itself (ADR 0124). The workflow that watches `main` fetches the branch by its
+full name, which no tag can take.
 While one of those checks is red, an issue says which, and nothing of what it
 found. Every page that names the release key names the one of `.allowed_signers`,
 by its letters and by its fingerprint.
