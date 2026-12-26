@@ -34,7 +34,8 @@ browser cannot send a header when it follows a link. They are the same public
 code for everyone and hold nothing of the person's. Loading them is not use;
 each page with Sign out says so itself, with both secrets
 (`POST /api/session/use`): when it opens, and when the person clicks, types or
-drops a file in it, at most once a minute. What a script does is not use, and
+drops a file in it, at most once a minute, so a session can end up to a minute
+sooner than fifteen after the last of these. What a script does is not use, and
 an open page that nobody touches says nothing. Where nobody is signed in with
 both, a page that opens goes to the sign-in page; one that was open already
 stays, since it may hold a key that is nowhere else, and says that the session

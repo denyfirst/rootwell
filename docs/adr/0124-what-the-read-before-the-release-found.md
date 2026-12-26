@@ -126,6 +126,9 @@ and refuses the false toolchain, as it did before.
   `website_turn_test.go`, `internal/websiteprobe/faults_test.go`,
   `scripts/test-session.mjs`, `scripts/test-convert.mjs`, `scripts/test-request.mjs` and
   `scripts/test-website-check.mjs`.
+- Bent on purpose in 89 ways, 17 in the release path and the installer, 38 in the
+  server and 34 in the pages, each was noticed by one of these but for one that changes
+  nothing: a browser past its thirty days is unknown whether or not its entry is left.
 - Microsoft Edge, with Rootwell's own service and a clock that the trial moves. Another
   program overwrote every cookie and tried twenty-one wrong passwords, and the owner
   signed in. With four cookies of 3,800 bytes beside it Rootwell opened. Thirty-two
