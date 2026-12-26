@@ -1,13 +1,14 @@
 # Running Rootwell from a release
 
-**Nothing has been released yet.** These are the steps for every release.
 One block of lines downloads the release, checks its signature, and hands
 the checked `install.sh` to root, which installs Docker if it is missing and
 then Rootwell. The same lines with a newer version upgrade it. It is Mohur's
-way, on Porch's release (ADR 0094).
+way, on Porch's release (ADR 0094). The first release is `v0.1.0`.
 
 Rootwell holds private keys. Run it on a machine only you administer, and do
-not expose it to the internet.
+not expose it to the internet. No person has audited it
+([what AI reviewers found](AUDIT-2026-12-16.md)): until a specialist has read
+how it keeps keys, give it only certificates and keys you can replace.
 
 ## What the server needs
 
@@ -25,13 +26,13 @@ built byte for byte the same wherever it is built.
 ## Install
 
 On the server, paste these lines. `V` is the newest release: the change made
-just before a release writes its number here, and until the first one it
-stands as `vX.Y.Z`. For another release, write that one's number, as the
+just before a release writes its number here. For another release, write that
+one's number, as the
 [releases page](https://github.com/denyfirst/rootwell/releases) shows it:
 
 <!-- scripts/install-lines-test.sh runs these lines as they are here. -->
 ```sh
-V=vX.Y.Z
+V=v0.1.0
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
 for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
@@ -48,7 +49,8 @@ removes what it downloaded, so the last line has nothing to run. Each line is
 safe to paste on its own: one runs whether or not the one before it worked.
 Each file is tried three times: a `curl:` error above a good check is a try
 that was repeated. `STOP` below such errors means that a download kept
-failing, or that `V` names no release.
+failing, or that `V` names no release, or one the releases page does not show
+yet because it is still being made.
 
 - The key is written out, not fetched: a key fetched from GitHub comes from
   the same place as the release, and whoever could replace one could replace
@@ -190,7 +192,7 @@ older than 29, do [one thing first](#the-store-docker-keeps-images-in).
 
 <!-- scripts/install-lines-test.sh runs these lines too, without a registry. -->
 ```sh
-V=vX.Y.Z
+V=v0.1.0
 mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
 for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers

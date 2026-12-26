@@ -1,9 +1,9 @@
 # Rootwell — current status
 
-24 December 2026. Rootwell is in development and has not been released: use
-only test material. The plan is
-[`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
-[`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
+26 December 2026. The first release is `v0.1.0`. No person has audited Rootwell:
+until a specialist has read how it keeps keys, give it only certificates and
+keys you can replace. The plan is [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the
+review behind it is [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
 
 Phase 3a of the plan is done: the vault and the instance key, the
 Certificates page on them, accounts with phone codes and short sessions, and
@@ -45,7 +45,7 @@ and nobody was told. None of them was a fault of Rootwell's: twelve were Go's ow
 time limit, four a test that was wrong and is fixed since 5 October, two a network
 that did not answer.
 
-Renewal through ACME and delivery to servers come after the first one.
+Renewal through ACME and delivery to servers come after the first release.
 
 ## What exists
 
@@ -503,7 +503,7 @@ Renewal through ACME and delivery to servers come after the first one.
     of every setting they may have; `install.sh` against a stand-in Docker,
     and on a real one with a release's own files, and its reading of the
     settings against Docker Compose itself.
-- Every week, govulncheck reads main and, once there is one, the latest
+- Every night, govulncheck reads main and, once there is one, the latest
   published release, for Linux and for the pages' WebAssembly engine. A
   release build reads the tagged source for both too.
 - The recovery guide's lines for a release server, as written, ran on a
@@ -517,9 +517,8 @@ Renewal through ACME and delivery to servers come after the first one.
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- A release: none has been made. The fixes from the independent review
-  (Phase 4) come before the first one.
 - Renewal through ACME, and delivery to servers: after the first release.
+- An audit by a person.
 - More than one account.
 
 Each one has a phase in the plan.

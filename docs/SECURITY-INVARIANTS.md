@@ -2240,8 +2240,8 @@ readiness. The authenticated gateway denies worker network connections and
 child workers, and the file-reading script has no network/storage/markup-
 injection capability. Best-effort buffer clearing and browser download
 restrictions do not promise memory erasure, private filesystem permissions, no
-overwrite, or protection from a malicious extension or compromised host. A
-release still requires independent security audit.
+overwrite, or protection from a malicious extension or compromised host. No
+person has audited it.
 
 Guarded by `TestCreateInspectExtractAndRefuse`,
 `TestCreatePFXFromEncryptedKey`, `TestEncryptedPFXCreationRefusesUnsafeInputs`,
