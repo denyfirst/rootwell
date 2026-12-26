@@ -376,7 +376,8 @@ tr -d '\r' <"${here}/docs/releasing.md" |
 	exit 1
 }
 tag=$(sed -n 's/^git tag -s \(v[0-9.]*\) .*/\1/p' "${tmp}/statement")
-# What the push asks for afterwards.
+# What the push asks for afterwards. On Linux PowerShell writes codes for the
+# terminal before it, on the same line.
 echo 'Write-Host "kept: $commit"' >>"${tmp}/statement"
 cd "${work}/scripts"
 makes() { # $1 yes or no, $2 what, [$3 the commit of the tag]
@@ -388,7 +389,7 @@ makes() { # $1 yes or no, $2 what, [$3 the commit of the tag]
 	if grep -q 'STOP: a check on main is not green' "${tmp}/out"; then said=no; fi
 	kept=none
 	if [ "$1" = yes ]; then kept=${3-${new}}; fi
-	if [ "${there}${said}" = "$1$1" ] && grep -q "^kept: ${kept}" "${tmp}/out" &&
+	if [ "${there}${said}" = "$1$1" ] && grep -q "kept: ${kept}" "${tmp}/out" &&
 		{ [ "$1" = no ] || [ "$(git rev-parse "${tag}^{commit}")" = "${kept}" ]; }; then echo "ok    $2"; else wrong "$2"; fi
 	git tag -d "${tag}" >/dev/null 2>&1 || true
 }
