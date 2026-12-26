@@ -599,11 +599,21 @@ takes_files() {
     tolower($1) == "include" { for (i = 2; i <= NF; i++) if ($i ~ /^(\/etc\/ssh\/)?sshd_config\.d\/\*(\.conf)?$/) found = 1 }
     END { exit !found }' /etc/ssh/sshd_config
 }
+# Whether one of SSH's Match blocks goes by where a connection comes from, or
+# to: sshd names every block it reads, those in other files too (ADR 0124). $1 is
+# the connection, as sshd -C takes it.
+goes_by_address() {
+  sshd -ddd -T -C "$1" 2>&1 >/dev/null | sed -n "s/^debug3: checking syntax for 'Match \(.*\)'.*/\1/p" |
+    grep -Eqi '(^|[[:space:]])(address|host|localaddress|localport|rdomain)([[:space:]=]|$)'
+}
 # Whether this server's SSH lets the person's account forward to Rootwell's
 # port, asked of sshd itself, with its Match blocks applied as for this
 # connection. If not, the lines that allow that one account that one address
 # (ADR 0105): what it may forward to already stays, and nothing else opens,
-# for it or for any other account.
+# for it or for any other account. The lines hold for every connection of the
+# account, and what was asked holds for this one. So where a block goes by
+# where a connection comes from, there are none: they could open for all what
+# only one place may reach, or take from another place what it has.
 forwarding() {
   # shellcheck disable=SC2046 # four fields, split on purpose
   set -- $(connection)
@@ -660,6 +670,16 @@ forwarding() {
 This server's SSH does not let ${account} forward to Rootwell's port, though
 ${rule}
 allows it: a Match block in a file that SSH reads before that one says no.
+END
+    return 0
+  fi
+  if goes_by_address "${spec}"; then
+    cat <<END
+
+This server's SSH does not let ${account} forward to Rootwell's port. It has
+rules that go by where a connection comes from, so lines for the whole account
+could open too much or take something away, and none are given here.
+docs/install.md, "If SSH refuses to forward", shows what to add to those rules.
 END
     return 0
   fi

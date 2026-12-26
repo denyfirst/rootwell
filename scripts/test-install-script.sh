@@ -259,7 +259,13 @@ printf '#!/bin/sh\n[ "$*" != "cat ssh.service" ] || test ! -e /stub/no-ssh-unit\
 chmod 0755 /usr/bin/systemctl
 # The stand-in sshd says what /stub/sshd-says holds, as sshd -T would, and
 # fails without it; OpenSSH itself is checked by scripts/test-ssh-rule.sh.
-printf '#!/bin/sh\necho "$*" >>/stub/sshd\ntest -f /stub/sshd-says || exit 1\ncat /stub/sshd-says\n' >/usr/sbin/sshd
+cat >/usr/sbin/sshd <<'END'
+#!/bin/sh
+echo "$*" >>/stub/sshd
+test -f /stub/sshd-says || exit 1
+case "$1" in -ddd) if test -f /stub/sshd-blocks; then cat /stub/sshd-blocks >&2; fi ;; esac
+cat /stub/sshd-says
+END
 chmod 0755 /usr/sbin/sshd
 # install.sh waits a second between looks at the log; here nothing is late.
 mv /usr/bin/sleep /usr/bin/sleep.real
@@ -1225,6 +1231,14 @@ on_terminal v1.0.0 '' || true
 check 'with forwarding refused, it gives her lines' holds /tmp/out 'printf '"'"'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf'
 check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
 check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
+on_terminal v1.0.0 '' || true
+check 'where SSH goes by the address, it gives no SSH lines' lacks /tmp/out sshd_config.d
+check 'and says why, and where to read on' holds /tmp/out 'rules that go by where a connection comes from'
+rm "${S}/sshd-blocks"
 
 installed v1.0.0 "${digest1}" none
 printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"

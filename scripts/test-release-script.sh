@@ -216,6 +216,30 @@ for unseen in assume-unchanged skip-worktree; do
 	git checkout -q -- scripts/check-release-tag.sh
 done
 
+# Another commit in place of the tag's, under the name of the first: git then
+# reads the other one wherever it is asked for the tag's.
+honest=$(git rev-parse HEAD)
+printf ': >"%s"\n' "${tmp}/changed-ran" >>scripts/check-release-tag.sh
+git commit -q -m 'another check' scripts/check-release-tag.sh
+other=$(git rev-parse HEAD)
+git checkout -q --detach "${tag}"
+git replace "${honest}" "${other}"
+git checkout -q -f "${tag}" -- .
+if [ "$(git rev-parse HEAD)" != "${honest}" ] || [ -n "$(git status --porcelain)" ] || ! grep -q changed-ran scripts/check-release-tag.sh; then
+	wrong 'git sees that another commit stands in for the tag, so this tries nothing'
+fi
+run none
+if [ "${status}" = 0 ] || ! has 'has changes before anything runs' || ! has 'M scripts/check-release-tag.sh' ||
+	has 'Checking the tag' || [ -e "${tmp}/changed-ran" ]; then
+	wrong "another commit under git replace did not stop it before anything ran"
+else
+	echo "ok    another commit under git replace stops it before anything runs"
+fi
+rm -f "${tmp}/changed-ran"
+git replace -d "${honest}" >/dev/null
+git checkout -q -f "${tag}" -- .
+[ -z "$(git status --porcelain)" ] || wrong 'the checkout did not come back to the tag'
+
 for stray in scripts/build.log .github/build.log git.exe; do
 	: >"${stray}"
 	run none

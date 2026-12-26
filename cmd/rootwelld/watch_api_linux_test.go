@@ -341,6 +341,54 @@ func TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds(t *testing.T) {
 	}
 }
 
+// A run whose time ends during a check says nothing about that website: it
+// stays as it was, and is due in the next run (ADR 0124). A website that failed
+// in time is recorded, also when the run ends right after.
+func TestLinuxTheEndOfARunIsNoFaultOfTheWebsite(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": "a.example"}); w.code != http.StatusCreated {
+		t.Fatalf("watch: %d", w.code)
+	}
+	at := time.Now()
+	g.now = func() time.Time { return at }
+	g.notify = func(context.Context, string, string) (bool, error) { t.Error("told"); return true, nil }
+	state := func() string {
+		sites, err := g.watches.List()
+		if err != nil || len(sites) != 1 {
+			t.Fatalf("%+v %v", sites, err)
+		}
+		return sites[0].State
+	}
+	for name, end := range map[string]func(func()){
+		"its time ends":  func(cancel func()) { cancel() },
+		"Rootwell stops": func(func()) { g.mu.Lock(); g.closed = true; g.mu.Unlock() },
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+			end(cancel)
+			return websitechain.Report{}, websiteprobe.ErrConnection
+		}
+		err := g.checkWatched(ctx)
+		if !errors.Is(err, ctx.Err()) || state() != "" || g.websiteBusy {
+			t.Fatalf("%s: %v, recorded as %q, the slot taken %v", name, err, state(), g.websiteBusy)
+		}
+		cancel()
+		g.mu.Lock()
+		g.closed, g.websiteLast = false, time.Time{}
+		g.mu.Unlock()
+		if due, err := g.watches.Due(at); err != nil || len(due) != 1 {
+			t.Fatalf("%s: due %+v %v", name, due, err)
+		}
+	}
+	g.notify = nil
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		return websitechain.Report{}, websiteprobe.ErrRefused
+	}
+	if err := g.checkWatched(t.Context()); err != nil || state() != watchstore.Unreachable {
+		t.Fatalf("a website that does not answer: %v, recorded as %q", err, state())
+	}
+}
+
 // Where the vault stops working after an alert's own trouble, a run names both.
 func TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails(t *testing.T) {
 	for name, arrived := range map[string]bool{"at the mark": true, "at the next site": false} {

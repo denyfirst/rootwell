@@ -371,3 +371,100 @@ func TestTheAnswerToACheckMayComeLaterThanOthers(t *testing.T) {
 		}
 	}
 }
+
+// slotWriter notes whether Website check's slot was free when the answer was
+// written, and by when it was taken: a person's client can take a minute.
+type slotWriter struct {
+	*httptest.ResponseRecorder
+	g    *gate
+	busy bool
+}
+
+func (w *slotWriter) Write(p []byte) (int, error) {
+	w.g.mu.Lock()
+	w.busy = w.busy || w.g.websiteBusy
+	w.g.mu.Unlock()
+	return w.ResponseRecorder.Write(p)
+}
+
+// The slot is free once a check is over, before anybody takes its answer, and
+// also when the check fails or breaks (ADR 0124).
+func TestAnAnswerNobodyTakesKeepsNoSlot(t *testing.T) {
+	g, cookie, _ := readyGate(t)
+	ask := func() *slotWriter {
+		g.websiteLast = time.Time{}
+		r := httptest.NewRequest("POST", "https://"+localHost+"/api/website-check", strings.NewReader(websiteConsent))
+		for name, value := range map[string]string{pageKeyHeader: testPageKey, "Content-Type": "application/json",
+			"Origin": "https://" + localHost, "X-Rootwell-Request": "1"} {
+			r.Header.Set(name, value)
+		}
+		r.AddCookie(cookie)
+		w := &slotWriter{ResponseRecorder: httptest.NewRecorder(), g: g}
+		func() {
+			defer func() { _ = recover() }()
+			g.ServeHTTP(w, r)
+		}()
+		return w
+	}
+	during := false
+	for name, tc := range map[string]struct {
+		check func() (websitechain.Report, error)
+		code  int
+	}{
+		"a report":  {func() (websitechain.Report, error) { return websitechain.Report{State: "verified"}, nil }, http.StatusOK},
+		"a failure": {func() (websitechain.Report, error) { return websitechain.Report{}, websiteprobe.ErrDNS }, http.StatusBadGateway},
+		"a panic":   {func() (websitechain.Report, error) { panic("a fault in the check") }, http.StatusOK},
+	} {
+		during = false
+		g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+			g.mu.Lock()
+			during = g.websiteBusy
+			g.mu.Unlock()
+			return tc.check()
+		}
+		w := ask()
+		if w.Code != tc.code || !during || w.busy || g.websiteBusy {
+			t.Errorf("%s: %d, the slot taken during the check %v, while the answer is written %v, after it %v", name, w.Code, during, w.busy, g.websiteBusy)
+		}
+	}
+}
+
+// A stop signal ends the line at once: requests under way may finish for five
+// seconds, but no check begins in them (ADR 0124).
+func TestAStopBeginsNoCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, cookie, e := readyGate(t)
+		base, start := e.clock.now(), time.Now()
+		g.now = func() time.Time { return base.Add(time.Since(start)) }
+		checks := 0
+		g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+			checks++
+			return websitechain.Report{State: "verified"}, nil
+		}
+		ask := func() *httptest.ResponseRecorder {
+			return apiCall(g, "POST", "/api/website-check", websiteConsent, cookie, "https://"+localHost, true)
+		}
+		if w := ask(); w.Code != http.StatusOK || checks != 1 {
+			t.Fatalf("before the stop: %d, %d checks", w.Code, checks)
+		}
+		person, watched := make(chan *httptest.ResponseRecorder, 1), make(chan bool, 1)
+		go func() { person <- ask() }()
+		go func() { watched <- g.websiteTurn(t.Context(), false, always) }()
+		synctest.Wait()
+		var none atomic.Pointer[tls.Certificate]
+		began := time.Now()
+		if err := newServer(g, &none, io.Discard, time.Now).Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if w := <-person; w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Rootwell is stopping") {
+			t.Fatalf("a person's check in line: %d %s", w.Code, w.Body)
+		}
+		if <-watched || checks != 1 || time.Since(began) > websiteLook {
+			t.Fatalf("a watched check in line, %d checks, after %v", checks, time.Since(began))
+		}
+		time.Sleep(websiteGap)
+		if w := ask(); w.Code != http.StatusServiceUnavailable || checks != 1 {
+			t.Fatalf("a check asked for during the stop: %d, %d checks", w.Code, checks)
+		}
+	})
+}

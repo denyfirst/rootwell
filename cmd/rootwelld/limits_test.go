@@ -11,13 +11,20 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/denyfirst/rootwell/internal/accountstore"
 )
 
 // callFrom is call from a given address, with any cookies.
 func callFrom(g *gate, source, method, route, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	return callAs(g, testPageKey, source, method, route, body, cookies...)
+}
+
+// callAs is callFrom in the browser that has the page key.
+func callAs(g *gate, key, source, method, route, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "https://"+localHost+route, strings.NewReader(body))
 	r.RemoteAddr = source
-	r.Header.Set(pageKeyHeader, testPageKey)
+	r.Header.Set(pageKeyHeader, key)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -35,15 +42,6 @@ func callFrom(g *gate, source, method, route, body string, cookies ...*http.Cook
 
 // idOf is the session ID a session cookie names.
 func idOf(c *http.Cookie) [32]byte { return sha256.Sum256([]byte(c.Value)) }
-
-func deviceCookieOf(w *httptest.ResponseRecorder) *http.Cookie {
-	for _, c := range w.Result().Cookies() {
-		if c.Name == deviceCookie && c.MaxAge > 0 {
-			return c
-		}
-	}
-	return nil
-}
 
 func passwordBody(password string) string {
 	return `{"name":"` + testName + `","password":"` + password + `"}`
@@ -139,63 +137,56 @@ func TestTheOwnerSignsInAsSoonAsAWaitEnds(t *testing.T) {
 func TestAKnownDeviceIsNotLockedOutByOthers(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	const owner, other = "127.0.0.1:50000", "198.51.100.7:1"
+	known := func() bool { return e.g.accounts.KnownDevice(testName, deviceMark(testPage)) }
 	w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword))
-	if w.Code != http.StatusNoContent || deviceCookieOf(w) != nil {
-		t.Fatalf("the password step: %d, device cookie %v", w.Code, deviceCookieOf(w))
+	if w.Code != http.StatusNoContent || known() {
+		t.Fatalf("the password step: %d, and the browser is known: %v", w.Code, known())
 	}
 	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w))
-	first := deviceCookieOf(w)
-	if w.Code != http.StatusNoContent || first == nil {
-		t.Fatalf("the code step: %d, no device cookie", w.Code)
+	if w.Code != http.StatusNoContent || !known() {
+		t.Fatalf("the code step: %d, and the browser is known: %v", w.Code, known())
 	}
-	if !first.HttpOnly || !first.Secure || first.SameSite != http.SameSiteStrictMode || first.Path != "/" || first.Domain != "" ||
-		first.MaxAge != 30*24*60*60 || len(first.Value) != 43 {
-		t.Fatalf("device cookie %+v", first)
+	// No cookie says so: another program at localhost could change it.
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != cookieName {
+		t.Fatalf("a complete sign-in sets %v", c)
 	}
 	// Someone guesses at the name from elsewhere, and others on the server
 	// fail from its own address.
 	for range nameFailures {
-		callFrom(e.g, other, "POST", "/api/session", passwordBody("not the password at all"))
+		signInFrom(e.g, other, testName, "not the password at all")
 	}
 	for i := range sourceFailures {
-		callFrom(e.g, "127.0.0.1:1", "POST", "/api/session", `{"name":"`+fmt.Sprintf("n%d", i)+`","password":"not the password at all"}`)
+		signInFrom(e.g, "127.0.0.1:1", fmt.Sprintf("n%d", i), "not the password at all")
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("a browser without the device cookie: %d", w.Code)
+	if w := signInFrom(e.g, owner, testName, testPassword); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("a browser that never signed in: %d", w.Code)
 	}
-	w = callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), first)
+	w = callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("the known device's password: %d", w.Code)
 	}
-	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), first)
-	second := deviceCookieOf(w)
-	if w.Code != http.StatusNoContent || second == nil || second.Value == first.Value {
-		t.Fatalf("the known device's code: %d, device cookie %v", w.Code, second)
-	}
-	if !e.g.accounts.KnownDevice(testName, deviceMark(idOf(second), testPage)) {
-		t.Fatal("the account does not know the new device cookie")
-	}
-	// Each sign-in replaces the device cookie: the old one is forgotten.
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), first); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("the replaced device cookie: %d", w.Code)
-	}
-	// A device cookie of the right shape that the account never saw is no
-	// help, and two device cookies count as none.
-	forged := &http.Cookie{Name: deviceCookie, Value: strings.Repeat("A", 43)}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), forged); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("an unknown device cookie: %d", w.Code)
-	}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), forged, second); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("two device cookies: %d", w.Code)
+	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w))
+	if w.Code != http.StatusNoContent || !known() {
+		t.Fatalf("the known device's code: %d", w.Code)
 	}
 	// A known device's own failures still count, against it alone.
+	others := tables(e.g)
 	for i := range nameFailures {
-		if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all"), second); w.Code != http.StatusUnauthorized {
+		if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all")); w.Code != http.StatusUnauthorized {
 			t.Fatalf("the device's failure %d: %d", i, w.Code)
 		}
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), second); w.Code != http.StatusTooManyRequests {
+	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("the device after its own five failures: %d", w.Code)
+	}
+	others[byDevice] += nameFailures
+	if got := tables(e.g); got != others {
+		t.Fatalf("the device's failures counted as %v, not %v", got, others)
+	}
+	// Thirty days after its last sign-in it is a browser like any other.
+	e.clock.add(accountstore.DeviceLife)
+	if known() {
+		t.Fatal("the browser is known after thirty days")
 	}
 }
 
@@ -367,11 +358,11 @@ func tables(g *gate) (out [limitKinds]int) {
 func TestARightPasswordCountsUntilACodeFollows(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	const owner = "192.0.2.50:1"
-	device, _ := ownerDevice(t, e, owner)
+	ownerSignsIn(t, e, testPageKey, owner)
 	if got := tables(e.g); got != [limitKinds]int{} {
 		t.Fatalf("a complete sign-in left counts: %v", got)
 	}
-	w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device)
+	w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("the owner's password: %d", w.Code)
 	}
@@ -392,17 +383,17 @@ func TestARightPasswordCountsUntilACodeFollows(t *testing.T) {
 	// The password paid for one code each, though the name waits; a second
 	// one waits too.
 	for i, c := range theirs {
-		if w := callFrom(e.g, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusUnauthorized {
+		if w := callAs(e.g, otherPageKey, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusUnauthorized {
 			t.Fatalf("the first code of sign-in %d: %d", i, w.Code)
 		}
-		if w := callFrom(e.g, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusTooManyRequests {
+		if w := callAs(e.g, otherPageKey, "198.51.100.1:1", "POST", "/api/session/code", `{"code":"000000"}`, c); w.Code != http.StatusTooManyRequests {
 			t.Fatalf("the second code of sign-in %d: %d", i, w.Code)
 		}
 	}
 	if got := tables(e.g); got != [limitKinds]int{bySource: nameFailures, byName: nameFailures, byDevice: 1} {
 		t.Fatalf("counts after five right passwords and five wrong codes: %v", got)
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, half, device); w.Code != http.StatusNoContent {
+	if w := callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, half); w.Code != http.StatusNoContent {
 		t.Fatalf("the owner's code: %d %s", w.Code, w.Body)
 	}
 }

@@ -407,14 +407,14 @@ func TestPasskeysAreAddedUsedAndRemovedWithTheirRevisions(t *testing.T) {
 }
 
 // What a stranger can time says nothing about which names have an account: a
-// device cookie the account does not know is looked up with the same work
+// page key the account does not know is looked up with the same work
 // whatever the name, and a wrong password costs one password hash, also for
 // the first unknown name after a start.
 func TestAnUnknownNameTakesTheSameWork(t *testing.T) {
 	s, v, c, _ := newStore(t)
 	setUp(t, s, c, "ada")
 	for n := range byte(MaxDevices) {
-		if err := s.RememberDevice("ada", 1, device(n), [32]byte{}); err != nil {
+		if err := s.RememberDevice("ada", 1, device(n)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -456,46 +456,51 @@ func TestDevicesAreKnownForAWhileAndForgottenWithThePassword(t *testing.T) {
 	if s.KnownDevice("ada", device(1)) || s.KnownDevice("bob", device(1)) {
 		t.Fatal("a device is known before it signed in")
 	}
-	if err := s.RememberDevice("ada", 1, device(1), [32]byte{}); err != nil {
+	if err := s.RememberDevice("ada", 1, device(1)); err != nil {
 		t.Fatal(err)
 	}
 	if a, _ := s.Get("ada"); a.Revision != 1 || !s.KnownDevice("ada", device(1)) || s.KnownDevice("bob", device(1)) {
 		t.Fatalf("remembered: revision %d", a.Revision)
 	}
-	if err := s.RememberDevice("ada", 2, device(2), [32]byte{}); !errors.Is(err, ErrChanged) {
+	if err := s.RememberDevice("ada", 2, device(2)); !errors.Is(err, ErrChanged) {
 		t.Fatalf("a device for an old revision: %v", err)
 	}
-	// The next sign-in on the same device replaces its digest.
-	if err := s.RememberDevice("ada", 1, device(2), device(1)); err != nil {
+	// The thirty days count from its last sign-in, and then it is unknown.
+	c.at = c.at.Add(DeviceLife - time.Minute)
+	if err := s.RememberDevice("ada", 1, device(1)); err != nil {
 		t.Fatal(err)
 	}
-	if s.KnownDevice("ada", device(1)) || !s.KnownDevice("ada", device(2)) {
-		t.Fatal("the replaced digest is still known, or the new one is not")
+	c.at = c.at.Add(DeviceLife - time.Minute)
+	if !s.KnownDevice("ada", device(1)) {
+		t.Fatal("a device is unknown within thirty days of its last sign-in")
 	}
-	// Thirty days later it is unknown.
-	c.at = c.at.Add(DeviceLife)
-	if s.KnownDevice("ada", device(2)) {
+	c.at = c.at.Add(time.Minute)
+	if s.KnownDevice("ada", device(1)) {
 		t.Fatal("a device is known after thirty days")
 	}
-	// Ten at most: the oldest goes first.
-	for n := range byte(MaxDevices + 1) {
+	// Ten at most, each once: the one that signed in longest ago goes first.
+	// The first of these signs in again after the others, so it stays, and the
+	// last one twice in a row, which takes nobody's place.
+	for _, n := range []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10, 10} {
 		c.at = c.at.Add(time.Minute)
-		if err := s.RememberDevice("ada", 1, device(10+n), [32]byte{}); err != nil {
+		if err := s.RememberDevice("ada", 1, device(10+n)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if s.KnownDevice("ada", device(10)) || !s.KnownDevice("ada", device(11)) || !s.KnownDevice("ada", device(10+MaxDevices)) {
-		t.Fatal("the eleventh device did not replace the oldest")
+	for n := range byte(MaxDevices + 1) {
+		if known := s.KnownDevice("ada", device(10+n)); known != (n != 1) {
+			t.Fatalf("device %d of eleven is known: %v", n, known)
+		}
 	}
 	// A new password forgets them all.
 	if _, err := s.ChangePassword("ada", 1, firstPassword, nextPassword); err != nil {
 		t.Fatal(err)
 	}
-	if s.KnownDevice("ada", device(11)) {
+	if s.KnownDevice("ada", device(20)) {
 		t.Fatal("a device is known after a password change")
 	}
 	// So does a setup that replaces the sign-in.
-	if err := s.RememberDevice("ada", 2, device(3), [32]byte{}); err != nil {
+	if err := s.RememberDevice("ada", 2, device(3)); err != nil {
 		t.Fatal(err)
 	}
 	setup, _, err := s.NewSetupCode("ada")

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -129,6 +130,25 @@ func TestTheServerSpeaksTLS13OnlyAndTheAuthorityVerifiesIt(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("a real HTTPS request: %d", response.StatusCode)
+	}
+	// Browsers send the cookies of every program at localhost. Fifteen of the
+	// largest a browser keeps leave Rootwell open; without end they do not.
+	for cookies, want := range map[int]int{15: http.StatusOK, 40: http.StatusRequestHeaderFieldsTooLarge} {
+		r, err := http.NewRequest("GET", "https://localhost:4180/login", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range cookies {
+			r.AddCookie(&http.Cookie{Name: fmt.Sprintf("other_app_%d", i), Value: strings.Repeat("j", 4000)})
+		}
+		response, err := client.Do(r)
+		if err != nil {
+			t.Fatalf("%d cookies of other programs: %v", cookies, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != want {
+			t.Fatalf("%d cookies of other programs: %d", cookies, response.StatusCode)
+		}
 	}
 	// A renewed certificate is served from the next connection on, also to a
 	// client that names no server, as one that connects by address does.

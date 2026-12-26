@@ -257,6 +257,16 @@ for (const name of ["private_large", "locked_large", "old_large"]) {
 $("request-own-file").files = [new File([bytesOf("leaf")], "shop.test.crt")];
 await submit();
 assert.match(statusText(), /Check the key file and its password/);
+// A worker that does not start, as after the session ended, blames no password.
+{
+  const run = win.rootwellCSRWorker.run;
+  win.rootwellCSRWorker.run = async () => { throw new Error("csr worker failed or timed out"); };
+  $("request-own-file").files = [new File([bytesOf("locked_key")], "shop.test.key")];
+  $("request-own-password").value = fixture.key_password;
+  await submit();
+  win.rootwellCSRWorker.run = run;
+  assert.equal(statusText(), "The request could not be made. Check that you are still signed in, then the key file.");
+}
 $("request-own-file").files = [new File([bytesOf("locked_key")], "shop.test.key")];
 $("request-own-password").value = fixture.key_password;
 await submit();

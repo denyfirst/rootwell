@@ -51,8 +51,9 @@ jobs:
           set -eu
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin main
-          git checkout -q FETCH_HEAD
+          # By its full name: git takes a tag called main before the branch.
+          git fetch -q --depth 1 origin +refs/heads/main:refs/remotes/origin/main
+          git checkout -q refs/remotes/origin/main
 
       - name: Read how the checks on main stand
         env:
