@@ -59,6 +59,8 @@
 
   // A message meant for the person, as opposed to an engine failure.
   class Plain extends Error {}
+  // The worker gave no answer: the file and its password may be right.
+  const notRead = "This page could not open it. Check that you are still signed in, then try again.";
 
   const wipe = (bytes) => { if (bytes instanceof Uint8Array) bytes.fill(0); };
 
@@ -129,7 +131,7 @@
       answer = JSON.parse(await globalThis.rootwellPrivateWorker.run(engine.module, "inspect", bytes, password || none(), "", "", none(), signal));
     } catch {
       if (signal.aborted) throw new Error("stopped");
-      return null;
+      throw new Plain(notRead);
     }
     if (answer && answer.error === "input-password-required") return { locked: true };
     if (answer && answer.error === "wrong-password") return { locked: true, wrong: true };
@@ -343,7 +345,7 @@
       draw();
     } catch (failure) {
       wipe(password);
-      if (ticket === generation) unlockError.textContent = failure instanceof Plain ? failure.message : "That password does not open this file.";
+      if (ticket === generation) unlockError.textContent = failure instanceof Plain ? failure.message : notRead;
     } finally {
       if (ticket === generation) { busy = false; unlockButton.disabled = false; controller = null; }
     }

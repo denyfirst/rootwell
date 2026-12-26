@@ -99,15 +99,11 @@ func (s *session) lifetime() time.Duration {
 
 // sessionID reads the one session cookie. A request with two is treated as
 // having none, so a cookie planted beside the real one cannot pick a session.
-func sessionID(r *http.Request) ([32]byte, bool) { return cookieDigest(r, cookieName) }
-
-// cookieDigest is the digest of the one cookie called name: 32 random bytes,
-// as unpadded base64url. Two of them count as none.
-func cookieDigest(r *http.Request, name string) ([32]byte, bool) {
+func sessionID(r *http.Request) ([32]byte, bool) {
 	var value string
 	count := 0
 	for _, c := range r.Cookies() {
-		if c.Name == name {
+		if c.Name == cookieName {
 			value = c.Value
 			count++
 		}

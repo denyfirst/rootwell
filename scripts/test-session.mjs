@@ -102,9 +102,16 @@ for (const page of ["../web/workbench/certificates.html", "../cmd/rootwelld/auth
   assert.equal((html.match(/aria-current="page"/g) || []).length, 1, `${page} marks exactly one current place`);
 }
 
-// opened is what the server answers when the page says that it opened.
+// opened is what the server answers when the page says that it is in use.
 function fixture(reply, opened = async () => ({ status: 204 })) {
-  const listeners = {};
+  const listeners = {}, acts = {}, waits = [];
+  // The page's own part, where it says that the session ended.
+  const element = (tag) => ({ tag, attributes: {}, children: [],
+    setAttribute(name, value) { this.attributes[name] = value; },
+    append(...parts) { this.children.push(...parts); },
+    remove() { inner.children = inner.children.filter((one) => one !== this); } });
+  const inner = { children: [], prepend(one) { this.children.unshift(one); } };
+  const clock = { now: 1_700_000_000_000 };
   const label = { textContent: "Sign out" };
   const button = { hidden: true, disabled: false, querySelector: (selector) => (assert.equal(selector, "span"), label),
     addEventListener: (name, fn) => { listeners[name] = fn; } };
@@ -112,9 +119,16 @@ function fixture(reply, opened = async () => ({ status: 204 })) {
   const rootwellPage = pageFor();
   vm.runInNewContext(source, {
     rootwellPage,
+    Date: { now: () => clock.now },
     document: { getElementById: (id) => (assert.equal(id, "rail-sign-out"), button),
-      addEventListener: (name, fn) => { assert.equal(name, "DOMContentLoaded"); fn(); } },
+      querySelector: (selector) => (assert.equal(selector, ".page-inner"), inner), createElement: element,
+      addEventListener: (name, fn, capture) => {
+        if (name === "DOMContentLoaded") return fn();
+        assert.equal(capture, true, `${name} is seen before the page's own scripts can stop it`);
+        acts[name] = fn;
+      } },
     window: {
+      setTimeout: (fn, after) => { waits.push(after); clock.now += after; queueMicrotask(fn); },
       fetch: async (url, options) => {
         checkHeaders(rootwellPage, options);
         assert.equal(options.credentials, "same-origin");
@@ -126,8 +140,10 @@ function fixture(reply, opened = async () => ({ status: 204 })) {
       location: { assign: (url) => visits.push(url), replace: (url) => replaced.push(url) },
     },
   });
-  return { button, label, requests, visits, opens, replaced, click: () => listeners.click() };
+  return { button, label, requests, visits, opens, replaced, acts, waits, clock, inner, click: () => listeners.click(),
+    act: async (name, isTrusted = true) => { acts[name]({ isTrusted }); await settled(); } };
 }
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // A page says once that it opened, with the page key: its cookie alone does
 // not count as use. Where nobody is signed in with both, it goes to the
@@ -140,6 +156,106 @@ for (const [status, goes] of [[204, []], [401, ["/login"]], [503, []], [400, []]
   assert.equal(page.opens[0].body, "{}");
   assert.deepEqual(page.replaced, goes, `the page after ${status}`);
   assert.deepEqual([page.requests.length, page.visits.length], [0, 0]);
+}
+
+// The tools ask the server for nothing, so somebody who works with one would
+// lose the session after fifteen minutes. The page says that it is in use when
+// the person does something in it, at most once a minute (ADR 0124).
+{
+  const page = fixture(() => ({ status: 204 }));
+  await settled();
+  assert.deepEqual(Object.keys(page.acts).sort(), ["change", "drop", "input", "keydown", "pointerdown"]);
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, 1, "it was said a moment ago");
+  page.clock.now += 59_999;
+  await page.act("keydown");
+  assert.equal(page.opens.length, 1, "at most once a minute");
+  for (const what of Object.keys(page.acts)) {
+    page.clock.now += 60_000;
+    const before = page.opens.length;
+    await page.act(what, false);
+    assert.equal(page.opens.length, before, `a ${what} that a script made is nobody's use`);
+    await page.act(what);
+    await page.act(what);
+    assert.equal(page.opens.length, before + 1, `a ${what} is use, and is said once`);
+  }
+  // Nobody there: nothing is said, however long the page stays open.
+  const before = page.opens.length;
+  page.clock.now += 3 * 60 * 60_000;
+  await settled();
+  assert.equal(page.opens.length, before);
+  // A clock put back does not silence the page.
+  page.clock.now -= 24 * 60 * 60_000;
+  await page.act("keydown");
+  assert.equal(page.opens.length, before + 1);
+  assert.deepEqual([page.inner.children.length, page.replaced.length, page.visits.length], [0, 0, 0]);
+}
+// The session ended while the page was open. It stays, since it may hold a new
+// key that is nowhere else, says so once, and goes on after a sign-in elsewhere.
+{
+  let answer = 204;
+  const page = fixture(() => ({ status: 204 }), async () => ({ status: answer }));
+  await settled();
+  answer = 401;
+  page.clock.now += 20 * 60_000;
+  await page.act("pointerdown");
+  assert.deepEqual(page.waits, [1000], "it asks once more, a moment later");
+  assert.equal(page.opens.length, 3);
+  assert.deepEqual([page.replaced, page.visits], [[], []], "the page is not left");
+  assert.equal(page.inner.children.length, 1);
+  const [note] = page.inner.children;
+  assert.equal(note.attributes.role, "alert");
+  assert.equal(note.className, "notice bad session-ended");
+  const parts = note.children[0].children;
+  assert.equal(parts.map((one) => one.textContent || one).join(""), "Your session has ended. Sign in again in a new tab, then go on here.");
+  assert.deepEqual([parts[1].tag, parts[1].href, parts[1].target, parts[1].rel], ["a", "/login", "_blank", "noopener"]);
+  await page.act("keydown");
+  assert.equal(page.opens.length, 5, "it asks again at once while it is signed out");
+  assert.equal(page.inner.children.length, 1, "and says so once");
+  answer = 204;
+  await page.act("pointerdown");
+  assert.equal(page.inner.children.length, 0, "signed in again");
+  const before = page.opens.length;
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, before);
+}
+// A fresh code gives the session a new cookie. What was on its way with the
+// old one is no end of the session.
+{
+  const answers = [204, 401, 204];
+  const page = fixture(() => ({ status: 204 }), async () => ({ status: answers.shift() }));
+  await settled();
+  page.clock.now += 60_000;
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, 3);
+  assert.deepEqual([page.inner.children.length, page.replaced.length], [0, 0]);
+}
+// A server that is busy, stopped or away says nothing about the session, and one
+// question at a time is enough.
+for (const status of [503, 0]) {
+  let answer = 204;
+  const page = fixture(() => ({ status: 204 }), async () => { if (!answer) throw new Error("offline"); return { status: answer }; });
+  await settled();
+  answer = status;
+  page.clock.now += 60_000;
+  await page.act("pointerdown");
+  assert.deepEqual([page.opens.length, page.inner.children.length, page.replaced.length], [2, 0, 0]);
+}
+{
+  let release;
+  const page = fixture(() => ({ status: 204 }), () => new Promise((resolve) => { release = () => resolve({ status: 204 }); }));
+  release();
+  await settled();
+  page.clock.now += 60_000;
+  await page.act("pointerdown");
+  page.clock.now += 60_000;
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, 2, "one question at a time");
+  release();
+  await settled();
+  page.clock.now += 60_000;
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, 3);
 }
 
 // Confirmed by the server: leave for the sign-in page.

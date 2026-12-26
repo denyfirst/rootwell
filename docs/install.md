@@ -122,6 +122,11 @@ ssh -L 4180:127.0.0.1:4180 you@your-server
 `install.sh` prints this line with your name and the server's address. Keep
 that window open while you use Rootwell.
 
+If you run Rootwell on more than one server, sign out of one before you open
+this line to another. Your browser takes them for one site, since both are
+`https://localhost:4180` to it, and sends the second server what signs it in
+to the first.
+
 - Open `https://localhost:4180`. The browser warns once, because it does not
   know Rootwell's authority yet. Download the authority with the link on the
   sign-in page, check that its fingerprint is the one `install.sh` printed,

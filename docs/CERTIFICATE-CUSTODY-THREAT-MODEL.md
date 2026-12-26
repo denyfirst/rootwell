@@ -218,8 +218,10 @@ code loses every saved certificate and key. The account's password, its phone
 codes, its passkeys and the export password do not protect a compromised
 host. A browser sends the session cookie to the other ports of `localhost`
 too; it opens nothing without the page key, which stays with Rootwell's own
-address (C123). Obtain independent specialist review before real-user
-custody. Do not import production secrets into a development build.
+address (C123). Another server opened at that same address through a tunnel,
+while the first one's session lasts, receives both and can act in it. Obtain
+independent specialist review before real-user custody. Do not import
+production secrets into a development build.
 
 Evidence: certificatepair generated RSA/ECDSA/Ed25519 and encrypted-key tests;
 vault and certstore sealing, atomicity, refusal and record-binding tests; Linux

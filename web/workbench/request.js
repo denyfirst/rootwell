@@ -290,7 +290,7 @@
       say();
       touch();
     } catch {
-      if (ticket === generation) say("bad", "The request could not be made. Check the key file and its password.");
+      if (ticket === generation) say("bad", "The request could not be made. " + (answer ? "Check the key file and its password." : "Check that you are still signed in, then the key file."));
     } finally {
       wipe(input);
       wipe(password);

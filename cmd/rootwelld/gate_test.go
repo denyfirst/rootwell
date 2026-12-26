@@ -458,16 +458,9 @@ func TestSessionsEndWhenIdleOrOldAndAStatusCheckIsNotUse(t *testing.T) {
 	e.signIn(t)
 }
 
+// signInFrom sends a name and a password from somebody else's browser.
 func signInFrom(g *gate, source, name, password string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader(`{"name":"`+name+`","password":"`+password+`"}`))
-	r.RemoteAddr = source
-	r.Header.Set(pageKeyHeader, testPageKey)
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Origin", "https://"+localHost)
-	r.Header.Set("X-Rootwell-Request", "1")
-	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
-	return w
+	return callAs(g, otherPageKey, source, "POST", "/api/session", `{"name":"`+name+`","password":"`+password+`"}`)
 }
 
 func TestOnlyFailuresCountPerNameAndPerSource(t *testing.T) {

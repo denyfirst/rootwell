@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,6 +152,11 @@ func TestLoadingAPageIsNotUseAndThePageSaysThatItOpened(t *testing.T) {
 	e.clock.add(idleLife - time.Minute)
 	if got := use(`{}`, testPageKey); got != http.StatusNoContent {
 		t.Fatalf("a page that opened: %d", got)
+	}
+	// So does what a page asks the API for.
+	e.clock.add(idleLife - time.Minute)
+	if w := keyed(g, "GET", "/api/inventory", "", []string{testPageKey}, c); w.Code != http.StatusOK {
+		t.Fatalf("the certificates, one minute before the end: %d", w.Code)
 	}
 	e.clock.add(idleLife - time.Minute)
 	if got := loadPage(g, "/inspect", c); got != http.StatusOK {
@@ -305,34 +311,45 @@ func TestASignInWithSomeoneElsesCookieLeavesTheirSession(t *testing.T) {
 	}
 }
 
-// The mark of a known browser is its cookie and its page key together: a
-// program that received the cookie cannot use up the browser's own tries.
-func TestADeviceCookieAloneIsNoKnownDevice(t *testing.T) {
-	e := newTestEnv(t).withAccount(t)
+// A known browser is its page key and nothing else. Another program at
+// localhost receives Rootwell's cookies and can put others in their place or
+// take them away: with none of it does it count as the owner's browser, or
+// keep that browser waiting (ADR 0124).
+func TestNoCookieMakesOrUnmakesAKnownBrowser(t *testing.T) {
 	const owner = "127.0.0.1:50000"
-	c := e.passwordStep(t, testPassword)
-	w := callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, c)
-	device := deviceCookieOf(w)
-	if w.Code != http.StatusNoContent || device == nil {
-		t.Fatalf("the sign-in: %d", w.Code)
-	}
-	for i := range nameFailures {
-		if w := keyed(e.g, "POST", "/api/session", passwordBody("not the password at all"), []string{otherPageKey}, device); w.Code != http.StatusUnauthorized {
-			t.Fatalf("the program's wrong password %d: %d", i, w.Code)
-		}
-	}
-	if got := tables(e.g); got[byDevice] != 0 || got[byName] != nameFailures || got[bySource] != nameFailures {
-		t.Fatalf("the program's failures counted as %v", got)
-	}
-	if w := keyed(e.g, "POST", "/api/session", passwordBody(testPassword), []string{otherPageKey}, device); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("the program after five failures: %d", w.Code)
-	}
-	w = callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("the owner's own browser: %d", w.Code)
-	}
-	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), device)
-	if w.Code != http.StatusNoContent || deviceCookieOf(w) == nil {
-		t.Fatalf("the owner's code: %d", w.Code)
+	planted := func(name string) *http.Cookie { return &http.Cookie{Name: name, Value: strings.Repeat("x", 42) + "A"} }
+	for what, cookies := range map[string][]*http.Cookie{
+		"none":                          nil,
+		"a planted session":             {planted(cookieName)},
+		"two of them":                   {planted(cookieName), planted(cookieName)},
+		"what marked a known one once":  {planted("__Host-rootwell_device")},
+		"cookies of the program itself": {{Name: "other_app", Value: strings.Repeat("j", 3800)}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newTestEnv(t).withAccount(t)
+			session := ownerSignsIn(t, e, testPageKey, owner)
+			// The program, on the owner's own address, with the cookies it was sent.
+			for i := range nameFailures {
+				if w := callAs(e.g, otherPageKey, owner, "POST", "/api/session", passwordBody("not the password at all"), session); w.Code != http.StatusUnauthorized {
+					t.Fatalf("the program's wrong password %d: %d", i, w.Code)
+				}
+			}
+			for i := range sourceFailures {
+				signInFrom(e.g, owner, fmt.Sprintf("n%d", i), "")
+			}
+			if got := tables(e.g); got[byDevice] != 0 || got[byName] < nameFailures || got[bySource] < sourceFailures {
+				t.Fatalf("the program's failures counted as %v", got)
+			}
+			if w := callAs(e.g, otherPageKey, owner, "POST", "/api/session", passwordBody(testPassword), session); w.Code != http.StatusTooManyRequests {
+				t.Fatalf("the program after its failures: %d", w.Code)
+			}
+			w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), cookies...)
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("the owner's own browser: %d", w.Code)
+			}
+			if w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w)); w.Code != http.StatusNoContent {
+				t.Fatalf("the owner's code: %d", w.Code)
+			}
+		})
 	}
 }

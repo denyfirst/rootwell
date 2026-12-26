@@ -447,6 +447,33 @@ await unlock(fixture.key_password);
 assert.equal($("convert-chip-info").textContent, "Private key · ECDSA P-256 · protected");
 assert.match(text((await save()).bytes), /^-----BEGIN PRIVATE KEY-----\n/);
 
+// A worker that does not start, as after the session ended, blames neither the
+// file nor its password, and the same password opens it once the worker runs.
+for (const [worker, name, dropped, info, password] of [
+  ["rootwellPrivateWorker", "old.key", "old_key", "Private key · ECDSA P-256 · protected", fixture.key_password],
+  ["rootwellPFXWorker", "shop.pfx", "pfx", null, fixture.pfx_password],
+]) {
+  const silent = "This page could not open it. Check that you are still signed in, then try again.";
+  const run = win[worker].run;
+  again();
+  await drop(file(name, dropped));
+  win[worker].run = async () => { throw new Error("worker failed or timed out"); };
+  await unlock(password);
+  assert.equal($("convert-unlock-error").textContent, silent, name);
+  assert.equal($("convert-formats").hidden, true);
+  win[worker].run = run;
+  await unlock(password);
+  assert.equal($("convert-formats").hidden, false, $("convert-unlock-error").textContent);
+  if (info) assert.equal($("convert-chip-info").textContent, info);
+  if (worker === "rootwellPrivateWorker") {
+    again();
+    win[worker].run = async () => { throw new Error("worker failed or timed out"); };
+    await drop(file(name, dropped));
+    assert.equal($("convert-error").textContent, silent);
+    win[worker].run = run;
+  }
+}
+
 // A private key too large is named, plain when it is dropped and locked when
 // its password is right; a wrong password is still a wrong password.
 {
