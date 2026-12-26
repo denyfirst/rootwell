@@ -16,6 +16,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -69,9 +70,9 @@ func alertAlways(code byte) func(int, net.Conn) error {
 	}
 }
 
-// A server that takes only RSA key exchange refuses a current greeting, with
-// an alert or by hanging up. Either way it is named, and no server is that
-// merely refuses.
+// A server that takes RSA key exchange and nothing current refuses a current
+// greeting, with an alert or by hanging up. Either way it is named, and no
+// server is that merely refuses.
 func TestAServerThatTakesOnlyRSAKeyExchangeIsNamed(t *testing.T) {
 	certificate, roots := rsaFixture(t)
 	only := func(suites ...uint16) func(int, net.Conn) error {
@@ -103,6 +104,7 @@ func TestAServerThatTakesOnlyRSAKeyExchangeIsNamed(t *testing.T) {
 		{"AES-128-GCM", only(tls.TLS_RSA_WITH_AES_128_GCM_SHA256), ErrOldKeys, 2},
 		{"AES-256-GCM", only(tls.TLS_RSA_WITH_AES_256_GCM_SHA384), ErrOldKeys, 2},
 		{"AES-128-CBC", only(tls.TLS_RSA_WITH_AES_128_CBC_SHA), ErrOldKeys, 2},
+		{"AES-128-CBC-SHA256", only(tls.TLS_RSA_WITH_AES_128_CBC_SHA256), ErrOldKeys, 2},
 		{"AES-256-CBC", only(tls.TLS_RSA_WITH_AES_256_CBC_SHA), ErrOldKeys, 2},
 		{"says that the offer is too weak", insufficient, ErrOldKeys, 2},
 		{"hangs up instead of an alert", hangsUp, ErrOldKeys, 3},
@@ -248,8 +250,26 @@ func TestAQuestionAskedForAnEndedSessionSaysNothing(t *testing.T) {
 	}
 }
 
+// largeKey is a certificate for an RSA key of 9,000 bits. Nobody holds the key,
+// and nothing here asks for it.
+func largeKey(t *testing.T) []byte {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := new(big.Int).SetBit(big.NewInt(1), 8999, 1)
+	c := &x509.Certificate{SerialNumber: big.NewInt(98), Subject: pkix.Name{CommonName: "Large"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, &rsa.PublicKey{N: n, E: 65537}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
 // More certificates than Rootwell reads, by number or by size, have a name of
-// their own, and none of them is shown. As many as it reads are read.
+// their own, and so has one that cannot be read. None of them is shown. As many
+// as it reads are read.
 func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 	certificate, roots := tlsFixture(t)
 	_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -274,6 +294,8 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 		}
 		return sent
 	}
+	// With its own bytes and the message's around it, 44 short of 262,144.
+	largest := 262100 - len(certificate.Certificate[0]) - (len(extra(99, 200<<10)) - 200<<10) - 16
 	for _, tc := range []struct {
 		name string
 		sent [][]byte
@@ -284,25 +306,128 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 		{"a hundred", chain(99, 0), ErrTooMany},
 		{"two that fit", chain(2, 60<<10), nil},
 		{"two too large together", chain(2, 65<<10), ErrTooMany},
+		// Past 256 KiB crypto/tls refuses them by itself, and just below it
+		// Rootwell has read all it reads from one connection.
+		{"a hair under what Go takes", [][]byte{certificate.Certificate[0], extra(99, largest)}, ErrTooMany},
+		{"more than Go takes", chain(5, 60<<10), ErrTooMany},
+		{"one that cannot be read", [][]byte{certificate.Certificate[0], []byte("no certificate")}, ErrUnreadable},
+		{"one with a larger key than Go takes", [][]byte{certificate.Certificate[0], largeKey(t)}, ErrUnreadable},
 	} {
 		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
 			t.Run(tc.name+" over "+tls.VersionName(version), func(t *testing.T) {
-				srv := newServer(t, func(_ int, conn net.Conn) error {
-					_ = tls.Server(conn, &tls.Config{MinVersion: version, MaxVersion: version, Certificates: []tls.Certificate{{Certificate: tc.sent, PrivateKey: certificate.PrivateKey}}}).Handshake()
-					return nil
-				})
-				r, err := probeAt(t, roots, srv.dial, "fd00::5", "10.0.0.5")
-				if tc.want == nil {
-					if err != nil || len(r.Presented) != len(tc.sent) || len(srv.dialed) != 1 {
-						t.Fatalf("%d shown, %v, dialed %v", len(r.Presented), err, srv.dialed)
+				// In a bubble, since this pipe holds nothing: an alert to a server
+				// that still writes waits for its deadline.
+				synctest.Test(t, func(t *testing.T) {
+					srv := newServer(t, func(_ int, conn net.Conn) error {
+						_ = tls.Server(conn, &tls.Config{MinVersion: version, MaxVersion: version, Certificates: []tls.Certificate{{Certificate: tc.sent, PrivateKey: certificate.PrivateKey}}}).Handshake()
+						return nil
+					})
+					r, err := probeAt(t, roots, srv.dial, "fd00::5", "10.0.0.5")
+					if tc.want == nil {
+						if err != nil || len(r.Presented) != len(tc.sent) || len(srv.dialed) != 1 {
+							t.Fatalf("%d shown, %v, dialed %v", len(r.Presented), err, srv.dialed)
+						}
+						return
 					}
-					return
-				}
-				var failure *Failure
-				if !errors.Is(err, tc.want) || !errors.As(err, &failure) || failure.Address != "10.0.0.5" || len(r.Presented) != 0 || len(srv.dialed) != 1 {
-					t.Fatalf("got %+v %v, dialed %v", r, err, srv.dialed)
-				}
+					var failure *Failure
+					if !errors.Is(err, tc.want) || !errors.As(err, &failure) || failure.Address != "10.0.0.5" || len(r.Presented) != 0 || len(srv.dialed) != 1 {
+						t.Fatalf("got %+v %v, dialed %v", r, err, srv.dialed)
+					}
+				})
 			})
+		}
+	}
+}
+
+// The check has 15 seconds in all. What the server said to the first greeting
+// is not lost when a later connection runs out of them.
+func TestWhatIsKnownOutlastsTheTimeOfTheCheck(t *testing.T) {
+	_, roots := rsaFixture(t)
+	for _, tc := range []struct {
+		name    string
+		ways    []time.Duration // how long each connection takes to be there
+		closing time.Duration   // and how long the server then waits to hang up
+		dials   int
+	}{
+		{"the question's answer runs out of time", []time.Duration{250 * time.Millisecond, 250 * time.Millisecond, 250 * time.Millisecond}, 4800 * time.Millisecond, 3},
+		{"the question runs out of time", []time.Duration{time.Second, time.Second, time.Minute}, time.Second, 3},
+		{"the second greeting runs out of time, after silence", []time.Duration{time.Second, time.Minute}, time.Hour, 2},
+		{"the second greeting runs out of time, after a hang-up", []time.Duration{time.Second, time.Minute}, time.Second, 2},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			dials, began := 0, time.Now()
+			_, err := probeAt(t, roots, func(ctx context.Context, _, _ string) (net.Conn, error) {
+				dials++
+				select {
+				case <-time.After(tc.ways[dials-1]):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				ours, theirs := net.Pipe()
+				go func() { _, _ = io.Copy(io.Discard, theirs) }()
+				go func() { time.Sleep(tc.closing); _ = theirs.Close() }()
+				return ours, nil
+			}, "10.0.0.5")
+			var failure *Failure
+			if !errors.Is(err, ErrHandshake) || !errors.As(err, &failure) || failure.Address != "10.0.0.5" || dials != tc.dials || time.Since(began) != Timeout {
+				t.Errorf("%s: %v with %d connections after %v", tc.name, err, dials, time.Since(began))
+			}
+			time.Sleep(2 * time.Hour) // the pipes close
+		})
+	}
+	// Nor is it lost when the question gets no connection, and no other address
+	// is asked for that.
+	var dialed []string
+	refuses := newServer(t, alertAlways(40))
+	_, err := probeAt(t, roots, func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dialed = append(dialed, address); len(dialed) == 2 {
+			return nil, syscall.ECONNREFUSED
+		}
+		return refuses.dial(ctx, network, address)
+	}, "10.0.0.5", "fd00::5")
+	if !errors.Is(err, ErrHandshake) || !slices.Equal(dialed, []string{"10.0.0.5:443", "10.0.0.5:443"}) {
+		t.Errorf("a question that was refused: %v, dialed %v", err, dialed)
+	}
+	// Where nothing answers at all, the check ends with its time.
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		_, err := probeAt(t, roots, func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}, "10.0.0.5", "fd00::5")
+		if err == nil || time.Since(began) != Timeout {
+			t.Errorf("a check that nothing ends: %v after %v", err, time.Since(began))
+		}
+	})
+}
+
+// No server is greeted for a session that ended while it was dialed, at the
+// first connection or at the question.
+func TestNoServerIsGreetedForAnEndedSession(t *testing.T) {
+	_, roots := tlsFixture(t)
+	for _, question := range []bool{false, true} {
+		may, dials := true, 0
+		got := make(chan int, 1)
+		_, err := probe(context.Background(), Target{"website.example.org", 443}, nil, func() bool { return may }, dependencies{
+			lookup: lookupOnly(t, "website.example.org", "10.0.0.5"),
+			dial: func(context.Context, string, string) (net.Conn, error) {
+				dials++
+				ours, theirs := net.Pipe()
+				if question && dials == 1 {
+					go func() { _ = alertAlways(40)(0, theirs); _ = theirs.Close() }()
+					return ours, nil
+				}
+				may = false
+				go func() {
+					n, _ := io.ReadFull(theirs, make([]byte, 100))
+					got <- n
+				}()
+				return ours, nil
+			},
+			roots: func() (*x509.CertPool, error) { return roots, nil }, now: time.Now,
+		})
+		if n := <-got; n != 0 || err == nil {
+			t.Errorf("question %v: the server got %d bytes after the session ended, %v", question, n, err)
 		}
 	}
 }

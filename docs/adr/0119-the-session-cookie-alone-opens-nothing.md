@@ -6,6 +6,9 @@ Accepted on 24 December 2026. It closes RW-02, the last finding of the audit of
 22 November 2026 that had to close before the first release. It amends
 [ADR 0088](0088-keybash-foundation.md) and
 [ADR 0112](0112-no-try-goes-uncounted.md).
+[ADR 0124](0124-what-the-read-before-the-release-found.md) changes points 4 and 5 and the
+second and third points of what it does not do, and adds one: two servers opened at
+one address.
 
 ## Context
 

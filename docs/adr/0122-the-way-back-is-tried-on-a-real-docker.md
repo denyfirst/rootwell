@@ -7,6 +7,8 @@ Accepted on 25 December 2026. It amends the terminal rule of
 `restore`, the tests of [ADR 0115](0115-what-the-second-re-review-changed.md), and
 the release procedure of [ADR 0108](0108-the-signing-machine-runs-only-the-tag.md)
 and [ADR 0116](0116-one-release-standard-for-every-denyfirst-product.md).
+[ADR 0124](0124-what-the-read-before-the-release-found.md) has `release.ps1` read no
+replaced objects, and corrects what is said below of Go's checksum database.
 
 ## Context
 

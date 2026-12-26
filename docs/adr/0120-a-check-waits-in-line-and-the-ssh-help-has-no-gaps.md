@@ -7,6 +7,9 @@ the [review of 16 December](../AUDIT-2026-12-16.md): RE-B7, the SSH help, and th
 note on Website check's turns. It amends
 [ADR 0101](0101-alert-channels-fit-and-stay-with-their-server.md) and
 [ADR 0105](0105-forwarding-for-one-account-and-a-restore-that-opens-every-record.md).
+[ADR 0124](0124-what-the-read-before-the-release-found.md) makes point 2 hold for a stop
+signal and for an answer that nobody takes, and gives no lines for SSH where a rule goes
+by where a connection comes from.
 
 ## Context
 

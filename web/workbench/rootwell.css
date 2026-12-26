@@ -448,6 +448,9 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .notice.bad { color: var(--insecure); background: var(--insecure-wash); }
 .notice.info { color: var(--ink-soft); background: var(--paper-sunk); }
 .notice.weak { color: var(--weak); background: var(--weak-wash); }
+/* Said on any page when the session ended under it; it stays in sight. */
+.session-ended { position: sticky; top: var(--sp-3); z-index: 5; margin: 0 0 var(--sp-5); box-shadow: var(--shadow); }
+.session-ended a { color: inherit; }
 
 /* ── Sign-in ────────────────────────────────────────────────────────────── */
 .signin { display: grid; place-items: center; min-height: 100vh; padding: var(--sp-5); }

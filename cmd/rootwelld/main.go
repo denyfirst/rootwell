@@ -332,16 +332,26 @@ func tlsConfig(current *atomic.Pointer[tls.Certificate]) *tls.Config {
 // the port can make it write; the rest are counted, not written (ADR 0099).
 const serverMessagesPerMinute = 10
 
+// maxHeaderBytes bounds a request's headers. Browsers send Rootwell the
+// cookies of every other program at localhost too, so it has room for fifteen
+// of the largest: with 8 KB, two of them shut Rootwell out of the browser
+// (ADR 0124).
+const maxHeaderBytes = 64 << 10
+
 // newServer is the HTTPS server serve runs: bounded reads, writes and
 // headers, and its own messages bounded on their way to messages.
 func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
-	return &http.Server{
+	server := &http.Server{
 		Handler: handler, TLSConfig: tlsConfig(current),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 8192,
+		MaxHeaderBytes: maxHeaderBytes,
 		ErrorLog:       log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
 	}
+	if g, ok := handler.(*gate); ok {
+		server.RegisterOnShutdown(g.stop)
+	}
+	return server
 }
 
 func serve(dir, keyFile, assetsDir string, listen []string) error {

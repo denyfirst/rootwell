@@ -167,7 +167,7 @@ func TestPasskeysSignInAndStandInForAFreshCode(t *testing.T) {
 	if w := call(g, "POST", "/api/passkey", asJSON(answer), again); w.Code != http.StatusConflict {
 		t.Fatalf("a replayed answer: %d", w.Code)
 	}
-	if got := tables(g); got != [limitKinds]int{bySource: 1, byName: 1} {
+	if got := tables(g); got != [limitKinds]int{byDevice: 1} {
 		t.Fatalf("a password without a code counts %v", got)
 	}
 	// A challenge made to add a passkey cannot sign.

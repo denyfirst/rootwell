@@ -191,7 +191,7 @@ func (g *gate) passkeyAnswerEndpoint(w http.ResponseWriter, r *http.Request) {
 	g.refund(tried)
 	g.succeed(s.name)
 	if s.stage == stageCode {
-		g.signedIn(w, r, s.name, a.Revision)
+		g.signedIn(r, s.name, a.Revision)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

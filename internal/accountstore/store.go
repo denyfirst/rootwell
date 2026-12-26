@@ -79,8 +79,8 @@ type accountRecord struct {
 	Devices   []storedDevice       `json:"devices,omitempty"`
 }
 
-// storedDevice is a device that signed in completely: one digest over its
-// device cookie and its page key (ADR 0119), and until when it counts.
+// storedDevice is a device that signed in completely: a digest over its page
+// key (ADR 0124), and until when it counts.
 type storedDevice struct {
 	Digest []byte `json:"digest"`
 	Until  string `json:"until"`
@@ -499,10 +499,10 @@ func (s *Store) KnownDevice(name string, digest [32]byte) bool {
 }
 
 // RememberDevice keeps digest as a device the account, still at revision,
-// signed in from, in place of replaces: the same device's earlier digest, if
-// it had one. Devices past DeviceLife go, and beyond MaxDevices the oldest.
-// It counts no revision, so no session ends.
-func (s *Store) RememberDevice(name string, revision uint64, digest, replaces [32]byte) error {
+// signed in from, for DeviceLife from now. Devices past it go, and beyond
+// MaxDevices those that signed in longest ago. It counts no revision, so no
+// session ends.
+func (s *Store) RememberDevice(name string, revision uint64, digest [32]byte) error {
 	return s.v.Update(func(t *vault.Tx) error {
 		r, err := s.readAccount(t, name)
 		if err != nil {
@@ -515,7 +515,7 @@ func (s *Store) RememberDevice(name string, revision uint64, digest, replaces [3
 		kept := make([]storedDevice, 0, len(r.Devices)+1)
 		for _, d := range r.Devices {
 			until, err := time.Parse(timeLayout, d.Until)
-			if err != nil || !now.Before(until) || bytes.Equal(d.Digest, replaces[:]) || bytes.Equal(d.Digest, digest[:]) {
+			if err != nil || !now.Before(until) || bytes.Equal(d.Digest, digest[:]) {
 				continue
 			}
 			kept = append(kept, d)

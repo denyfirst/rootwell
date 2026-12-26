@@ -110,10 +110,10 @@ gh run list --workflow ci.yml --branch main --event push --commit "$(git rev-par
   GitHub created the package private, make it public, link it to this
   repository, and run the workflow again for the same tag.
 - **Tags that nobody can delete or move, and that only an administrator
-  can create**: two `v*` tag rulesets on this repository. "Released tags
-  are immutable" restricts updates and deletions, with no bypass at all.
-  "Only admins create release tags" restricts creations, with Repository
-  admin allowed through. They are separate because a bypass applies to
+  can create**: two tag rulesets on this repository. "Released tags are
+  immutable" restricts updates and deletions of `v*`, with no bypass at all.
+  "Only admins create release tags" restricts creations, for every name, with
+  Repository admin allowed through. They are separate because a bypass applies to
   every rule in its ruleset: one ruleset with the admin bypass would let
   an administrator move a release tag too. Without the first, a signature
   over a tag says nothing about what was released; without the second,
@@ -140,13 +140,16 @@ change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
 ```powershell
 git checkout main
 git pull
-git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release."
+$commit = git rev-parse HEAD
+git tag -s v0.1.0-rc1 -m "Dry run of the release procedure. Not a release." $commit
 if ("$(git remote get-url --push --all origin)" -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)denyfirst/rootwell(\.git)?$') {
 Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
 } elseif ("$(git ls-remote origin refs/heads/main)" -cne "$(git rev-parse 'v0.1.0-rc1^{commit}')`trefs/heads/main") {
 Write-Host "STOP: v0.1.0-rc1 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0-rc1"
 } elseif ("$(gh run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit (git rev-parse 'v0.1.0-rc1^{commit}') --limit 1 --json conclusion --jq '.[].conclusion')" -cne 'success') {
 Write-Host "STOP: CI on main has not said success for the commit of v0.1.0-rc1; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0-rc1"
+} elseif ("$(git rev-parse 'v0.1.0-rc1^{commit}')" -cne $commit) {
+Write-Host "STOP: v0.1.0-rc1 is not on the commit it was to be made on in this window; nothing was pushed. Take the tag away here, and begin again where it is made: git tag -d v0.1.0-rc1"
 } else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
@@ -190,8 +193,9 @@ git pull
 Select-String -Path docs\install.md, docs\verify.md -Pattern '^V=' | ForEach-Object { $_.Line }
 
 # The scheduled checks, on this commit and not on yesterday's. The statement
-# that makes the tag waits for the first two. The third says which versions are
-# behind, in an issue: that stops nothing, so read it and decide.
+# that makes the tag takes none older than a day, and waits for the first two.
+# The third says which versions are behind, in an issue: that stops nothing, so
+# read it and decide.
 gh workflow run security-watch.yml
 gh workflow run fuzz.yml
 gh workflow run versions.yml
@@ -203,12 +207,14 @@ gh pr list --state open
 
 git log --oneline -1              # the commit this will release
 
-# No tag while a check on this commit is not green: CI after the merge, known
-# vulnerabilities, the public roots and every fuzz target. It waits for what
-# still runs, about twenty minutes and forty at most, and names what is red.
-if ("$(git -c 'alias.checks=!sh scripts/main-checks.sh' checks HEAD)" -ceq 'green') {
-git tag -s v0.1.0 -m "rootwell v0.1.0"
-} else { Write-Host 'STOP: a check on main is not green, or gave no answer; no tag was made' }
+# No tag while a check on this commit is not green: CI after the merge, and
+# from the last day known vulnerabilities, the public roots and every fuzz
+# target. It waits for what still runs, about twenty minutes and forty at
+# most, and names what is red. The commit is kept, so the tag goes on the one
+# that was asked about even if this folder moves on meanwhile.
+if (($commit = git rev-parse HEAD) -and "$(git -c 'alias.checks=!sh scripts/main-checks.sh' checks $commit)" -ceq 'green') {
+git tag -s v0.1.0 -m "rootwell v0.1.0" $commit
+} else { $commit = 'none'; Write-Host 'STOP: a check on main is not green, or gave no answer; no tag was made' }
 
 # Pushed only from this repository, and only on the commit GitHub's main is
 # on, asked at this moment, once CI has passed it there: a pushed tag stays
@@ -224,15 +230,19 @@ Write-Host "STOP: this is not rootwell's repository; nothing was pushed. Take th
 Write-Host "STOP: v0.1.0 is not on the commit GitHub's main is on; nothing was pushed. Take the tag away here: git tag -d v0.1.0"
 } elseif ("$(gh run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit (git rev-parse 'v0.1.0^{commit}') --limit 1 --json conclusion --jq '.[].conclusion')" -cne 'success') {
 Write-Host "STOP: CI on main has not said success for the commit of v0.1.0; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0"
+} elseif ("$(git rev-parse 'v0.1.0^{commit}')" -cne $commit) {
+Write-Host "STOP: v0.1.0 is not on the commit it was to be made on in this window; nothing was pushed. Take the tag away here, and begin again where it is made: git tag -d v0.1.0"
 } else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
 ```
 
 After a `STOP`, end the wait for a build with Ctrl+C. Where no tag was made, the
-push says so and pushes nothing. Find out why the check is red. One that failed
-for a reason outside the code, such as a network, is started again, and the
-statement pasted again: the newest answer counts. A known vulnerability in the
+push says so and pushes nothing, and a tag left from an earlier try is not
+pushed either. Both statements belong in one window: the second one knows from
+the first which commit was asked about. Find out why the check is red. One that
+failed for a reason outside the code, such as a network, is started again, and
+the statement pasted again: the newest answer counts. A known vulnerability in the
 release before this one stops nothing, since this one is its cure.
 
 CI runs both statements as they are written here: the one that makes the tag
@@ -424,10 +434,12 @@ No one of these is enough alone.
 - **Every CI job that always runs is a required check of `main`.** One that
   is not named there can fail and still be merged.
 - **Nobody can delete or move a `v*` tag, and only an administrator can
-  create one**, in two separate rulesets, because a bypass applies to every
-  rule in its ruleset. Otherwise a signature over a tag says nothing about
-  what was released, and anybody able to push could start a release build.
+  create a tag of any name**, in two separate rulesets, because a bypass applies
+  to every rule in its ruleset. Otherwise a signature over a tag says nothing
+  about what was released, and anybody able to push could start a release
+  build. A tag called `main` could also be taken for the branch.
 - **Immutable releases.** A published release's files and tag never change.
 - The creation rule and immutable releases were turned on for Rootwell on
   16 December 2026, after the review; the rule against moving or deleting
-  a tag dates from 21 September 2026.
+  a tag dates from 21 September 2026. The creation rule covers every name, not
+  `v*` alone, since 27 December 2026.

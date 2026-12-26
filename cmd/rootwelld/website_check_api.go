@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -128,12 +129,22 @@ func (g *gate) websiteCheckEndpoint(w http.ResponseWriter, r *http.Request, s se
 		http.Error(w, "session no longer available", http.StatusUnauthorized)
 		return
 	}
+	g.mu.Lock()
+	stopping := g.stopping
+	g.mu.Unlock()
+	if !turn && stopping {
+		http.Error(w, "Rootwell is stopping. Try again once it runs.", http.StatusServiceUnavailable)
+		return
+	}
 	if !turn {
 		w.Header().Set("Retry-After", strconv.Itoa(int(websiteGap/time.Second)))
 		http.Error(w, "Another check is already waiting for its turn. Try again in a few seconds.", http.StatusTooManyRequests)
 		return
 	}
-	defer func() { g.mu.Lock(); g.websiteBusy = false; g.mu.Unlock() }()
+	// The slot is free again once the check is over, not once its answer is
+	// taken: that can last a minute (ADR 0124).
+	over := sync.OnceFunc(func() { g.mu.Lock(); g.websiteBusy = false; g.mu.Unlock() })
+	defer over()
 	check := g.websiteCheck
 	if check == nil {
 		check = websiteprobe.Probe
@@ -141,6 +152,7 @@ func (g *gate) websiteCheckEndpoint(w http.ResponseWriter, r *http.Request, s se
 	ctx, cancel := context.WithTimeout(r.Context(), websiteLimit)
 	defer cancel()
 	result, err := check(ctx, target, g.savedRoots(), permit)
+	over()
 	if !permit() || ctx.Err() != nil {
 		http.Error(w, "session or check no longer available", http.StatusUnauthorized)
 		return
@@ -177,9 +189,11 @@ func websiteFailure(target websiteprobe.Target, err error) string {
 	case errors.Is(err, websiteprobe.ErrNotTLS):
 		return at + " answered on port " + port + ", but not with HTTPS. Check the port; HTTPS is usually 443."
 	case errors.Is(err, websiteprobe.ErrOldKeys):
-		return at + " refused a current secure connection on port " + port + ". It takes only the old RSA key exchange, which the TLS standard no longer allows. Turn on TLS 1.3 on the server, or TLS 1.2 ciphers with ECDHE in their names."
+		return at + " refused a current secure connection on port " + port + ", but took the old RSA key exchange, which the TLS standard no longer allows. Turn on TLS 1.3 on the server, or TLS 1.2 ciphers with both ECDHE and GCM in their names."
 	case errors.Is(err, websiteprobe.ErrTooMany):
 		return at + " sends more certificates on port " + port + " than Rootwell reads: " + strconv.Itoa(websitechain.MaxCertificates) + " at most, and " + strconv.Itoa(websitechain.MaxCertificateBytes>>10) + " KiB together. A website needs its own certificate and its issuers', usually two to four in all. Check the certificate file on the server: it may hold a whole list of authorities."
+	case errors.Is(err, websiteprobe.ErrUnreadable):
+		return at + " sends a certificate on port " + port + " that Rootwell cannot read: it is damaged, or its RSA key is larger than 8,192 bits. Check the certificate file on the server."
 	case errors.Is(err, websiteprobe.ErrHandshake):
 		return at + " did not finish a secure connection on port " + port + ". It may accept only TLS 1.0 or 1.1, which browsers no longer allow."
 	case errors.Is(err, websiteprobe.ErrTrustStore):
@@ -235,7 +249,7 @@ func watchTarget(input string) (string, bool) {
 // refused at once. While both wait, the one that did not have the last turn
 // goes first, so they take turns and neither can keep the other from its own
 // (ADR 0101, ADR 0120). may says whether the check may still be made: it ends
-// the wait of a session that is over.
+// the wait of a session that is over. A stop ends the line at once.
 func (g *gate) websiteTurn(ctx context.Context, person bool, may func() bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -248,7 +262,7 @@ func (g *gate) websiteTurn(ctx context.Context, person bool, may func() bool) bo
 	}
 	*waits = true
 	defer func() { *waits = false }()
-	for !g.closed {
+	for !g.closed && !g.stopping {
 		now := g.now()
 		free := !g.websiteBusy && (g.websiteLast.IsZero() || now.Sub(g.websiteLast) >= websiteGap)
 		if free && (!*other || g.websitePersonLast != person) {
@@ -305,7 +319,16 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		cancel()
 		g.mu.Lock()
 		g.websiteBusy = false
+		closed := g.closed
 		g.mu.Unlock()
+		if err != nil && (closed || ctx.Err() != nil) {
+			// The run ended under the check. That is no fault of the website,
+			// which stays due for the next run.
+			if trouble != nil {
+				return trouble
+			}
+			return ctx.Err()
+		}
 		result := watchstore.Result{State: watchstore.Unreachable}
 		if err != nil {
 			result.Problems = []watchstore.Problem{{Code: watchstore.Unreachable, Text: websiteFailure(target, err)}}

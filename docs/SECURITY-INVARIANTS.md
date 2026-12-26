@@ -8,7 +8,7 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C123 — The session cookie alone opens nothing (ADR 0119)
+## C123 — The session cookie alone opens nothing (ADR 0119, ADR 0124)
 
 Browsers do not keep cookies apart by port, so another program that a person
 opens at Rootwell's name on another port receives Rootwell's cookies (audit
@@ -32,20 +32,34 @@ page key the first came with.
 The cookie alone still opens the pages, their scripts and the engine, since a
 browser cannot send a header when it follows a link. They are the same public
 code for everyone and hold nothing of the person's. Loading them is not use;
-each page with Sign out says once that it opened, with both secrets
-(`POST /api/session/use`), and goes to the sign-in page when nobody is signed
-in with both. `/login` and `/setup` are served whatever the cookie says, and
-their script asks who is signed in, so a browser that lost its page key meets
-the sign-in form.
+each page with Sign out says so itself, with both secrets
+(`POST /api/session/use`): when it opens, and when the person clicks, types or
+drops a file in it, at most once a minute, so a session can end up to a minute
+sooner than fifteen after the last of these. What a script does is not use, and
+an open page that nobody touches says nothing. Where nobody is signed in with
+both, a page that opens goes to the sign-in page; one that was open already
+stays, since it may hold a key that is nowhere else, and says that the session
+ended. `/login` and `/setup` are served whatever the cookie says, and their
+script asks who is signed in, so a browser that lost its page key meets the
+sign-in form.
 
-A browser is a known one (C110) by its device cookie and its page key
-together. The device cookie alone leaves its failures with the name and the
-address.
+A browser is a known one (C110) by its page key alone. No cookie makes it one
+or takes it away: another program at the address receives the cookies and can
+put others in their place.
 
 The page key opens nothing by itself, and the server never sends it back. It
 outlasts a sign-out; the cookie beside it is new at every step and out of any
 script's reach. A browser that keeps no data for the address is told so
 before a password or a setup code leaves the page.
+
+The other program's cookies come with every request too. The server reads 64 KiB
+of headers, room for fifteen of the largest cookies a browser keeps, and
+answers 431 to more; then only taking those cookies away helps.
+
+Two servers that a person opens at the same address, one after the other
+through a tunnel, are one address to the browser, and the second receives both
+secrets of the first. So a person signs out before the tunnel goes to another
+server.
 
 A program that can read the browser's own files or memory has both secrets;
 nothing here holds it back.
@@ -57,7 +71,8 @@ Guarded by `TestTheCookieAloneIsNoSessionToTheAPI`,
 `TestASignInWithSomeoneElsesCookieLeavesTheirSession`,
 `TestLoadingAPageIsNotUseAndThePageSaysThatItOpened`,
 `TestTheSignInPageIsServedWhateverTheCookieSays`,
-`TestADeviceCookieAloneIsNoKnownDevice`,
+`TestNoCookieMakesOrUnmakesAKnownBrowser`,
+`TestTheServerSpeaksTLS13OnlyAndTheAuthorityVerifiesIt`,
 `TestPagesAndScriptsNeedASignInAndWorkersReachNoNetwork`,
 `scripts/test-session.mjs` and `scripts/test-rootwelld-auth.mjs`.
 
@@ -225,7 +240,7 @@ Guarded by `TestACertificateWhoseRSAKeyIsTooLargeIsRefusedWhereEveryCertificateI
 `scripts/test-inspect.mjs`, `scripts/test-convert.mjs` and
 `scripts/test-certificates.mjs`.
 
-## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122, ADR 0123)
+## C119 — A release is built in public, signed apart, and rebuilt by anyone to the same bytes (ADR 0094, ADR 0108, ADR 0109, ADR 0115, ADR 0122, ADR 0123, ADR 0124)
 
 One build command, `scripts/build.sh`, makes every release artifact: the
 offline tools for five platforms, `rootwelld` for two, the container image and
@@ -262,16 +277,19 @@ workflow writes, in printable characters.
 out with nothing changed or added, ignored files the build could read
 included, and asks git again before the rebuild. It asks with an index made
 from the commit for that question, so a changed file the checkout's own index
-says not to look at is seen too. It takes no program named
+says not to look at is seen too, and it reads no object that `git replace` on that
+machine put in another's place (ADR 0124). It takes no program named
 `git` or `ssh-keygen` from the checkout and the build script only from the
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
-administrator can create one, and a published release cannot change
+administrator can create a tag, of any name, and a published release cannot change
 (repository settings). The statement in `docs/releasing.md` that makes a release's
 tag does so only when everything that runs on `main` by itself is green on that
-commit: CI, known vulnerabilities, the public roots and every fuzz target
-(ADR 0123). The one that pushes a tag does so only once CI has passed its commit on
-`main` itself.
+commit: CI, and in the last day known vulnerabilities, the public roots and every fuzz
+target (ADR 0123). The tag goes on the commit that was asked about, and the statement
+that pushes it stops where it is on another, or where CI has not passed that commit on
+`main` itself (ADR 0124). The workflow that watches `main` fetches the branch by its
+full name, which no tag can take.
 While one of those checks is red, an issue says which, and nothing of what it
 found. Every page that names the release key names the one of `.allowed_signers`,
 by its letters and by its fingerprint.
@@ -365,7 +383,9 @@ changes nothing (ADR 0109). When the server's SSH, asked with
 its `Match` blocks as for the person's connection, would not let their
 account forward to Rootwell's port, it prints lines for that one account
 and address: they keep what the account may forward already, open nothing
-else, and change nothing for any other account (ADR 0105). It changes no SSH
+else, and change nothing for any other account (ADR 0105). They hold for every
+connection of the account, so where one of SSH's `Match` blocks goes by where a
+connection comes from, it gives none and says so (ADR 0124). It changes no SSH
 setting itself: where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes
@@ -420,7 +440,9 @@ told, or a problem not told yet, also on a site that has another one; a
 problem that is gone is told again if it comes back (ADR 0114). A certificate
 that ends soon, is outside its dates or is weak is told for itself, also when
 another one of the chain was told for the same; a check that got no answer
-forgets no problem, since it saw none (ADR 0115). It counts as
+forgets no problem, since it saw none (ADR 0115). A check that the end of the
+run cut short is not recorded at all: that is no fault of the website, which
+stays due (ADR 0124). A change counts as
 told only once a channel delivered it, or when none is set up, and then also
 when the vault cannot record it; otherwise the next check that still finds it
 says it again. Trouble with one site's alert keeps no other site from its
@@ -443,6 +465,7 @@ Guarded by `TestSitesAreAddedOnceAndUpToTheLimit`, `TestASiteIsDueEverySixHours`
 `TestAlertTroubleIsNamed`,
 `TestLinuxTheTroubleOfARunIsNamedWhenItsTimeEnds`,
 `TestLinuxTheTroubleOfARunIsNamedWhenTheVaultFails`,
+`TestLinuxTheEndOfARunIsNoFaultOfTheWebsite`,
 `TestLinuxACopiedChainIsToldOnASiteThatEndsSoon`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes`,
@@ -896,7 +919,7 @@ Guarded by `TestAFreshCodeGuardsChangesToHowTheAccountSignsIn`,
 `TestLinuxASiteIsWatchedInCheckFormAndStoppingNeedsAFreshCode`,
 `scripts/test-certificates.mjs` and `scripts/test-rootwelld-auth.mjs`.
 
-## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112, ADR 0115)
+## C110 — Every try without a full sign-in counts, per known device or per name and source (ADR 0088, ADR 0112, ADR 0115, ADR 0124)
 
 A wrong password, phone code, recovery code or passkey answer counts against
 the account name, which allows 5, and against the source address, which
@@ -921,19 +944,17 @@ arrive, and a right code cannot bring back a session that wrong codes ended
 meanwhile.
 
 **Known devices.** A browser that signs in completely, with a code or a
-passkey after the password, also gets the cookie `__Host-rootwell_device`: 256
-random bits, Secure, HttpOnly, SameSite=Strict, path `/`, for 30 days. The
-account keeps only one SHA-256 over it and the browser's page key, for at most
-ten devices, in its sealed record. Every complete sign-in replaces the
-browser's device cookie, and a password change or a setup forgets every device
-but the browser that made it, which has just shown as much as a sign-in does.
-While a request carries a device cookie the account knows, and the page key it
-was given to (C123), its failures count against that device alone, which
-allows 5, and not against the name or the address. So guesses at the name from
-anywhere, or failures from the owner's own address (everyone on the server
-itself shares `127.0.0.1`), cannot lock the owner out of a browser that signed
-in before. Two device cookies count as none. The device cookie opens nothing;
-it only chooses which limit counts.
+passkey after the password, is known for 30 days from then. The account keeps
+only a SHA-256 made from its page key (C123), another one than its sessions
+are compared with, for at most ten devices, in its sealed record. A password
+change or a setup forgets every device but the browser that made it, which has
+just shown as much as a sign-in does. While a request carries a page key the
+account knows, its failures count against that device alone, which allows 5,
+and not against the name or the address. So guesses at the name from anywhere,
+or failures from the owner's own address (everyone on the server itself shares
+`127.0.0.1`), cannot lock the owner out of a browser that signed in before.
+Two page keys count as none. Being known opens nothing; it only chooses which
+limit counts.
 
 **What no limit holds back.** A setup code counts nowhere: it is 120 random
 bits and is checked before any costly work, so nothing is won by guessing,
@@ -1027,7 +1048,7 @@ token keeps the session's start, so the eight hours still count from the
 sign-in, also after a new phone, new recovery codes or a passkey added or
 removed. A signed-in session ends after 15 minutes without use and 8 hours at
 most; asking for its status (`GET /api/session`) and loading a page are not
-use, and a page says itself that it opened (C123). Five wrong codes end a
+use, and a page says itself that it is in use (C123). Five wrong codes end a
 session. At most 64 sessions are kept. When the table is full, one of the same
 account's sessions that has shown no more than the new one makes room: the one
 that has shown least first (the password alone, then a complete sign-in, then
@@ -1249,13 +1270,15 @@ port; paths, credentials and queries are refused. All bounded DNS answers must
 be allowed: public or private, never loopback, link-local, metadata, reserved
 or IPv4-embedding transition addresses (ADR 0090). At most three connections
 go to validated numeric addresses, and the name remains SNI. One of them may
-ask a server that refused a current greeting whether it takes only RSA key
+ask a server that refused a current greeting whether it takes RSA key
 exchange; it ends at the answer, before any key is exchanged, and shows no
 certificate (ADR 0121). One global
 in-flight observation, a 5-second interval, deadlines and socket byte bounds
-apply. One person's check may wait for its turn, up to 35 seconds; a second
-beside it is refused, and one whose session ends or whose request is given up
-while it waits connects to nothing (ADR 0120). No application
+apply. The next one may begin once the check is over, whether or not anybody
+takes its answer (ADR 0124). One person's check may wait for its turn, up to 35
+seconds; a second beside it is refused, and one whose session ends or whose
+request is given up while it waits connects to nothing (ADR 0120). A stop
+signal ends the wait too, and no check begins after it. No application
 data, credentials, proxy, redirects or certificate-URL retrieval is sent.
 Native non-Linux production calls refuse before network work. Peer roots do
 not become trusted; only self-signed authorities the owner saved in
@@ -1305,6 +1328,9 @@ Guarded by `TestTrustedPathDoesNotNeedServerSentRoot`,
 `TestAPersonsCheckWaitsInLineAndEndsWithItsSession`,
 `TestTheAnswerToACheckMayComeLaterThanOthers`,
 `TestThePageWaitsLongerThanACheckCanTake`,
+`TestAnAnswerNobodyTakesKeepsNoSlot`, `TestAStopBeginsNoCheck`,
+`TestWhatIsKnownOutlastsTheTimeOfTheCheck`,
+`TestNoServerIsGreetedForAnEndedSession`,
 `TestCancellationAndRevocationAfterDialCloseWithoutHandshake`,
 `TestHandshakeCancellationAndPostHandshakeRevocationPublishNothing`,
 `TestBoundedConnectionStopsUnboundedPeerInputAndWrites`,

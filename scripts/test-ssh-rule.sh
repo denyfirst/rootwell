@@ -7,7 +7,9 @@
 # for any other account (review of 16 December 2026, E-F6; ADR 0105). So do
 # the lines for a server whose SSH reads no files of /etc/ssh/sshd_config.d,
 # put where install.sh says, and what docs/install.md says of a key's own
-# limits (RE-B7; ADR 0120).
+# limits (RE-B7; ADR 0120). Where SSH has rules that go by where a connection
+# comes from, install.sh gives no lines, and what docs/install.md has for such a
+# server opens nothing for any other place (ADR 0124).
 #
 #   sh scripts/test-ssh-rule.sh
 #
@@ -70,7 +72,7 @@ done
 /usr/sbin/sshd -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
 # install.sh's own functions, as it defines them.
-eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
+eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|goes_by_address|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -102,8 +104,8 @@ setup() { # the shipped configuration, then the lines $1 at its end
 effective() { # what sshd applies to account $1 connecting as these cases do
   /usr/sbin/sshd -T -C "user=$1,host=127.0.0.1,addr=127.0.0.1,laddr=127.0.0.1,lport=2222" | sort
 }
-reaches() { # account $1 opens a channel to $2 through the server's SSH
-  timeout 5 ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+reaches() { # account $1, connected from ${place} where one is named, opens a channel to $2
+  timeout 5 ssh ${place:+-b "${place}"} -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR -i /root/.ssh/id -p 2222 "$1@127.0.0.1" -W "$2" </dev/null 2>/dev/null | head -c 8 | grep -q '^SSH-2.0'
 }
 ask() { # run install.sh's check for alice, connected as these cases do
@@ -186,6 +188,7 @@ check 'AllowTcpForwarding remote: remote forwarding stays for alice' grep -qx 'a
 case_of 'PermitOpen elsewhere' 'PermitOpen 127.0.0.1:2222\n' 'permitopen' yes
 check 'PermitOpen elsewhere: the address alice had stays' grep -qx 'permitopen 127.0.0.1:2222 127.0.0.1:4180' /tmp/alice.after
 case_of 'a Match block for alice' 'Match User alice\n\tAllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no
+case_of 'a Match block for a group' 'AllowTcpForwarding no\nMatch Group hosts\n\tX11Forwarding no\n' 'allowtcpforwarding permitopen' no
 
 # --- A Match block in a file read before the person's own ------------------------
 # Their lines are in place and change nothing: install.sh says why, and does
@@ -268,7 +271,36 @@ forwarding >/tmp/said
 check 'a refusal for other addresses: install.sh says nothing' test ! -s /tmp/said
 SSH_CONNECTION='192.0.2.7 50000 192.0.2.10 22'
 forwarding >/tmp/said
-check 'a refusal for this address: install.sh gives the lines' grep -q 'does not let alice forward' /tmp/said
+check 'a refusal for this address: install.sh says it' grep -q 'does not let alice forward' /tmp/said
+
+# --- SSH goes by where a connection comes from ----------------------------------
+# Lines for the whole account would hold everywhere: none are given.
+none_given() { # $1 what: install.sh says why, and gives no line to run
+  check "$1: install.sh says that SSH goes by the address" grep -q 'rules that go by where a connection comes from' /tmp/said
+  check "$1: and gives no line to run" test "$(grep -c '^  ' /tmp/said)" = 0
+}
+none_given 'a refusal for this address'
+for block in 'Address 192.0.2.0/24' 'User bob Address 192.0.2.0/24' 'host=*.example' 'LocalAddress 192.0.2.10' 'LocalPort 22' 'RDomain other'; do
+  setup "AllowTcpForwarding no\nMatch ${block}\n\tAllowTcpForwarding yes\n"
+  ask
+  none_given "a block that goes by ${block}"
+done
+setup 'AllowTcpForwarding no\n'
+printf 'Match Address 192.0.2.0/24\n\tAllowTcpForwarding yes\n' >/etc/ssh/sshd_config.d/00-0-first.conf
+ask
+none_given 'a block in another file'
+
+# What docs/install.md has for such a server: the port joins the rule that holds
+# for the connection. 127.0.0.2 is the place with a rule, 127.0.0.1 any other.
+setup 'AllowTcpForwarding no\nMatch Address 127.0.0.2\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:2222\n'
+from() { place=$1; reach alice "$2"; }
+check 'a rule for one place: Rootwell'"'"'s port is refused there' test "$(from 127.0.0.2 127.0.0.1:4180)" = no
+check 'a rule for one place: and what it allows is not' test "$(from 127.0.0.2 127.0.0.1:2222)" = yes
+sed -i 's/PermitOpen 127.0.0.1:2222$/& 127.0.0.1:4180/' /etc/ssh/sshd_config
+serve
+check 'the port in that rule: it is reached there' test "$(from 127.0.0.2 127.0.0.1:4180)" = yes
+check 'the port in that rule: what it allowed before still is' test "$(from 127.0.0.2 127.0.0.1:2222)" = yes
+check 'the port in that rule: from elsewhere nothing opens' test "$(from 127.0.0.1 127.0.0.1:4180)$(from 127.0.0.1 127.0.0.1:2222)" = nono
 
 kill "$(cat /run/sshd.pid)" "$(cat /run/rootwell-port.pid)" 2>/dev/null || true
 [ "${failed}" = 0 ] || exit 1

@@ -12,16 +12,16 @@ import (
 // Floods of failures from many addresses, and sign-ins that stop at the
 // password: what they must never do (review of 16 December 2026).
 
-// ownerDevice signs the owner in completely from source and returns the
-// browser's device cookie and its signed-in session.
-func ownerDevice(t *testing.T, e *testEnv, source string) (device, ready *http.Cookie) {
+// ownerSignsIn signs the owner in completely from source, in the browser that
+// has the page key, which is a known one from then on, and returns the session.
+func ownerSignsIn(t *testing.T, e *testEnv, key, source string) *http.Cookie {
 	t.Helper()
-	w := callFrom(e.g, source, "POST", "/api/session", passwordBody(testPassword))
-	w = callFrom(e.g, source, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w))
-	if device = deviceCookieOf(w); w.Code != http.StatusNoContent || device == nil {
+	w := callAs(e.g, key, source, "POST", "/api/session", passwordBody(testPassword))
+	w = callAs(e.g, key, source, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w))
+	if w.Code != http.StatusNoContent {
 		t.Fatalf("the owner's sign-in: %d", w.Code)
 	}
-	return device, sessionCookie(t, w)
+	return sessionCookie(t, w)
 }
 
 // floodFrom fails once from each of n addresses, each at a name of its own.
@@ -53,12 +53,12 @@ func TestEveryLoopbackAddressIsOneSource(t *testing.T) {
 func TestAFloodNeverStartsANameOrDeviceCountAgain(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	const owner = "192.0.2.50:1"
-	device, _ := ownerDevice(t, e, owner)
+	ownerSignsIn(t, e, testPageKey, owner)
 	for i := range nameFailures - 1 {
 		if w := signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", i), testName, "not the password at all"); w.Code != http.StatusUnauthorized {
 			t.Fatalf("the name's failure %d: %d", i, w.Code)
 		}
-		if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all"), device); w.Code != http.StatusUnauthorized {
+		if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all")); w.Code != http.StatusUnauthorized {
 			t.Fatalf("the device's failure %d: %d", i, w.Code)
 		}
 	}
@@ -77,10 +77,10 @@ func TestAFloodNeverStartsANameOrDeviceCountAgain(t *testing.T) {
 	if w := signInFrom(e.g, "198.51.100.201:1", testName, testPassword); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("the name after its fifth failure and a flood: %d", w.Code)
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all"), device); w.Code != http.StatusUnauthorized {
+	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody("not the password at all")); w.Code != http.StatusUnauthorized {
 		t.Fatalf("the device's fifth failure: %d", w.Code)
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device); w.Code != http.StatusTooManyRequests {
+	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("the device after its fifth failure and a flood: %d", w.Code)
 	}
 	// Counts are still forgotten an hour after the last failure, and those
@@ -135,7 +135,7 @@ func TestNothingHoldsBackASetupOrAFreshCode(t *testing.T) {
 	ready := sessionCookie(t, w)
 	e.clock.add(freshLife)
 	holdBack(e)
-	if w := callFrom(g, tunnel, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusTooManyRequests {
+	if w := signInFrom(g, tunnel, testName, testPassword); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("a sign-in meanwhile: %d", w.Code)
 	}
 	w = callFrom(g, tunnel, "POST", "/api/fresh", `{"code":"`+e.code(t)+`"}`, ready)
@@ -178,7 +178,7 @@ func TestNothingHoldsBackASetupOrAFreshCode(t *testing.T) {
 func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	const owner = "192.0.2.50:1"
-	device, _ := ownerDevice(t, e, owner)
+	ownerSignsIn(t, e, testPageKey, owner)
 	now := e.clock.now()
 	for _, kind := range []limitKind{bySource, byName} {
 		fillTable(e.g, kind, failures{count: 99, last: now, until: now.Add(maxWait)})
@@ -194,11 +194,11 @@ func TestAFullTableKeepsTheOwnerInAndTellsNoName(t *testing.T) {
 		}
 	}
 	// A new address is not what waits: the known device's is one too.
-	w := callFrom(e.g, "203.0.113.50:1", "POST", "/api/session", passwordBody(testPassword), device)
+	w := callFrom(e.g, "203.0.113.50:1", "POST", "/api/session", passwordBody(testPassword))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("the known device's password: %d %s", w.Code, w.Body)
 	}
-	w = callFrom(e.g, "203.0.113.50:1", "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), device)
+	w = callFrom(e.g, "203.0.113.50:1", "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("the known device's code: %d %s", w.Code, w.Body)
 	}

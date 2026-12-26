@@ -129,30 +129,26 @@ func TestAChangeDoesNotBringBackASessionASetupEnded(t *testing.T) {
 func TestAPasswordChangeKeepsThisBrowserKnown(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	const owner, other = "127.0.0.1:7", "192.0.2.60:1"
-	otherDevice, _ := ownerDevice(t, e, other)
-	device, ready := ownerDevice(t, e, owner)
+	// Another browser of theirs: signInFrom's is a stranger's.
+	thirdPageKey := strings.Repeat("t", 42) + "A"
+	ownerSignsIn(t, e, thirdPageKey, other)
+	ready := ownerSignsIn(t, e, testPageKey, owner)
 	guess := func() {
 		for i := range nameFailures {
 			signInFrom(e.g, fmt.Sprintf("198.51.100.%d:1", i), testName, "not the password at all")
 		}
 	}
 	guess()
-	w := callFrom(e.g, owner, "POST", "/api/password", `{"password":"`+testPassword+`","next":"`+nextTestPassword+`"}`, ready, device)
+	w := callFrom(e.g, owner, "POST", "/api/password", `{"password":"`+testPassword+`","next":"`+nextTestPassword+`"}`, ready)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("password change: %d %s", w.Code, w.Body)
 	}
-	next := deviceCookieOf(w)
-	if next == nil || next.Value == device.Value {
-		t.Fatal("the browser got no new device cookie")
-	}
 	guess()
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(nextTestPassword), next); w.Code != http.StatusNoContent {
+	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(nextTestPassword)); w.Code != http.StatusNoContent {
 		t.Fatalf("the browser that changed the password: %d %s", w.Code, w.Body)
 	}
-	for name, c := range map[string]*http.Cookie{"another device": otherDevice, "the earlier cookie": device} {
-		if w := callFrom(e.g, other, "POST", "/api/session", passwordBody(nextTestPassword), c); w.Code != http.StatusTooManyRequests {
-			t.Fatalf("%s is still known: %d", name, w.Code)
-		}
+	if w := callAs(e.g, thirdPageKey, other, "POST", "/api/session", passwordBody(nextTestPassword)); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("another browser is still known: %d", w.Code)
 	}
 }
 
@@ -388,28 +384,28 @@ func TestSomeoneKnownWaitsForOneStrangerAtMost(t *testing.T) {
 func TestAFloodOfPasswordChecksHoldsBackNoOneKnown(t *testing.T) {
 	const owner = "127.0.0.1:7"
 	e := newTestEnv(t).withAccount(t)
-	device, ready := ownerDevice(t, e, owner)
+	ready := ownerSignsIn(t, e, testPageKey, owner)
 	code, _, err := e.g.accounts.NewSetupCode(testName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Someone else holds the strangers' place throughout.
 	e.g.strangers <- struct{}{}
-	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device); w.Code != http.StatusNoContent {
+	if w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword)); w.Code != http.StatusNoContent {
 		t.Fatalf("a known device: %d %s", w.Code, w.Body)
 	}
 	setup, _ := startSetup(t, e.g, owner, code, nextTestPassword)
 	if setup == nil {
 		t.Fatal("no setup")
 	}
-	if w := callFrom(e.g, owner, "POST", "/api/password", `{"password":"`+testPassword+`","next":"`+nextTestPassword+`"}`, ready, device); w.Code != http.StatusNoContent {
+	if w := callFrom(e.g, owner, "POST", "/api/password", `{"password":"`+testPassword+`","next":"`+nextTestPassword+`"}`, ready); w.Code != http.StatusNoContent {
 		t.Fatalf("a signed-in password change: %d %s", w.Code, w.Body)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	r := httptest.NewRequest("POST", "https://"+localHost+"/api/session", strings.NewReader(passwordBody(testPassword))).WithContext(ctx)
 	r.RemoteAddr = "198.51.100.9:7"
-	r.Header.Set(pageKeyHeader, testPageKey)
+	r.Header.Set(pageKeyHeader, otherPageKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://"+localHost)
 	r.Header.Set("X-Rootwell-Request", "1")

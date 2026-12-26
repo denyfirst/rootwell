@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/denyfirst/rootwell/internal/accountstore"
 )
 
 // otherPageKey is the page key of someone else's browser or program.
@@ -151,6 +154,11 @@ func TestLoadingAPageIsNotUseAndThePageSaysThatItOpened(t *testing.T) {
 	e.clock.add(idleLife - time.Minute)
 	if got := use(`{}`, testPageKey); got != http.StatusNoContent {
 		t.Fatalf("a page that opened: %d", got)
+	}
+	// So does what a page asks the API for.
+	e.clock.add(idleLife - time.Minute)
+	if w := keyed(g, "GET", "/api/inventory", "", []string{testPageKey}, c); w.Code != http.StatusOK {
+		t.Fatalf("the certificates, one minute before the end: %d", w.Code)
 	}
 	e.clock.add(idleLife - time.Minute)
 	if got := loadPage(g, "/inspect", c); got != http.StatusOK {
@@ -305,34 +313,100 @@ func TestASignInWithSomeoneElsesCookieLeavesTheirSession(t *testing.T) {
 	}
 }
 
-// The mark of a known browser is its cookie and its page key together: a
-// program that received the cookie cannot use up the browser's own tries.
-func TestADeviceCookieAloneIsNoKnownDevice(t *testing.T) {
-	e := newTestEnv(t).withAccount(t)
+// A known browser is its page key and nothing else. Another program at
+// localhost receives Rootwell's cookies and can put others in their place or
+// take them away: with none of it does it count as the owner's browser, or
+// keep that browser waiting (ADR 0124).
+func TestNoCookieMakesOrUnmakesAKnownBrowser(t *testing.T) {
 	const owner = "127.0.0.1:50000"
-	c := e.passwordStep(t, testPassword)
-	w := callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, c)
-	device := deviceCookieOf(w)
-	if w.Code != http.StatusNoContent || device == nil {
-		t.Fatalf("the sign-in: %d", w.Code)
+	planted := func(name string) *http.Cookie { return &http.Cookie{Name: name, Value: strings.Repeat("x", 42) + "A"} }
+	for what, cookies := range map[string][]*http.Cookie{
+		"none":                          nil,
+		"a planted session":             {planted(cookieName)},
+		"two of them":                   {planted(cookieName), planted(cookieName)},
+		"what marked a known one once":  {planted("__Host-rootwell_device")},
+		"cookies of the program itself": {{Name: "other_app", Value: strings.Repeat("j", 3800)}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newTestEnv(t).withAccount(t)
+			session := ownerSignsIn(t, e, testPageKey, owner)
+			// The program, on the owner's own address, with the cookies it was sent.
+			for i := range nameFailures {
+				if w := callAs(e.g, otherPageKey, owner, "POST", "/api/session", passwordBody("not the password at all"), session); w.Code != http.StatusUnauthorized {
+					t.Fatalf("the program's wrong password %d: %d", i, w.Code)
+				}
+			}
+			for i := range sourceFailures {
+				signInFrom(e.g, owner, fmt.Sprintf("n%d", i), "")
+			}
+			if got := tables(e.g); got[byDevice] != 0 || got[byName] < nameFailures || got[bySource] < sourceFailures {
+				t.Fatalf("the program's failures counted as %v", got)
+			}
+			if w := callAs(e.g, otherPageKey, owner, "POST", "/api/session", passwordBody(testPassword), session); w.Code != http.StatusTooManyRequests {
+				t.Fatalf("the program after its failures: %d", w.Code)
+			}
+			w := callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), cookies...)
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("the owner's own browser: %d", w.Code)
+			}
+			if w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w)); w.Code != http.StatusNoContent {
+				t.Fatalf("the owner's code: %d", w.Code)
+			}
+		})
 	}
-	for i := range nameFailures {
-		if w := keyed(e.g, "POST", "/api/session", passwordBody("not the password at all"), []string{otherPageKey}, device); w.Code != http.StatusUnauthorized {
-			t.Fatalf("the program's wrong password %d: %d", i, w.Code)
+}
+
+// Each way to sign in completely makes the browser a known one: a phone code, a
+// passkey and a setup. A password alone does not. What the account keeps is no
+// digest a session is compared with.
+func TestEveryCompleteSignInMakesAKnownBrowser(t *testing.T) {
+	const origin = "https://" + localHost
+	e := newTestEnv(t).withAccount(t)
+	known := func(key string) bool {
+		t.Helper()
+		r := httptest.NewRequest("GET", origin+"/api/session", nil)
+		r.Header.Set(pageKeyHeader, key)
+		page, ok := pageKey(r)
+		if !ok {
+			t.Fatal("no page key")
 		}
+		if e.g.accounts.KnownDevice(testName, page) {
+			t.Fatal("the account keeps the digest its sessions are compared with")
+		}
+		return e.g.accounts.KnownDevice(testName, deviceMark(page))
 	}
-	if got := tables(e.g); got[byDevice] != 0 || got[byName] != nameFailures || got[bySource] != nameFailures {
-		t.Fatalf("the program's failures counted as %v", got)
+	c := e.passwordStep(t, testPassword)
+	if known(testPageKey) {
+		t.Fatal("a password alone made the browser known")
 	}
-	if w := keyed(e.g, "POST", "/api/session", passwordBody(testPassword), []string{otherPageKey}, device); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("the program after five failures: %d", w.Code)
+	w := call(e.g, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, c)
+	if w.Code != http.StatusNoContent || !known(testPageKey) || known(otherPageKey) {
+		t.Fatalf("after a phone code: %d", w.Code)
 	}
-	w = callFrom(e.g, owner, "POST", "/api/session", passwordBody(testPassword), device)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("the owner's own browser: %d", w.Code)
+	p, ready := newSoftPasskey(t), sessionCookie(t, w)
+	o := options(t, e.g, "/api/passkeys/options", ready)
+	if w = call(e.g, "POST", "/api/passkeys", asJSON(p.register("localhost", origin, o["challenge"].(string))), ready); w.Code != http.StatusCreated {
+		t.Fatalf("add a passkey: %d", w.Code)
 	}
-	w = callFrom(e.g, owner, "POST", "/api/session/code", `{"code":"`+e.code(t)+`"}`, sessionCookie(t, w), device)
-	if w.Code != http.StatusNoContent || deviceCookieOf(w) == nil {
-		t.Fatalf("the owner's code: %d", w.Code)
+	e.clock.add(accountstore.DeviceLife)
+	if known(testPageKey) {
+		t.Fatal("a browser is known after thirty days")
+	}
+	c = e.passwordStep(t, testPassword)
+	o = options(t, e.g, "/api/passkey/options", c)
+	if w = call(e.g, "POST", "/api/passkey", asJSON(p.assert("localhost", origin, o["challenge"].(string))), c); w.Code != http.StatusNoContent || !known(testPageKey) {
+		t.Fatalf("after a passkey: %d", w.Code)
+	}
+	e.clock.add(accountstore.DeviceLife)
+	code, _, err := e.g.accounts.NewSetupCode(testName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, seed := startSetup(t, e.g, "127.0.0.1:5", code, nextTestPassword)
+	if known(testPageKey) {
+		t.Fatal("a setup made the browser known before its phone was confirmed")
+	}
+	if w = callFrom(e.g, "127.0.0.1:5", "POST", "/api/setup/confirm", `{"code":"`+phoneCode(t, seed, e.clock.now())+`"}`, setup); w.Code >= 300 || !known(testPageKey) {
+		t.Fatalf("after a setup: %d %s", w.Code, w.Body)
 	}
 }

@@ -5,6 +5,8 @@
 Accepted on 24 December 2026. It closes RW-19 from the
 [review of 22 November](../AUDIT-2026-11-22.md), and amends the connections of
 [ADR 0090](0090-website-check-internal-servers.md).
+[ADR 0124](0124-what-the-read-before-the-release-found.md) changes what is said of a server
+that takes RSA key exchange, and adds to what has a name.
 
 ## Context
 
@@ -56,7 +58,12 @@ Both send a person to the wrong place: the TLS version of such a server is fine.
 A server that agrees on keys only by Diffie-Hellman over a finite field (DHE)
 still gets the sentence for an old TLS version, and so does one that takes only
 RC4 or 3DES. Go has no DHE ciphers to ask with, and the others are too rare to
-offer them.
+offer them. The same holds for a server that takes RSA key exchange with nothing
+but AES-256-CBC-SHA256, which Go does not have either.
+
+A server that takes RSA key exchange may take something better too, which Go does
+not offer: DHE, ECDHE with CBC-SHA256 or CBC-SHA384, or a curve that no browser
+uses. It gets the sentence about RSA key exchange, since that is what Rootwell saw.
 
 ## Verified by
 

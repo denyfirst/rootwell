@@ -138,6 +138,11 @@ for (const file of ['.github/workflows/build-release.yml', '.github/workflows/re
 }
 
 const workflows = readdirSync(resolve(repo, '.github/workflows')).filter((name) => name.endsWith('.yml'));
+// GitHub runs a .yaml file too. scripts/main-checks.sh reads the others alone,
+// and so does what follows here.
+for (const name of readdirSync(resolve(repo, '.github/workflows')).filter((name) => /\.yaml$/i.test(name))) {
+  problems.push(`.github/workflows/${name}: a workflow's file ends in .yml here, or nothing looks at it`);
+}
 for (const name of workflows) {
   const file = `.github/workflows/${name}`;
   for (const [job, lines] of jobs(read(file))) {
@@ -199,6 +204,18 @@ if (alone.length < 2 || !same((named ?? '').split('\n').filter(Boolean).map((lin
 for (const name of alone.filter((name) => name !== 'ci.yml' && !/^ {2}schedule:$/m.test(text.get(name)))) {
   problems.push(`${name}: scripts/main-checks.sh does not see its schedule`);
 }
+// It takes the newest answer of a name, so two jobs of one name would hide each
+// other. A job made of a matrix says all of it.
+for (const name of alone) {
+  const called = [...jobs(read(`.github/workflows/${name}`))].map(([job, lines]) => {
+    const said = /^ {4}name: (.+)$/m.exec(code(lines))?.[1] ?? job;
+    for (const [part] of new Set(code(lines).match(/\$\{\{ matrix\.\w+ \}\}/g) ?? []).entries()) {
+      if (!said.includes(part)) problems.push(`${name}: job ${job} does not say ${part} in its name, so two of them could have one name`);
+    }
+    return said;
+  });
+  if (new Set(called).size !== called.length) problems.push(`${name}: two jobs have one name, and one of them could be red and unseen`);
+}
 // It holds a token that writes, so it runs main's two scripts and nothing else.
 const steps = watch.slice(watch.indexOf('\njobs:\n')).split('\n').map((line) => line.trim());
 if (!same(steps.filter((line) => /^(- )?(run|uses|if):|\bgit\b|workflow_run/.test(line)), [
@@ -206,8 +223,8 @@ if (!same(steps.filter((line) => /^(- )?(run|uses|if):|\bgit\b|workflow_run/.tes
   'run: |',
   'git init -q',
   'git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"',
-  'git fetch -q --depth 1 origin main',
-  'git checkout -q FETCH_HEAD',
+  'git fetch -q --depth 1 origin +refs/heads/main:refs/remotes/origin/main',
+  'git checkout -q refs/remotes/origin/main',
   'run: sh scripts/main-checks.sh > "${RUNNER_TEMP}/report"',
   'run: sh scripts/main-checks-issue.sh "${RUNNER_TEMP}/report"',
 ])) problems.push("main-checks.yml runs something besides main's two scripts, or takes something from the run that ended");

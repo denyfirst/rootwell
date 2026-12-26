@@ -272,7 +272,7 @@ func (g *gate) codeEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	g.refund(tried)
 	g.succeed(s.name)
-	g.signedIn(w, r, s.name, a.Revision)
+	g.signedIn(r, s.name, a.Revision)
 	codeAccepted(w, in.value(), a)
 }
 
@@ -409,7 +409,7 @@ func (g *gate) setupConfirmEndpoint(w http.ResponseWriter, r *http.Request) {
 	// A setup for an existing account replaces how it signs in: its other
 	// sessions end.
 	g.endOthers(s.name, a.Revision, id)
-	g.signedIn(w, r, s.name, a.Revision)
+	g.signedIn(r, s.name, a.Revision)
 	if err := g.issue(w, id, session{stage: stageReady, page: s.page, name: s.name, revision: a.Revision, fresh: g.now().Add(freshLife)}); err != nil {
 		http.Error(w, "The account is ready. Sign in again.", http.StatusUnauthorized)
 		return
@@ -533,7 +533,7 @@ func (g *gate) passwordEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	g.refund(a)
 	g.endOthers(s.name, next.Revision, [32]byte{})
-	g.signedIn(w, r, s.name, next.Revision)
+	g.signedIn(r, s.name, next.Revision)
 	clearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }

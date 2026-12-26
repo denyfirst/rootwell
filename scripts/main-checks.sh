@@ -22,7 +22,10 @@
 # the merge, a required check of its own, and main has the same files after.
 #
 # Runs still going are waited for, up to forty minutes. For a release, so is a
-# workflow that has not run on that commit at all: it has to be started.
+# workflow that has not run on that commit in the last day: it has to be
+# started. CI runs once a commit, so its answer keeps. The first look for a
+# release comes after a pause, because GitHub can take a moment to list a run
+# that was just started, and the one before it would answer in its place.
 set -eu
 cd "$(dirname "$0")/.."
 repo=${GITHUB_REPOSITORY:-denyfirst/rootwell}
@@ -37,8 +40,7 @@ outside='versions.yml'
 
 commit=
 if [ $# -gt 0 ]; then commit=$(git rev-parse --verify --quiet "$1^{commit}"); fi
-since=
-if [ -z "${commit}" ]; then since=$(date -u -d '9 days ago' +%Y-%m-%d); fi
+if [ -n "${commit}" ]; then since=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ); else since=$(date -u -d '9 days ago' +%Y-%m-%d); fi
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -70,18 +72,15 @@ read_runs() {
 	for file in ${files}; do
 		if [ "${file}" = ci.yml ]; then events='.event == "push"'; else events='(.event == "schedule" or .event == "workflow_dispatch")'; fi
 		query="per_page=100&branch=main"
-		if [ -n "${commit}" ]; then
-			query="${query}&head_sha=${commit}"
-		elif [ "${file}" != ci.yml ]; then
-			query="${query}&created=%3E%3D${since}"
-		fi
+		if [ -n "${commit}" ]; then query="${query}&head_sha=${commit}"; fi
+		if [ "${file}" != ci.yml ]; then query="${query}&created=%3E%3D${since}"; fi
 		ask "repos/${repo}/actions/workflows/${file}/runs?${query}" \
 			--jq ".workflow_runs[] | select(${events}) | [.id, .status, (.conclusion // \"none\"), .html_url] | @tsv" >"${tmp}/runs-${file}"
 		if grep -qv "^[0-9]*	completed	" "${tmp}/runs-${file}"; then
 			printf '%s\tstill running\thttps://github.com/%s/actions/workflows/%s\n' "$(name_of "${file}")" "${repo}" "${file}" >>"${tmp}/wait"
 		elif [ -n "${commit}" ] && [ ! -s "${tmp}/runs-${file}" ]; then
 			start=
-			if [ "${file}" != ci.yml ]; then start=", so start it: gh workflow run ${file}"; fi
+			if [ "${file}" != ci.yml ]; then start=" in the last day, so start it: gh workflow run ${file}"; fi
 			printf '%s\thas not run on this commit%s\thttps://github.com/%s/actions/workflows/%s\n' "$(name_of "${file}")" "${start}" "${repo}" "${file}" >>"${tmp}/wait"
 		fi
 	done
@@ -89,6 +88,7 @@ read_runs() {
 
 : >"${tmp}/said"
 i=1
+if [ -n "${commit}" ]; then sleep "${pause}"; fi
 read_runs
 while [ -s "${tmp}/wait" ] && [ "${i}" -lt "${tries}" ]; do
 	if ! cmp -s "${tmp}/wait" "${tmp}/said"; then
@@ -116,8 +116,13 @@ for file in ${files}; do
 		ask --paginate "repos/${repo}/actions/runs/${id}/jobs?per_page=100" \
 			--jq '.jobs[] | [.name, (.conclusion // "none"), .html_url] | @tsv' </dev/null >"${tmp}/of-run"
 		cat "${tmp}/of-run" >>"${tmp}/jobs"
-		# A run whose file GitHub could not read has no jobs to be red.
-		if [ -s "${tmp}/of-run" ]; then conclusion=success; elif [ "${conclusion}" = cancelled ]; then conclusion=skipped; fi
+		# How a run ended counts where no job of it says so: one whose file GitHub
+		# could not read has no jobs to be red.
+		if cut -f2 "${tmp}/of-run" | grep -qvx 'success\|skipped'; then
+			conclusion=success
+		elif [ ! -s "${tmp}/of-run" ] && [ "${conclusion}" = cancelled ]; then
+			conclusion=skipped
+		fi
 		printf 'the run itself\t%s\t%s\n' "${conclusion}" "${url}" >>"${tmp}/jobs"
 	done <"${tmp}/done"
 	awk -F '\t' -v name="${name}" -v page="${page}" -v ci="${file}" '
