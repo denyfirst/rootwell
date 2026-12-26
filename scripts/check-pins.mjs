@@ -2,9 +2,11 @@
 // the Go modules, the tools CI installs, and the public roots the release
 // image trusts. Nothing here moves a version: somebody reads what changed and
 // moves it in a pull request, or holds it in scripts/pins-held.json with the
-// reason and the day to look again.
+// reason and the day to look again. The roots alone are looked at every night
+// too, and stop a release while they are old (ADR 0123).
 //
-//   node scripts/check-pins.mjs
+//   node scripts/check-pins.mjs           every pin
+//   node scripts/check-pins.mjs --roots   the public roots alone (ADR 0123)
 //
 // It prints a Markdown table and ends with 0 when nothing is behind, 3 when
 // something is, and 1 when a pin could not be read or an answer did not come.
@@ -166,12 +168,14 @@ async function compare(pin, ask) {
 }
 
 // Prints the table and returns what the process ends with.
-export async function run({ files, ask, today, print, complain }) {
+export async function run({ files, ask, today, print, complain, options = [] }) {
   let pins;
   let held;
   try {
+    if (options.some((one) => one !== '--roots')) throw new Error(`no such option: ${options.join(' ')}`);
     pins = readPins(files);
     held = readHeld(files, pins, today);
+    if (options.length > 0) pins = pins.filter((pin) => pin.roots);
   } catch (error) {
     complain(error.message);
     return 1;
@@ -211,5 +215,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     today: new Date().toISOString().slice(0, 10),
     print: (line) => console.log(line),
     complain: (line) => console.error(line),
+    options: process.argv.slice(2),
   });
 }

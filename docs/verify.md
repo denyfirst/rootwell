@@ -56,8 +56,8 @@ Anything else means stop. A missing signature, a key that does not match, or a
 modified list are all the same answer.
 
 Every Rootwell release is signed for `rootwell-release@denyfirst.dev`. No
-release was ever published signed for `file`, the namespace the other
-Denyfirst products use, so there is no older release to check another way.
+release was ever published signed for `file`, the namespace Denyfirst's
+products once shared, so there is no older release to check another way.
 
 ### About the key
 
@@ -66,6 +66,11 @@ product signs for itself: Rootwell's lists are signed for
 `rootwell-release@denyfirst.dev` alone, so a signature over another
 product's list never passes the check above. The same key is in
 `.allowed_signers` in this repository.
+
+The key above and this page come from the same place. Before the first time you
+rely on them, compare the `SHA256:` fingerprint a pass prints with the one on
+<https://denyfirst.dev>, which GitHub does not serve. If the two differ,
+trust neither, and install nothing.
 
 The signing key is not the key used to push to GitHub. They are separate so
 that losing one does not cost the other, and so that compromising the GitHub

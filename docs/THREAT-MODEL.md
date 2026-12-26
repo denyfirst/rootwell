@@ -321,7 +321,9 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
   change, every night and before every release build. Once a week every pinned
   version, and the public roots of the release image, are compared with the
   newest ones, and what is behind is told in an issue (ADR 0117). The public
-  roots are Mozilla's own list for websites, moved by hand (ADR 0118).
+  roots are Mozilla's own list for websites, moved by hand (ADR 0118). They are
+  compared with it every night too, and no release is made with old ones
+  (ADR 0123).
 - Adding a dependency requires a committed decision record covering ownership,
   maintenance, vulnerability history, transitive code, license, parser limits,
   and the security benefit over the standard library.
