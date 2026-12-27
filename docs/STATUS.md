@@ -54,7 +54,9 @@ more read what closed those, and found six small points, closed too (ADR 0125).
 The first install on a rented server, by the owner as a new user, worked, and showed
 where a person is left alone: one wrong key ended it, the `ssh` line had no port, SSH had
 to be opened by hand, and what to do next was hard to find. All of it is changed since 27
-December (ADR 0126).
+December (ADR 0126). Through SSH the pages were hardly usable: a released image had the
+browser download the whole engine, 9.8 MB, on every page. It keeps it now, and going from
+one page to the next takes some kilobytes (ADR 0127).
 
 Renewal through ACME and delivery to servers come after the first one.
 
@@ -247,10 +249,9 @@ Renewal through ACME and delivery to servers come after the first one.
 - The six-digit code goes in six boxes, on sign-in, in the fresh-code dialog
   and when a phone is set up. They are one real field, so pasting, the
   browser's one-time-code autofill and screen readers work as in any field.
-  On sign-in and in the dialog the sixth digit sends the code; a letter, or
+  The sixth digit sends the code. On sign-in and in the dialog a letter, or
   **Use a recovery code** under the boxes, turns them into one plain field.
-  Setting up a phone keeps its button. A code short of six digits is not
-  sent, so it spends no try.
+  A code short of six digits is not sent, so it spends no try.
 - **Passkeys**, optional: a passkey added on the Account page signs in in
   place of the phone code, with the device's fingerprint, face or PIN, and
   answers the fresh-code dialog too. It works only on the name it was added

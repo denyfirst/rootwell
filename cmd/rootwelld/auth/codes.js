@@ -10,7 +10,7 @@
 // The holder's data-filled says how many digits are in, which lights the box
 // the next one goes to. Options:
 //   auto      the form goes as the sixth digit arrives, typed, pasted or filled
-//             in, never while deleting; setting up a phone keeps its button.
+//             in, never while deleting.
 //   recovery  a recovery code is taken too: a letter turns the boxes into
 //             one plain field and keeps what was typed, as the toggle button
 //             does. Anything else that is not a digit, such as the space or

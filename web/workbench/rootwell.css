@@ -453,14 +453,17 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .session-ended a { color: inherit; }
 
 /* ── Sign-in ────────────────────────────────────────────────────────────── */
-.signin { display: grid; place-items: center; min-height: 100vh; padding: var(--sp-5); }
+.signin { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: var(--sp-5); }
 .signin-box { width: min(420px, 100%); }
 .signin-box .wordmark { display: block; margin: 0 0 var(--sp-5); text-align: center; font-size: 2.25rem; }
 .signin-box .card-body > * + * { margin-top: var(--sp-4); }
 /* The phone key's QR: dark modules on white in either theme, as cameras expect. */
 .qr { display: block; width: 216px; height: 216px; background: #fff; border: 1px solid var(--rule); border-radius: var(--r); }
 .qr path { fill: #000; }
-.code-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-5); margin: 0; padding-left: var(--sp-5); font-size: var(--fs-16); }
+/* Recovery codes: each stays whole on its line, in two columns where two fit. */
+.code-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: var(--sp-2) var(--sp-5); max-width: 36rem; margin: var(--sp-4) 0 0; padding: var(--sp-4) var(--sp-4) var(--sp-4) calc(var(--sp-4) + 2em); border: 1px solid var(--rule); border-radius: var(--r); font-size: var(--fs-16); }
+.code-list > li { white-space: nowrap; overflow-wrap: normal; }
+.code-list > li::marker { color: var(--ink-soft); }
 
 /* ── The code from the phone, in six boxes (codes.js) ───────────────────── */
 /* One field over six boxes: its digits are spaced to sit in the boxes, so
@@ -675,7 +678,7 @@ button.stat:hover { border-color: var(--rule-strong); }
 /* Wide enough, the cards sit on the left and the summary stays in sight on
    the right; narrower, the summary comes first, as it does in the page. */
 .account { container-type: inline-size; }
-.account-grid { display: grid; gap: var(--sp-4); align-items: start; }
+.account-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 @container (min-width: 860px) {
   .account-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: var(--sp-5); }
   .account-main { grid-column: 1; grid-row: 1; }

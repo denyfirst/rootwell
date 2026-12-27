@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/pem"
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +69,7 @@ type gate struct {
 	// notify tells a watched change through the alert channels: the alert
 	// service's Notify, which tests replace.
 	notify func(ctx context.Context, subject, text string) (told bool, err error)
+	static staticFiles
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS
@@ -211,7 +214,6 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	// Public: the look every page shares, so sign-in and setup wear it too.
 	case "/schibsted-grotesk.woff2":
-		w.Header().Set("Cache-Control", "no-cache")
 		g.authAsset(w, r, "auth/schibsted-grotesk.woff2", "font/woff2")
 		return
 	case "/rootwell.css", "/theme.js", "/favicon.svg":
@@ -398,11 +400,7 @@ func (g *gate) authAsset(w http.ResponseWriter, r *http.Request, name, contentTy
 		http.Error(w, "asset unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	if r.Method == http.MethodGet {
-		_, _ = w.Write(body)
-	}
+	g.sendStatic(w, r, name, contentType, int64(len(body)), time.Time{}, bytes.NewReader(body))
 }
 
 var workbenchFiles = map[string]string{
@@ -437,16 +435,13 @@ func (g *gate) workbenchAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if strings.HasSuffix(name, ".wasm") {
-		w.Header().Set("Content-Type", "application/wasm")
-	}
-	// The engine is public code of several megabytes: the browser keeps it and
-	// asks again with If-Modified-Since, instead of downloading it on every page
-	// (audit RW-21). Everything else stays no-store.
-	if name == "rootwell.wasm" || name == "wasm_exec.js" {
-		w.Header().Set("Cache-Control", "no-cache")
-	}
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	g.sendStatic(w, r, name, staticTypes[path.Ext(name)], info.Size(), info.ModTime(), f)
+}
+
+// staticTypes are the types of the files in the workbench folder.
+var staticTypes = map[string]string{
+	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+	".svg": "image/svg+xml", ".wasm": "application/wasm",
 }
 
 func methodNotAllowed(w http.ResponseWriter) {

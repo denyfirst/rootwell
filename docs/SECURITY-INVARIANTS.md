@@ -8,6 +8,22 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C124 — A browser keeps public code, and no page or answer (ADR 0127)
+
+The files the pages are made of, scripts, styles, icon, typeface and engine, are public
+code and the same for everybody. A browser may keep them, and asks at every use whether
+they are the same still (`no-cache`), by the SHA-256 of what they hold. A file that needs a
+session needs it for that answer too. Every page and every answer of the API is `no-store`:
+after a sign-out, nothing of the person's comes back from the browser's store.
+
+Only these files are sent compressed. None holds a secret or anything that came with a
+request, so the size of an answer tells nothing. The engine and a backup, which go only to
+somebody signed in, have five minutes to arrive; every other answer has seconds.
+
+Guarded by `TestABrowserKeepsThePagesFilesThoughAnImageRecordsNoTimes`,
+`TestAFileIsSentAsItIsCompressedOrNot`, `TestTheEngineAndABackupHaveTimeToArrive` and
+`TestTheTypefaceIsPublicAndTheEngineRevalidates`.
+
 ## C123 — The session cookie alone opens nothing (ADR 0119, ADR 0124, ADR 0125)
 
 Browsers do not keep cookies apart by port, so another program that a person

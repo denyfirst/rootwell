@@ -24,7 +24,11 @@ func TestCertificatesPageAndItsScriptsRemainBehindReadyAccess(t *testing.T) {
 			t.Fatalf("code-stage access to %s: %d", path, passwordOnly.Code)
 		}
 		ready := call(g, "GET", path, "", cookie)
-		if ready.Code != http.StatusOK || ready.Header().Get("Cache-Control") != "no-store" || ready.Body.Len() == 0 {
+		cache := "no-cache"
+		if path == "/certificates" {
+			cache = "no-store"
+		}
+		if ready.Code != http.StatusOK || ready.Header().Get("Cache-Control") != cache || ready.Body.Len() == 0 {
 			t.Fatalf("%s unavailable to a ready session", path)
 		}
 		if path == "/certificate-pfx-worker.js" && (!strings.Contains(ready.Header().Get("Content-Security-Policy"), "connect-src 'none'") || !strings.Contains(ready.Header().Get("Content-Security-Policy"), "worker-src 'none'")) {

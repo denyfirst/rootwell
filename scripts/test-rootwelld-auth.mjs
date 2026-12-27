@@ -106,7 +106,13 @@ const typeIn = (node, value, inputType = "insertText") => { node.value = value; 
   await typeIn(input, "654321");
   assert.deepEqual([box.dataset.filled, sent.length], ["6", 2]);
 
-  // Setting up a phone: digits only, and the Confirm button sends.
+  // Setting up a phone: digits only, and the sixth one sends as well.
+  const phone = attach({ auto: true });
+  await typeIn(phone.input, "12ab34");
+  assert.deepEqual([phone.input.value, phone.field.mode, phone.sent.length], ["1234", "phone", 0], "a letter is dropped where no recovery code is taken, and four digits stay");
+  await typeIn(phone.input, "123456");
+  assert.deepEqual([phone.box.dataset.filled, phone.sent], ["6", ["123456"]], "the sixth digit sends the phone's first code");
+  // Without auto the boxes only fill.
   const setup = attach();
   await typeIn(setup.input, "12ab34");
   assert.deepEqual([setup.input.value, setup.field.mode, setup.box.dataset.filled], ["1234", "phone", "4"], "a letter is dropped where no recovery code is taken");
@@ -484,8 +490,17 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.equal(page.$("status").textContent, notSaved);
   assert.equal(page.$("phone-step").hidden, false);
   confirmAnswer = json(200, { recovery_codes: codes });
-  page.$("phone-code").value = "123456";
-  await page.submit("phone-form");
+  // The sixth digit sends it, once, as signing in does.
+  let going = null;
+  page.$("phone-code").form = { requestSubmit: () => { assert.equal(going, null, "it goes once"); going = page.submit("phone-form"); } };
+  const before = page.requests.length;
+  await page.type("phone-code", "12ab");
+  assert.deepEqual([page.$("phone-code").value, page.$("phone-boxes").dataset.mode], ["12", "phone"], "no recovery code is taken here");
+  await page.type("phone-code", "12345");
+  assert.deepEqual([going, page.requests.length], [null, before], "five digits stay");
+  await page.type("phone-code", "123456");
+  await going;
+  assert.deepEqual([page.requests.length, page.requests.at(-1).url, page.requests.at(-1).body], [before + 1, "/api/setup/confirm", { code: "123456" }], "the sixth digit confirms the phone");
   assert.equal(page.$("phone-step").hidden, true);
   assert.equal(page.$("codes-step").hidden, false);
   assert.deepEqual(page.$("codes").children.map((li) => li.textContent), codes);
@@ -1072,6 +1087,16 @@ for (const [status, words, passkey, ended] of [
   await form.fire("submit");
   assert.deepEqual(context.last, { code: "abcd-efgh-ijkl-mnop" });
   assert.equal(await waiting, true);
+}
+
+// ── Each recovery code stays whole on its line, and widens no page ─────────
+{
+  const css = read("../web/workbench/rootwell.css");
+  assert.match(css, /\.code-list > li \{ white-space: nowrap;/, "a recovery code is not broken at its dashes");
+  assert.match(css, /\.code-list \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(min\(13rem, 100%\), 1fr\)\);/, "a second column comes only where two codes fit");
+  for (const holder of ["signin", "account-grid"]) {
+    assert.match(css, new RegExp("\\n\\." + holder + " \\{ display: grid; grid-template-columns: minmax\\(0, 1fr\\);"), holder + ": as wide as the screen, not as what is in it");
+  }
 }
 
 // ── The pages: six boxes over one field, codes.js loaded first ─────────────

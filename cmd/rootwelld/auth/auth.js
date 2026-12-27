@@ -76,9 +76,9 @@
     if (globalThis.rootwellCodes) return globalThis.rootwellCodes.attach(input, $(holder), options);
     return { clear() { input.value = ""; }, reset() { input.value = ""; }, mode: "plain" };
   }
-  // Setting up a phone, here or on the Account page, keeps its own button:
-  // the boxes do not send the code by themselves.
-  const phoneCode = mode === "setup" || mode === "account" ? codeBoxes("phone-code", "phone-boxes", {}) : null;
+  // Setting up a phone, here or on the Account page, sends the code as its
+  // sixth digit arrives, as signing in does. No recovery code is taken there.
+  const phoneCode = mode === "setup" || mode === "account" ? codeBoxes("phone-code", "phone-boxes", { auto: true }) : null;
 
   function showPhone(value) {
     if (!value || typeof value.key !== "string" || !/^[A-Z2-7]{32}$/.test(value.key) || !globalThis.rootwellQR($("phone-qr"), value.qr)) return false;
