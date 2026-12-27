@@ -296,6 +296,11 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .drop .icon-xl { color: var(--tool); }
 .drop strong { font-size: var(--fs-18); }
 .drop span { color: var(--ink-faint); font-size: var(--fs-14); }
+/* While the engine comes, the wait stands where the hint was. */
+.drop > [role="status"]:empty { position: absolute; }
+.drop .busy { display: block; }
+.drop .busy::before { display: inline-block; margin-right: var(--sp-2); vertical-align: -0.1em; }
+.drop:has(> [role="status"]:not(:empty)) > span:not([role]) { display: none; }
 .drop-sm { padding: var(--sp-5); }
 .file-chip {
   display: flex; align-items: center; gap: var(--sp-3);

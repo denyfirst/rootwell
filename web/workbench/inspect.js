@@ -8,6 +8,7 @@
   const ui = globalThis.rootwellUI;
   const zone = document.getElementById("inspect-drop");
   const input = document.getElementById("inspect-file");
+  const wait = document.getElementById("inspect-wait");
   const chip = document.getElementById("inspect-chip");
   const chipName = document.getElementById("inspect-chip-name");
   const chipInfo = document.getElementById("inspect-chip-info");
@@ -233,10 +234,18 @@
     const ticket = ++generation;
     forget();
     error.hidden = true;
+    wait.replaceChildren();
     if (files.length > maxFiles) return fail("Choose up to " + maxFiles + " files at once.");
     let engine, data;
     try {
-      engine = await globalThis.rootwellWorkbenchReady;
+      engine = await ui.engine(() => { if (ticket === generation) wait.replaceChildren(ui.el("span", "meta busy", ui.gettingReady)); });
+    } catch {
+      return ticket === generation && fail(ui.notReady);
+    } finally {
+      if (ticket === generation) wait.replaceChildren();
+    }
+    if (ticket !== generation) return;
+    try {
       data = await read(files);
     } catch {
       return ticket === generation && fail("The files could not be read. Choose them again.");
@@ -336,7 +345,8 @@
     keyStatus.replaceChildren(ui.el("span", "meta busy", "Checking…"));
     let key = null, password = null, certificate = null;
     try {
-      const engine = await globalThis.rootwellWorkbenchReady;
+      // The page opened its certificate with it: it is there.
+      const engine = await globalThis.rootwellEngine();
       key = file ? new Uint8Array(await file.slice(0, 64 * 1024 + 1).arrayBuffer()) : fileKey.slice();
       if (key.byteLength > 64 * 1024) throw new Error("too large");
       password = new TextEncoder().encode(keyPassword.value);

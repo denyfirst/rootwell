@@ -92,8 +92,17 @@ async function fetch(url, options) {
 
 const copy = (bytes) => bytes.slice();
 const calls = [];
+const engineCalls = { count: 0, answer: () => Promise.resolve({ module: {} }) };
+const slowEngine = () => {
+  const slow = {};
+  const coming = new Promise((resolve, reject) => { slow.arrive = () => resolve({ module: {} }); slow.fail = () => reject(new Error("no engine")); });
+  engineCalls.answer = () => coming;
+  slow.over = () => { engineCalls.answer = () => Promise.resolve({ module: {} }); };
+  return slow;
+};
 const win = {
-  rootwellWorkbenchReady: Promise.resolve({ module: {} }),
+  // The engine as wasm-loader.js hands it out: asked for, never just there.
+  rootwellEngine: () => { engineCalls.count++; return engineCalls.answer(); },
   rootwellCSRWorker: { run: async (module, operation, input, certificate, password, option) => {
     calls.push({ operation, option: JSON.parse(option) });
     return rootwellCSROperate(operation, copy(input), copy(certificate), copy(password), option);
@@ -231,8 +240,11 @@ for (const [refuse, words] of [[{ status: 409, refusal: "requests-full" }, /50 r
 api.refuse = null;
 
 // Your own key: protected keys need their password; only the request comes
-// out, and nothing goes to Rootwell.
+// out, and nothing goes to Rootwell. Only this one needs the engine here, so
+// it is fetched once the person chooses it.
+assert.equal(engineCalls.count, 0, "keys that Rootwell makes ask for no engine");
 pickKey("own");
+assert.equal(engineCalls.count, 1, "a key of one's own does");
 assert.equal($("request-own").hidden, false);
 const sent = api.calls.length;
 await submit();
@@ -253,6 +265,42 @@ for (const [password, words] of [["p".repeat(257), "That password is too long."]
   await submit();
   assert.equal(statusText(), words);
   assert.equal($("request-own-password").value, words.includes("too long") ? password : "");
+}
+// An engine that takes long says so. Until it is there the password stays in
+// its field, so that one that did not come costs no second typing.
+{
+  const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
+  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+  const run = async (end, typed) => {
+    const slow = slowEngine();
+    $("request-own-password").value = fixture.key_password;
+    const made = submit();
+    await settle();
+    assert.equal(statusText(), "Making the request…");
+    timers.filter((t) => t.ms === 300).at(-1).fn();
+    assert.equal(statusText(), gettingReady);
+    assert.equal($("request-own-password").value, fixture.key_password);
+    assert.equal($("request-create").disabled, true);
+    if (typed) $("request-own-password").value = typed;
+    slow[end]();
+    await made;
+    slow.over();
+    assert.equal($("request-create").disabled, false);
+  };
+  await run("fail");
+  assert.equal(statusText(), notReady);
+  assert.equal($("request-own-password").value, fixture.key_password, "the password need not be typed again");
+  assert.equal($("request-result").hidden, true);
+  // What is typed during the wait counts, and is measured too.
+  const long = "p".repeat(257);
+  await run("arrive", long);
+  assert.equal(statusText(), "That password is too long.");
+  assert.equal($("request-own-password").value, long);
+  assert.equal($("request-result").hidden, true);
+  await run("arrive");
+  assert.equal(statusText(), "");
+  assert.equal($("request-own-password").value, "");
+  assert.equal($("request-result").hidden, false);
 }
 // A key too large is named, however it is locked, so nobody looks for another
 // password; and what is no key is still only that.

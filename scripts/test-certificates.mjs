@@ -236,8 +236,18 @@ class TestURL extends URL {
 const signals = [];
 const location_ = { hash: "", pathname: "/certificates" };
 const history_ = { replaceState(_, __, url) { location_.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
+const engineCalls = { count: 0, answer: () => Promise.resolve(engine) };
+const slowEngine = () => {
+  const slow = {};
+  const coming = new Promise((resolve, reject) => { slow.arrive = () => resolve(engine); slow.fail = () => reject(new Error("no engine")); });
+  engineCalls.answer = () => coming;
+  slow.over = () => { engineCalls.answer = () => Promise.resolve(engine); };
+  return slow;
+};
+const waits = [];
 const win = {
-  rootwellWorkbenchReady: Promise.resolve(engine),
+  // The engine as wasm-loader.js hands it out: asked for, never just there.
+  rootwellEngine: () => { engineCalls.count++; return engineCalls.answer(); },
   // The file worker client, as direct engine calls on copies, the way the
   // worker receives them. Every read must be cancellable.
   rootwellFileWorker: {
@@ -266,7 +276,7 @@ const win = {
   addEventListener(name, fn) { this.listeners[name] = fn; },
 };
 const load = (src, filename) => vm.runInThisContext("(function (globalThis, document, setTimeout, clearTimeout, navigator, URL, fetch, location, history) {" + src + "\n})", { filename })(
-  win, document, () => 0, () => {}, { clipboard: { writeText: async () => {} } }, TestURL, fetch, location_, history_);
+  win, document, (fn, ms) => { if (ms === 300) waits.push(fn); return 0; }, () => {}, { clipboard: { writeText: async () => {} } }, TestURL, fetch, location_, history_);
 const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
 const rows = () => $("list").children.filter((n) => n.className === "row");
 const rowText = (r) => r.children[0].text();
@@ -282,6 +292,7 @@ await settle();
 assert.equal($("empty").hidden, false);
 assert.equal($("stats").hidden, true);
 assert.equal($("list").hidden, true);
+assert.equal(engineCalls.count, 0, "opening the page asks for no engine");
 
 // A list: counted, sorted by what ends first, filtered by a press.
 api.records = [record(1, "shop.test", 80, { has_private_key: true, key_status: "matched", locations: ["nginx on web-1"], location: "nginx on web-1", owner: "Web team", bundle_count: 1 }),
@@ -523,15 +534,62 @@ const saves = () => api.requests.filter((r) => r.url === "/api/certificates/key/
 const savesBefore = saves();
 $("key-file").files = [new File(["synthetic key"], "mail.key")];
 const keyFrom = signals.length;
-const closedMidway = $("key-save").listeners.click();
-$("sheet-close").listeners.click();
-await closedMidway;
+{
+  const read = win.rootwellFileWorker.read;
+  let began;
+  const reading = new Promise((resolve) => { began = resolve; });
+  win.rootwellFileWorker.read = async (...args) => { const answer = await read(...args); began(); await settle(); return answer; };
+  const closedMidway = $("key-save").listeners.click();
+  await reading;
+  $("sheet-close").listeners.click();
+  await closedMidway;
+  win.rootwellFileWorker.read = read;
+}
 await settle();
 assert.equal(saves(), savesBefore, "no key is saved after the sheet was closed");
 assert.ok(signals.length > keyFrom && signals.slice(keyFrom).every((signal) => signal.aborted), "closing the sheet stopped the key's reading");
 assert.equal(mail.has_private_key, false);
-await go(mail);
-$("sheet-facts").children[0].children[2].listeners.click();
+// The engine is fetched when a key is about to be added, says so if it takes
+// long, and leaves the other sheets alone: one closed meanwhile neither reads
+// its key nor speaks, and holds back no other key's button.
+const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+{
+  await go(mail);
+  const asked = engineCalls.count;
+  $("sheet-facts").children[0].children[2].listeners.click();
+  assert.equal(engineCalls.count, asked + 1, "the engine comes while the person chooses the key");
+  const slow = slowEngine();
+  const readsBefore = signals.length;
+  $("key-file").files = [new File(["synthetic key"], "mail.key")];
+  $("key-password").value = "typed before the wait";
+  const waiting = $("key-save").listeners.click();
+  await settle();
+  assert.equal(status(), "Checking the key…");
+  waits.at(-1)();
+  assert.equal(status(), gettingReady);
+  assert.equal($("key-save").disabled, true);
+  $("sheet-close").listeners.click();
+  await go(mail);
+  $("sheet-facts").children[0].children[2].listeners.click();
+  assert.equal($("key-save").disabled, false, "a wait that was left holds back no other key");
+  const before = status();
+  waits.at(-1)();
+  assert.equal(status(), before, "a wait that was left says nothing");
+  slow.fail();
+  await waiting;
+  assert.equal(status(), before);
+  assert.equal(signals.length, readsBefore, "nothing was read for it");
+  const lost = slowEngine();
+  $("key-file").files = [new File(["synthetic key"], "mail.key")];
+  const failing = $("key-save").listeners.click();
+  lost.fail();
+  await failing;
+  assert.equal(status(), notReady);
+  assert.equal($("key-save").disabled, false);
+  assert.equal(signals.length, readsBefore);
+  lost.over();
+}
 $("key-file").files = [new File(["synthetic key"], "mail.key")];
 await $("key-save").listeners.click();
 await settle();
@@ -624,7 +682,34 @@ assert.equal(location_.hash, "");
 assert.match($("page-status").text(), /Deleted old\.test/);
 assert.equal(rows().length, 3);
 
-// Adding: several files become one bundle, leaf first, with the key.
+// Adding: the engine comes as the dialog opens, and is waited for in it.
+{
+  const asked = engineCalls.count;
+  $("add-start").listeners.click();
+  assert.equal(engineCalls.count, asked + 1, "the engine comes while the person chooses the files");
+  const slow = slowEngine();
+  const choose = async () => { $("add-file").files = [new File([bytesOf("leaf")], "cert.pem")]; $("add-file").listeners.change(); await settle(); };
+  await choose();
+  assert.equal($("add-status").text(), "");
+  waits.at(-1)();
+  assert.equal($("add-status").text(), gettingReady);
+  // Closed and opened again meanwhile: the first wait says nothing more.
+  $("add-close").listeners.click();
+  assert.equal($("add-status").text(), "");
+  $("add-start").listeners.click();
+  waits.at(-1)();
+  assert.equal($("add-status").text(), "", "a wait that was left says nothing");
+  slow.fail();
+  await settle();
+  assert.equal($("add-status").text(), "");
+  await choose();
+  assert.equal($("add-status").text(), notReady);
+  slow.over();
+  await choose();
+  assert.equal($("add-chip-name").textContent, "cert.pem", "the next try reads them");
+  $("add-close").listeners.click();
+}
+// Several files become one bundle, leaf first, with the key.
 const dropAdd = async (...files) => { $("add-start").listeners.click(); $("add-file").files = files; $("add-file").listeners.change(); await settle(); };
 await dropAdd(new File([bytesOf("issuer")], "chain.pem"), new File([bytesOf("leaf")], "cert.pem"), new File([bytesOf("key")], "shop.key"));
 {

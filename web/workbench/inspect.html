@@ -41,7 +41,9 @@
     <strong>Drop a certificate file</strong>
     <span>or click to choose · PEM, CRT, CER, DER or P7B, up to 8 files</span>
     <input class="file-input" id="inspect-file" type="file" multiple accept=".pem,.crt,.cer,.der,.p7b,.p7c,.txt,.ca-bundle">
+    <span id="inspect-wait" role="status" aria-live="polite"></span>
   </label>
+  <p class="notice bad" id="inspect-error" role="alert" hidden></p>
   <section class="intro" id="inspect-intro" aria-labelledby="inspect-intro-title">
     <h2 class="intro-title" id="inspect-intro-title">What Inspect shows</h2>
     <div class="intro-grid">
@@ -56,7 +58,6 @@
     <div><strong id="inspect-chip-name"></strong><small id="inspect-chip-info"></small></div>
     <button class="btn btn-secondary btn-sm" id="inspect-again" type="button">Choose another file</button>
   </div>
-  <p class="notice bad" id="inspect-error" role="alert" hidden></p>
   <div class="stack" id="inspect-result" hidden></div>
   <section class="card" id="key-card" hidden>
     <div class="card-head"><h3>Check a private key</h3></div>

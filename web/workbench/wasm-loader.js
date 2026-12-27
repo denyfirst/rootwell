@@ -1,11 +1,18 @@
 "use strict";
 
+// The engine is what works with certificates in the page, and megabytes to
+// fetch. So opening a page fetches nothing: the first call of
+// rootwellEngine() does, and later ones get the same engine (ADR 0129).
 (function () {
   // Functions only a one-shot worker may hold: the page's engine offers none
   // of them, and the page does not start if it does (audit RW-20).
   const workerOnly = ["rootwellReadFile", "rootwellUnlockKey", "rootwellPrivateInspect", "rootwellPrivateExport",
     "rootwellPFXInspect", "rootwellPFXOutput", "rootwellPFXImport", "rootwellCSROperate", "rootwellCertificateKeyMatch"];
-  const ready = new Promise(function (resolve, reject) {
+  // As long as the server gives it to arrive (downloadTime in static.go).
+  const longest = 5 * 60 * 1000;
+  let started = null;
+
+  const start = () => new Promise(function (resolve, reject) {
     let settled = false;
     let wasmModule = null;
 
@@ -57,7 +64,8 @@
     fetch("rootwell.wasm", {
       cache: "no-cache",
       credentials: "same-origin",
-      redirect: "error"
+      redirect: "error",
+      signal: AbortSignal.timeout(longest)
     }).then(function (response) {
       if (!response.ok) throw new Error("Rootwell WebAssembly asset unavailable");
       if (typeof WebAssembly.instantiateStreaming === "function") {
@@ -70,18 +78,28 @@
       wasmModule = result.module;
       return go.run(result.instance);
     }).then(fail, fail);
+  }).finally(function () {
+    try {
+      delete globalThis.rootwellWasmReady;
+    } catch {
+      // The one-shot callback has no file or network capability.
+    }
   });
 
-  Object.defineProperty(globalThis, "rootwellWorkbenchReady", {
+  // One engine for the page. One that did not come is fetched anew at the
+  // next call: a line that broke then needs no reload.
+  function engine() {
+    if (!started) {
+      started = start();
+      started.catch(function () { started = null; });
+    }
+    return started;
+  }
+
+  Object.defineProperty(globalThis, "rootwellEngine", {
     configurable: false,
     enumerable: false,
     writable: false,
-    value: ready.finally(function () {
-      try {
-        delete globalThis.rootwellWasmReady;
-      } catch {
-        // The one-shot callback has no file or network capability.
-      }
-    })
+    value: engine
   });
 })();

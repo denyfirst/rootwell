@@ -43,7 +43,9 @@
     <strong>Drop a certificate, key or PFX</strong>
     <span>or click to choose · drop a certificate and its key together to make a PFX</span>
     <input class="file-input" id="convert-file" type="file" multiple accept=".pem,.crt,.cer,.der,.key,.pfx,.p12,.p7b,.p7c,.txt,.ca-bundle">
+    <span id="convert-wait" role="status" aria-live="polite"></span>
   </label>
+  <p class="notice bad" id="convert-error" role="alert" hidden></p>
   <section class="intro" id="convert-intro" aria-labelledby="convert-intro-title">
     <h2 class="intro-title" id="convert-intro-title">What Convert makes</h2>
     <div class="intro-grid">
@@ -53,7 +55,6 @@
       <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="soft-fill" x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span><div><strong>A key with a new password</strong><small>Lock a key with a password you choose, or open a locked one.</small></div></div>
     </div>
   </section>
-  <p class="notice bad" id="convert-error" role="alert" hidden></p>
   <section class="card" id="convert-card" hidden>
     <div class="card-body stack">
       <div class="file-chip" id="convert-chip" hidden>

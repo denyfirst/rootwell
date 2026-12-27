@@ -174,8 +174,8 @@ ssh -L 4180:127.0.0.1:4180 my-server
    sign-in page, check that its fingerprint is the one `install.sh` printed,
    and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
    shows. Reload: the warning is gone. Do not skip this: a browser that only
-   passes over the warning also downloads 2.7 MB on every page that works with
-   certificates.
+   passes over the warning also downloads 2.7 MB again on every page where you
+   open a file.
 2. Open the setup link `install.sh` printed last. Choose a name and a
    password of at least 15 characters. Add Rootwell to an authenticator app on
    your phone, enter the code it shows, and save the ten recovery codes, which

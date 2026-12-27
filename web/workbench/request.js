@@ -147,6 +147,8 @@
 
   function updateKey() {
     own.hidden = keyKind() !== "own";
+    // Rootwell makes the other keys itself; only this one is read here.
+    if (!own.hidden) ui.engineSoon();
     touch();
   }
 
@@ -262,13 +264,20 @@
     forgetMade();
     say("busy", kind === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
     if (kind !== "own") return keepOnServer(ticket, kind, params);
-    const password = encoder.encode(ownPassword.value);
-    ownPassword.value = "";
+    let password = none();
     let input = none();
     let answer = null;
     try {
       const option = JSON.stringify({ algorithm: "", params: { ...params, common_name: "", organizational_unit: "" }, format: "pem" });
-      const engine = await globalThis.rootwellWorkbenchReady;
+      const engine = await ui.engine(() => { if (ticket === generation) say("busy", ui.gettingReady); }).catch(() => null);
+      if (ticket !== generation) return;
+      if (!engine) { say("bad", ui.notReady); return; }
+      say("busy", "Making the request…");
+      // Taken now, not before: had the engine not come, it would have to be
+      // typed again.
+      password = encoder.encode(ownPassword.value);
+      if (password.byteLength > 256) { say("bad", "That password is too long."); return; }
+      ownPassword.value = "";
       if (!file.size || file.size > keyLimit) throw new Error("size");
       input = new Uint8Array(await file.slice(0, keyLimit + 1).arrayBuffer());
       if (input.byteLength !== file.size) throw new Error("changed");

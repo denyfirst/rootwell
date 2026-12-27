@@ -585,6 +585,7 @@
         downloadPanel.hidden = true;
         keyPanel.hidden = false;
         resetKeyPanel();
+        ui.engineSoon();
         reveal(keyPanel);
         keyFile.focus({ preventScroll: true });
       });
@@ -870,6 +871,7 @@
     keyFile.value = "";
     keyFilePassword.value = "";
     keyFilePasswordField.hidden = true;
+    keySave.disabled = false;
   }
 
   async function saveKey() {
@@ -885,15 +887,18 @@
     keySave.disabled = true;
     say(sheetStatus, "busy", "Checking the key…");
     try {
+      const engine = await ui.engine(() => { if (controller === keyController) say(sheetStatus, "busy", ui.gettingReady); }).catch(() => null);
+      if (controller !== keyController) return;
+      if (!engine) throw new Plain(ui.notReady);
+      say(sheetStatus, "busy", "Checking the key…");
       key = new Uint8Array(await file.arrayBuffer());
       password = encoder.encode(keyFilePassword.value);
       // The same reader as Add: a key inside a combined file, after an EC
       // PARAMETERS block, or in the old encrypted PEM form, goes to the
       // server in the strict form it reads. Anything else goes as chosen,
-      // and the server refuses it in its own words.
-      const engine = await globalThis.rootwellWorkbenchReady;
-      // The key file is read, and an old-style key opened, in a one-shot
-      // worker, never by this page's engine.
+      // and the server refuses it in its own words. The file is read, and an
+      // old-style key opened, in a one-shot worker, never by this page's
+      // engine.
       const [answer] = await globalThis.rootwellFileWorker.read(engine.module, [key], controller.signal);
       parts = answer.ok === true && answer.result;
       if (parts && parts.key instanceof Uint8Array) {
@@ -935,7 +940,7 @@
       if (key) key.fill(0);
       if (password) password.fill(0);
       if (parts) for (const name of ["certificates", "key"]) if (parts[name] instanceof Uint8Array) parts[name].fill(0);
-      keySave.disabled = false;
+      if (!keyController || controller === keyController) keySave.disabled = false;
     }
   }
 
@@ -1182,6 +1187,7 @@
 
   function openAdd() {
     resetAdd();
+    ui.engineSoon();
     notice();
     addDialog.hidden = false;
     addScrim.hidden = false;
@@ -1216,7 +1222,10 @@
     const found = [];
     try {
       if (files.length > 9) throw new Plain("Choose up to 8 certificate files and one key.");
-      const engine = await globalThis.rootwellWorkbenchReady;
+      const engine = await ui.engine(() => { if (ticket === addTicket) say(addStatus, "busy", ui.gettingReady); })
+        .catch(() => { throw new Plain(ui.notReady); });
+      if (ticket !== addTicket) throw new Error("stale");
+      say(addStatus);
       for (const file of files) loaded.push({ name: file.name, bytes: await readFile(file, 1 << 20) });
       if (ticket !== addTicket) throw new Error("stale");
       // The files are read in a one-shot worker: a key in one is parsed

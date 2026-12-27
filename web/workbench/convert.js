@@ -10,6 +10,7 @@
   const $ = (id) => document.getElementById(id);
   const zone = $("convert-drop");
   const input = $("convert-file");
+  const wait = $("convert-wait");
   const card = $("convert-card");
   const chip = $("convert-chip");
   const chipName = $("convert-chip-name");
@@ -98,6 +99,7 @@
     zone.hidden = false;
     error.hidden = true;
     status.replaceChildren();
+    wait.replaceChildren();
   }
 
   // Ten quiet minutes forget the files and passwords.
@@ -200,12 +202,18 @@
     forget();
     error.hidden = true;
     status.replaceChildren();
+    wait.replaceChildren();
     if (files.length > maxFiles) return showError("Choose up to " + maxFiles + " files: one PFX, or certificates with their key.");
+    // Files chosen meanwhile, or leaving the page, take this one's place.
     try {
-      engine = await globalThis.rootwellWorkbenchReady;
+      engine = await ui.engine(() => { if (ticket === generation) wait.replaceChildren(ui.el("span", "meta busy", ui.gettingReady)); });
     } catch {
-      return showError("Rootwell could not start in this browser. Reload the page.");
+      if (ticket === generation) showError(ui.notReady);
+      return;
+    } finally {
+      if (ticket === generation) wait.replaceChildren();
     }
+    if (ticket !== generation) return;
     const loaded = [];
     // The strict parts read from the files; the page keeps these, not the files.
     const normalized = [];
