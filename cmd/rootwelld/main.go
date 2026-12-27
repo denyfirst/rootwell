@@ -345,11 +345,19 @@ func listenFlags(rest []string) ([]string, bool) {
 	return listen, true
 }
 
-// tlsConfig serves the current certificate with TLS 1.3 only. Go's defaults
-// choose the key exchange, hybrid post-quantum first.
-func tlsConfig(current *atomic.Pointer[tls.Certificate]) *tls.Config {
+// tlsConfig serves the current certificate with TLS 1.3 only, and the
+// operator's at the name it was chosen for. Go's defaults choose the key
+// exchange, hybrid post-quantum first.
+func tlsConfig(current *atomic.Pointer[tls.Certificate], own func(*tls.ClientHelloInfo) *tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return current.Load(), nil }}
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if own != nil {
+				if c := own(hello); c != nil {
+					return c, nil
+				}
+			}
+			return current.Load(), nil
+		}}
 }
 
 // serverMessagesPerMinute bounds the HTTPS server's own messages. It writes
@@ -373,13 +381,14 @@ const maxStreams = 30
 // headers, and its own messages bounded on their way to messages.
 func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
 	server := &http.Server{
-		Handler: handler, TLSConfig: tlsConfig(current),
+		Handler: handler, TLSConfig: tlsConfig(current, nil),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: maxHeaderBytes, HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxStreams},
 		ErrorLog: log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
 	}
 	if g, ok := handler.(*gate); ok {
+		server.TLSConfig = tlsConfig(current, g.certificateFor)
 		server.RegisterOnShutdown(g.stop)
 	}
 	return server
@@ -419,15 +428,20 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	if err != nil {
 		return errors.New("the serving certificate could not be read or made")
 	}
-	extra, err := listenAddresses(listen, serving)
-	if err != nil {
-		return err
-	}
 	gate, err := newGate(v, assetsDir, serving)
 	if err != nil {
 		return err
 	}
 	defer gate.Close()
+	gate.renewOwn(os.Stdout)
+	extra, idle, err := listenAddresses(listen, serving, gate.own.Load() != nil)
+	if err != nil {
+		return err
+	}
+	for _, address := range idle {
+		fmt.Fprintln(os.Stderr, "Rootwell does not listen on "+address+": none of its names leads there. Choose a certificate of your own on the Installation page, or add the address with rootwelld serving-names; then start Rootwell again.")
+	}
+	gate.listening = extra
 	var current atomic.Pointer[tls.Certificate]
 	current.Store(serving.Certificate)
 	server := newServer(gate, &current, os.Stderr, time.Now)
@@ -459,6 +473,7 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	go func() {
 		// The server certificate lasts 90 days and is replaced a month early.
 		for range time.Tick(6 * time.Hour) {
+			gate.renewOwn(os.Stdout)
 			next, changed, err := servingstore.Renew(v, time.Now())
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "the serving certificate could not be renewed; Rootwell tries again in six hours")
@@ -547,24 +562,26 @@ func serveUntil(server *http.Server, listeners []net.Listener, stop <-chan os.Si
 }
 
 // listenAddresses checks each --listen address: a LAN or VPN address that is
-// already among the names the serving certificate covers.
-func listenAddresses(listen []string, serving servingstore.Serving) ([]string, error) {
+// already among the names the serving certificate covers, or, once the operator
+// shows a certificate of their own, one their name may lead to. An address no
+// name leads to is idle: Rootwell does not listen there, and starts without it.
+func listenAddresses(listen []string, serving servingstore.Serving, own bool) (out, idle []string, err error) {
 	covered := map[string]bool{}
 	for _, ip := range serving.Names.IPs {
 		covered[ip.String()] = true
 	}
-	var out []string
 	for _, value := range listen {
 		ip := net.ParseIP(value)
 		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
-			return nil, errors.New("--listen takes one address of this host, such as 192.168.1.5; Rootwell always listens on loopback, and never on every address")
+			return nil, nil, errors.New("--listen takes one address of this host, such as 192.168.1.5; Rootwell always listens on loopback, and never on every address")
 		}
-		if !covered[ip.String()] {
-			return nil, errors.New("the serving certificate does not cover " + ip.String() + "; add it with rootwelld serving-names first")
+		if covered[ip.String()] || own {
+			out = append(out, ip.String())
+		} else {
+			idle = append(idle, ip.String())
 		}
-		out = append(out, ip.String())
 	}
-	return out, nil
+	return out, idle, nil
 }
 
 // listenLoopback opens the port on both loopback addresses. Browsers often try

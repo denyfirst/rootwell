@@ -75,6 +75,11 @@ func ParseNames(values []string) (Names, error) {
 	return n, nil
 }
 
+func isAddress(value string) bool {
+	_, err := netip.ParseAddr(value)
+	return err == nil
+}
+
 func validDNSName(name string) bool {
 	if len(name) == 0 || len(name) > 253 || strings.HasPrefix(name, "*") {
 		return false

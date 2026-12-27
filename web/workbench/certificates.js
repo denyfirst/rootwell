@@ -47,6 +47,7 @@
     "replaced": "A newer certificate has taken this one's place.",
     "cannot-replace": "This certificate cannot take that one's place. Save it without replacing.",
     "requests-full": "50 requests are waiting. Finish or cancel one first.",
+    "rootwell-uses-it": "Rootwell shows this certificate at a name of yours. Choose another one, or stop using it, on Installation first.",
   };
 
   // A key download, or deleting a certificate with a key, needs a code from the

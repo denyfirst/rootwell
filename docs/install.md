@@ -385,6 +385,22 @@ sudo docker compose up -d rootwell
 - Then open `https://192.168.1.5:4180`. The rules for names are in
   [`RECOVERY.md`](RECOVERY.md#reach-rootwell-from-another-machine).
 
+If your browsers trust a certificate you have already, Rootwell can use it, and
+nothing has to be trusted on each computer. Add it with its key on the
+**Certificates** page, choose it on the **Installation** page with the name you
+will use, and have that name lead to the server. Then only the address is left to
+set:
+
+```sh
+cd /etc/rootwell
+printf 'services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n' | sudo tee docker-compose.override.yml
+sudo docker compose up -d rootwell
+```
+
+`https://localhost:4180`, through SSH, opens as before, whatever happens to that
+certificate. More is in
+[`RECOVERY.md`](RECOVERY.md#with-a-certificate-of-your-own).
+
 ## Backups and recovery
 
 Backups, restore, a lost phone or password, a lost key file and a new

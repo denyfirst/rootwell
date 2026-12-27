@@ -411,7 +411,14 @@ func (g *gate) inventoryDeleteEndpoint(w http.ResponseWriter, r *http.Request, s
 	if !ok {
 		return
 	}
-	generation, err := g.certificates.Delete(input.ExpectedGeneration, input.Fingerprint, s.isFresh(g.now()))
+	var generation uint64
+	var err error
+	if !g.unlessOwn(input.Fingerprint, func() {
+		generation, err = g.certificates.Delete(input.ExpectedGeneration, input.Fingerprint, s.isFresh(g.now()))
+	}) {
+		refusal(w, "rootwell-uses-it", "Rootwell uses this certificate for its own pages.")
+		return
+	}
 	if err != nil {
 		inventoryError(w, err)
 		return

@@ -195,7 +195,9 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .rail-foot { display: grid; gap: 2px; margin-top: auto; }
 .rail-foot .nav-item { font-size: var(--fs-14); min-height: 40px; }
 .credit { margin: var(--sp-3) var(--sp-3) 0; color: var(--ink-faint); font-size: var(--fs-12); }
-.credit-stop { color: var(--brand); }
+/* The organisation's name, drawn as across the family: deny and the stop in its red. */
+.org { font-weight: 700; letter-spacing: -0.02em; color: var(--ink); font-size: var(--fs-14); }
+.org-deny, .credit-stop { color: var(--brand); }
 
 .page { min-width: 0; padding: var(--sp-7) var(--sp-7) var(--sp-8); }
 .page-inner { max-width: var(--content); margin: 0 auto; }
@@ -229,6 +231,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--rule); }
 .card-head h3 { font-size: var(--fs-16); }
 .stack > * + * { margin-top: var(--sp-4); }
+.stack > .error-text:empty { margin-top: 0; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-5); }
 
 /* ── Status pills: the one place verdict colours appear ─────────────────── */
@@ -645,6 +648,8 @@ button.stat:hover { border-color: var(--rule-strong); }
 }
 .center { text-align: center; }
 .narrow-page { max-width: 640px; }
+.nowrap { white-space: nowrap; }
+.own-link { font-size: var(--fs-18); font-weight: 600; overflow-wrap: anywhere; }
 .signin-box > * + * { margin-top: var(--sp-4); }
 
 /* ── Tool pages: what each one shows, and the sites you already have ────── */

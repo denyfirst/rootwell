@@ -100,6 +100,11 @@ encryption or multi-user RBAC.
   HTTPS with TLS 1.3 only, an exact covered Host and `https://` Origin (C112),
   same-origin custom header, POST-only operation, no query fields, no-store
   responses and the existing CSP apply. `rootwelld` runs only on Linux.
+- A kept certificate may be chosen to show Rootwell itself at one name (C125).
+  Its key is then open in the process for as long as it is used, not for one task
+  as every other. Who reads the process's memory can stand in for Rootwell at that
+  name, and with a wildcard for every name below it; the guide asks for a
+  certificate of one name.
 - Optional passkeys (WebAuthn, C113) stand in for the phone code, at sign-in
   and as a fresh code. A passkey signs only for the name it was made on, so a
   look-alike site cannot reuse its answer; it needs the person verified by a
