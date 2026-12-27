@@ -46,6 +46,13 @@
     ended.append(text);
     page.prepend(ended);
   }
+  // The dialog for a code (fresh.js) learns it too, from the server's answer.
+  window.rootwellSession = Object.freeze({
+    ended: function () {
+      sayEnded();
+      said = 0;
+    },
+  });
   let asking = false;
   async function acted(event) {
     if (asking || !event.isTrusted || Math.abs(Date.now() - said) < 60 * 1000) return;

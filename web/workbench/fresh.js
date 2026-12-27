@@ -4,7 +4,8 @@
 // changing how the account signs in need a code from the phone entered in the
 // last ten minutes. When Rootwell asks for one (it answers 428), a page calls
 // rootwellFresh(): it asks for the code in a dialog and sends it. It resolves
-// true once Rootwell accepted a code, and false when the person cancels.
+// true once Rootwell accepted a code, and false when the person cancels or the
+// session has ended. The page then stays and says so (session.js).
 // After a recovery code, the dialog first says how many are left.
 (function () {
   let pending = null;
@@ -131,6 +132,11 @@
     if (done) done(result);
   }
 
+  function signedOut() {
+    close(false);
+    globalThis.rootwellSession.ended();
+  }
+
   async function send(event) {
     event.preventDefault();
     if (parts.used) return close(true);
@@ -160,10 +166,7 @@
         const json = (response.headers.get("content-type") || "").split(";")[0].trim() === "application/json";
         return showLeft(json ? await response.json().catch(() => null) : null);
       }
-      if (response.status === 409 || (response.status === 401 && /signed out|sign in/i.test(text))) {
-        window.location.assign("/login");
-        return;
-      }
+      if (response.status === 409 || (response.status === 401 && /signed out|sign in/i.test(text))) return signedOut();
       parts.codes.clear();
       parts.error.textContent = response.status === 429 ? "Too many tries. Wait a little, then try again." :
         response.status === 401 ? "That code does not match." : "Rootwell could not check the code. Try again.";
@@ -190,6 +193,7 @@
     parts.error.textContent = "";
     try {
       const options = await post("/api/passkey/options", {});
+      if (options.status === 401) return signedOut();
       if (options.status !== 200) {
         parts.error.textContent = options.status === 404 ? "This account has no passkey yet. Enter a code." :
           options.status === 409 ? "Passkeys work on a name, such as localhost, not on an IP address." : "Rootwell could not ask the passkey. Try again.";
@@ -205,10 +209,7 @@
       const response = await post("/api/passkey", signed);
       const text = response.ok ? "" : await response.text().catch(() => "");
       if (response.status === 204) return close(true);
-      if (response.status === 409 && /sign in/i.test(text) || (response.status === 401 && /sign in again/i.test(text))) {
-        window.location.assign("/login");
-        return;
-      }
+      if (response.status === 409 && /sign in/i.test(text) || (response.status === 401 && /sign in again/i.test(text))) return signedOut();
       parts.error.textContent = response.status === 429 ? "Too many tries. Wait a little, then try again." :
         response.status === 401 ? "That passkey was not accepted." : "Ask the passkey once more.";
     } catch {

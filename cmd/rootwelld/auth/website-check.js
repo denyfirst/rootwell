@@ -411,13 +411,15 @@
   }
 
   // A fresh code in another tab gives the session a new cookie, which ends a
-  // check begun with the old one. The person is still signed in.
-  async function signedIn() {
+  // check begun with the old one. The person is still signed in then, and where
+  // the server does not say within five seconds, nothing is known of it.
+  async function signedOut() {
     try {
       const response = await fetch("/api/session", {
         method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", headers: rootwellPage.headers(false),
+        signal: AbortSignal.timeout(5000),
       });
-      return response.ok && JSON.parse(await response.text()).stage === "ready";
+      return response.status === 401 || (response.ok && JSON.parse(await response.text()).stage !== "ready");
     } catch {
       return false;
     }
@@ -457,11 +459,11 @@
       const text = await response.text();
       if (controller !== active) return;
       if (!response.ok) {
-        const ended = response.status === 401 && !(await signedIn());
+        const ended = response.status === 401 && await signedOut();
         if (controller !== active) return;
         status.textContent = ended ? "Your session has ended. Sign in again." :
           response.status === 401 ? "The check was stopped. Try again." :
-          text.length > 0 && text.length < 300 ? text.trim() : "The website could not be checked.";
+          text.length > 0 && text.length < 800 ? text.trim() : "The website could not be checked.";
         status.className = "error-text";
         return;
       }

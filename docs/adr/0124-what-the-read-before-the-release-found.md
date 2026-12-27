@@ -8,6 +8,9 @@ Accepted on 27 December 2026. It amends
 [ADR 0121](0121-two-website-faults-have-names-of-their-own.md),
 [ADR 0122](0122-the-way-back-is-tried-on-a-real-docker.md) and
 [ADR 0123](0123-a-red-check-on-main-is-told-and-stops-a-tag.md).
+[ADR 0125](0125-what-the-second-read-before-the-release-found.md) says what a second
+read found in it: points 4, 6, 9, 10, 14, 15 and 17 go further there, and signing out is
+not enough between two servers at one address.
 
 ## Context
 
@@ -95,7 +98,8 @@ notes. What the five were made for held: the session cookie alone opens nothing.
 - **No limit on headers.** Whoever fills more than 64 KiB with cookies keeps Rootwell
   closed in that browser, until the person deletes the cookies of `localhost`.
 - **Keeping apart two servers opened at one address.** To the browser they are one
-  site. The [guide](../install.md) says to sign out of the first.
+  site. The [guide](../install.md) said to sign out of the first; since ADR 0125 it says to
+  use a browser profile for each.
 - **Lines for SSH made from such a `Match` block.** Only the person knows which places
   the rule is for.
 
@@ -103,7 +107,8 @@ notes. What the five were made for held: the session cookie alone opens nothing.
 
 - **Two servers at one tunnel address.** Until the person signs out of the first, the
   second receives both of its secrets. After the sign-out it still knows the page key,
-  which stays the same. That opens nothing; it can use up that browser's five tries.
+  which stays the same. That opens nothing; it can use up that browser's five tries. It
+  can also leave a script at the address, which a sign-out does not end (ADR 0125).
 - **A browser that forgets the site's data** is a new one the next time, and its page
   key too. Some do that by themselves for a site that is not visited for a while.
 - **A server that hides behind the same refusal.** What Website check cannot tell apart

@@ -61,6 +61,15 @@
   class Plain extends Error {}
   // The worker gave no answer: the file and its password may be right.
   const notRead = "This page could not open it. Check that you are still signed in, then try again.";
+  const notMade = "This page could not make it. Check that you are still signed in, then try again.";
+  // answered runs a worker and says so when it gave no answer.
+  async function answered(worker, signal, ...args) {
+    try {
+      return await worker.run(...args, signal);
+    } catch {
+      throw signal.aborted ? new Error("stopped") : new Plain(notMade);
+    }
+  }
 
   const wipe = (bytes) => { if (bytes instanceof Uint8Array) bytes.fill(0); };
 
@@ -505,7 +514,7 @@
   }
 
   async function pfxRun(operation, inputs, password, second, option, signal) {
-    const answer = await globalThis.rootwellPFXWorker.run(engine.module, operation, inputs, password, second, option, signal);
+    const answer = await answered(globalThis.rootwellPFXWorker, signal, engine.module, operation, inputs, password, second, option);
     if (!answer || answer.ok !== true || !answer.result || !(answer.result.bytes instanceof Uint8Array) || !answer.result.bytes.byteLength) throw new Error("pfx");
     return answer.result.bytes;
   }
@@ -531,8 +540,8 @@
     if (source.pfx) {
       return pfxRun(locked ? "key" : "reveal", [source.pfx.bytes, none(), none()], source.pfx.password, locked ? password : none(), source.pfx.chain.leaf, signal);
     }
-    const answer = await globalThis.rootwellPrivateWorker.run(engine.module, "export", source.key.bytes, source.key.password || none(),
-      source.key.info.public_fingerprint, format, locked ? password : none(), signal);
+    const answer = await answered(globalThis.rootwellPrivateWorker, signal, engine.module, "export", source.key.bytes, source.key.password || none(),
+      source.key.info.public_fingerprint, format, locked ? password : none());
     if (!answer || answer.ok !== true || !answer.result || !(answer.result.bytes instanceof Uint8Array) || !answer.result.bytes.byteLength) throw new Error("key");
     return answer.result.bytes;
   }
@@ -611,8 +620,8 @@
       if (ticket !== generation) return;
       ui.download(made.bytes, target.name, made.type);
       say("good", "Downloaded " + target.name);
-    } catch {
-      if (ticket === generation) say("bad", (choice.id === "pfx" || choice.id === "pfx-older") && !source.pfx ? "The PFX could not be made. Check that the key belongs to this certificate." : target.name + " could not be made. Try again.");
+    } catch (failure) {
+      if (ticket === generation) say("bad", failure instanceof Plain ? failure.message : (choice.id === "pfx" || choice.id === "pfx-older") && !source.pfx ? "The PFX could not be made. Check that the key belongs to this certificate." : target.name + " could not be made. Try again.");
     } finally {
       wipe(password);
       if (made) wipe(made.bytes);

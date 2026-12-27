@@ -53,9 +53,10 @@ function fixture({ reply, hash = "", watch = { sites: [], fresh: true, freshAske
     addEventListener: (name, fn) => { docListeners[name] = fn; } };
   vm.runInNewContext(source, {
     rootwellPage, document, location: { hash }, AbortController, Date, JSON, Number, URL, decodeURIComponent,
+    AbortSignal: { timeout: (after) => `over in ${after} ms` },
     setTimeout: (run, after) => timers.push({ run, after, set: true }), clearTimeout: (id) => { if (id) timers[id - 1].set = false; },
     fetch: async (url, options) => { checkHeaders(rootwellPage, options); if (url.startsWith("/api/watch")) return watchReply(url, options);
-      if (url === "/api/session") { assert.equal(options.method, "GET"); asked.push(url); return session(); }
+      if (url === "/api/session") { assert.equal(options.method, "GET"); assert.equal(options.signal, "over in 5000 ms", "the question has a limit"); asked.push(url); return session(); }
       if (url === "/api/inventory") { inventory.calls = (inventory.calls || 0) + 1; assert.equal(options.method, "GET");
         await inventory.wait; return answer(inventory.status, inventory.status === 200 ? { generation: 3, records: inventory.records } : "sign in first"); } requests.push({ url, options }); return reply(); },
     rootwellFresh: async () => { watch.freshAsked++; watch.fresh = true; return true; },
@@ -225,6 +226,8 @@ const note = (code, title, certificates = []) => ({ code, level: "note", title, 
 for (const [reply, expected] of [
   [() => answer(400, "Enter a website name or address, with its port if it is not 443."), /name or address/],
   [() => answer(502, "Nothing answers on port 8443 at 10.0.0.5."), /Nothing answers on port 8443/],
+  [() => answer(502, "a.".repeat(126) + "a was not found. " + "x".repeat(500)), /a was not found/],
+  [() => answer(502, "x".repeat(800)), /^The website could not be checked\.$/],
   [() => answer(401, "sign in first"), /^Your session has ended\. Sign in again\.$/],
   [() => answer(200, "{not json"), /did not finish/],
   [() => answer(200, { hostname: "x" }), /did not finish/],
@@ -240,14 +243,15 @@ for (const [reply, expected] of [
 }
 
 // A fresh code in another tab ends a check that was under way, but not the
-// session: the page asks before it says that the session ended.
+// session: the page asks before it says that the session ended, and where it
+// gets no answer it does not say so.
 for (const [session, expected] of [
   [() => answer(200, { stage: "ready", fresh: true }), "The check was stopped. Try again."],
   [() => answer(200, { stage: "code" }), "Your session has ended. Sign in again."],
-  [() => answer(503, "busy"), "Your session has ended. Sign in again."],
+  [() => answer(503, "busy"), "The check was stopped. Try again."],
   [() => answer(401, { stage: "ready" }), "Your session has ended. Sign in again."],
-  [() => answer(200, "{not json"), "Your session has ended. Sign in again."],
-  [() => { throw new Error("offline"); }, "Your session has ended. Sign in again."],
+  [() => answer(200, "{not json"), "The check was stopped. Try again."],
+  [() => { throw new Error("offline, or out of time"); }, "The check was stopped. Try again."],
 ]) {
   const f = fixture({ reply: () => answer(401, "session or check no longer available"), session });
   await f.submit("shop.example.com");

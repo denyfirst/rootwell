@@ -10,6 +10,10 @@ and restore of [ADR 0088](0088-keybash-foundation.md).
 [ADR 0120](0120-a-check-waits-in-line-and-the-ssh-help-has-no-gaps.md) adds what
 `install.sh` says where SSH does not answer or takes no files of its own.
 
+**Note, 27 December 2026.** [ADR 0125](0125-what-the-second-read-before-the-release-found.md):
+where one of SSH's rules may go by where a connection comes from, the lines hold for that
+connection alone.
+
 ## Context
 
 - People reach Rootwell through SSH forwarding to port 4180 of the server's

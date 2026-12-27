@@ -253,6 +253,7 @@
     const file = ownFile.files && ownFile.files[0];
     if (kind === "own" && !file) return say("bad", "Choose your key file.");
     if (JSON.stringify(params).length > 16384) return say("bad", "The details are too long.");
+    if (kind === "own" && encoder.encode(ownPassword.value).byteLength > 256) return say("bad", "That password is too long.");
     const ticket = ++generation;
     controller?.abort();
     const signal = (controller = new AbortController()).signal;
@@ -266,7 +267,6 @@
     let input = none();
     let answer = null;
     try {
-      if (password.byteLength > 256) throw new Error("long");
       const option = JSON.stringify({ algorithm: "", params: { ...params, common_name: "", organizational_unit: "" }, format: "pem" });
       const engine = await globalThis.rootwellWorkbenchReady;
       if (!file.size || file.size > keyLimit) throw new Error("size");

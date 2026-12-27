@@ -245,6 +245,15 @@ assert.equal($("request-result").hidden, true, "a failed request shows nothing o
 assert.equal($("request-own-password").value, "", "the key password field is emptied");
 await submit();
 assert.equal(statusText(), "This key has a password. Enter it.");
+// A password longer than Rootwell takes is named as that, and stays in its
+// field. It counts bytes, and the longest there is reaches the key.
+for (const [password, words] of [["p".repeat(257), "That password is too long."], ["é".repeat(129), "That password is too long."],
+  ["é".repeat(128), "That password does not open this key."]]) {
+  $("request-own-password").value = password;
+  await submit();
+  assert.equal(statusText(), words);
+  assert.equal($("request-own-password").value, words.includes("too long") ? password : "");
+}
 // A key too large is named, however it is locked, so nobody looks for another
 // password; and what is no key is still only that.
 for (const name of ["private_large", "locked_large", "old_large"]) {

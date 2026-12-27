@@ -93,9 +93,11 @@ for (const forbidden of ["FileReader", "arrayBuffer", ".files", "localStorage", 
 assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/api/session/use", "/api/session"],
   "session.js talks only to the session's endpoints");
 
-// The six pages in the menu.
-for (const page of ["../web/workbench/certificates.html", "../cmd/rootwelld/auth/website-check.html", "../web/workbench/inspect.html",
-  "../web/workbench/convert.html", "../web/workbench/request.html", "../cmd/rootwelld/auth/account.html"]) {
+// Every page but the two that come before a session.
+const workspace = ["../web/workbench/", "../cmd/rootwelld/auth/"].flatMap((folder) => fs.readdirSync(new URL(folder, import.meta.url)).map((name) => folder + name))
+  .filter((file) => file.endsWith(".html") && !/\/(login|setup)\.html$/.test(file));
+assert.equal(workspace.length, 9);
+for (const page of workspace) {
   const html = fs.readFileSync(new URL(page, import.meta.url), "utf8");
   assert.match(html, /<script src="\/?session\.js" defer><\/script>/, `${page} loads session.js`);
   assert.match(html, /<button class="(?:nav-item|shell-button)" id="rail-sign-out" type="button" hidden>/, `${page} has Sign out in its rail`);
@@ -117,7 +119,7 @@ function fixture(reply, opened = async () => ({ status: 204 })) {
     addEventListener: (name, fn) => { listeners[name] = fn; } };
   const requests = [], visits = [], opens = [], replaced = [];
   const rootwellPage = pageFor();
-  vm.runInNewContext(source, {
+  const context = {
     rootwellPage,
     Date: { now: () => clock.now },
     document: { getElementById: (id) => (assert.equal(id, "rail-sign-out"), button),
@@ -139,8 +141,9 @@ function fixture(reply, opened = async () => ({ status: 204 })) {
       },
       location: { assign: (url) => visits.push(url), replace: (url) => replaced.push(url) },
     },
-  });
-  return { button, label, requests, visits, opens, replaced, acts, waits, clock, inner, click: () => listeners.click(),
+  };
+  vm.runInNewContext(source, context);
+  return { session: context.window.rootwellSession, button, label, requests, visits, opens, replaced, acts, waits, clock, inner, click: () => listeners.click(),
     act: async (name, isTrusted = true) => { acts[name]({ isTrusted }); await settled(); } };
 }
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -226,6 +229,21 @@ for (const [status, goes] of [[204, []], [401, ["/login"]], [503, []], [400, []]
   page.clock.now += 20 * 60_000;
   await page.act("pointerdown");
   assert.equal(page.inner.children.length, 1, "a second end is said as well");
+}
+// The dialog for a code learns of the end first: the page says so at once, and
+// takes the next thing the person does as a question whether it is over.
+{
+  const page = fixture(() => ({ status: 204 }));
+  await settled();
+  assert.equal(Object.isFrozen(page.session), true);
+  page.session.ended();
+  page.session.ended();
+  assert.equal(page.inner.children.length, 1, "it is said once");
+  assert.equal(page.inner.children[0].className, "notice bad session-ended");
+  assert.deepEqual([page.opens.length, page.replaced.length, page.visits.length], [1, 0, 0], "the page is not left");
+  await page.act("pointerdown");
+  assert.equal(page.opens.length, 2, "it asks at once");
+  assert.equal(page.inner.children.length, 0, "signed in again");
 }
 // A fresh code gives the session a new cookie. What was on its way with the
 // old one is no end of the session.

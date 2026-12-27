@@ -474,6 +474,26 @@ for (const [worker, name, dropped, info, password] of [
   }
 }
 
+// The same when a file is made: neither the key nor its certificate is blamed.
+// Where the worker did answer, the file is, and the PFX names what to check.
+for (const [worker, format, dropped] of [["rootwellPFXWorker", "pfx", ["leaf", "issuer", "key"]], ["rootwellPrivateWorker", "key-pem", ["key"]],
+  ["rootwellPrivateWorker", "pem-files", ["leaf", "issuer", "key"]], ["rootwellPFXWorker", "crt", ["pfx"]]]) {
+  const run = win[worker].run;
+  again();
+  await drop(...dropped.map((name) => file(name + (name === "pfx" ? ".pfx" : ".pem"), name)));
+  if (dropped[0] === "pfx") await unlock(fixture.pfx_password);
+  pick(format);
+  if (format === "pfx") $("convert-generate").listeners.click();
+  let signal;
+  win[worker].run = async (...args) => { signal = args.at(-1); throw new Error("worker failed or timed out"); };
+  assert.equal((await save()).status, "This page could not make it. Check that you are still signed in, then try again.", format);
+  assert.ok(signal instanceof AbortSignal, "another file ends the work on this one");
+  win[worker].run = async () => ({ ok: false, error: "refused" });
+  assert.match((await save()).status, format === "pfx" ? /^The PFX could not be made\. Check that the key belongs/ : /could not be made\. Try again\.$/, format);
+  win[worker].run = run;
+  assert.match((await save()).status, /^Downloaded /, format);
+}
+
 // A private key too large is named, plain when it is dropped and locked when
 // its password is right; a wrong password is still a wrong password.
 {

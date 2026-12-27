@@ -185,7 +185,7 @@ func TestWebsiteFailuresAreExplainedWithoutPeerText(t *testing.T) {
 		&websiteprobe.Failure{Err: websiteprobe.ErrNotTLS, Address: "10.1.2.3"}:     "not with HTTPS",
 		&websiteprobe.Failure{Err: websiteprobe.ErrHandshake, Address: "10.1.2.3"}:  "TLS 1.0 or 1.1",
 		&websiteprobe.Failure{Err: websiteprobe.ErrOldKeys, Address: "10.1.2.3"}:    "10.1.2.3 refused a current secure connection on port 8443, but took the old RSA key exchange, which the TLS standard no longer allows. Turn on TLS 1.3 on the server, or TLS 1.2 ciphers with both ECDHE and GCM in their names.",
-		&websiteprobe.Failure{Err: websiteprobe.ErrUnreadable, Address: "10.1.2.3"}: "10.1.2.3 sends a certificate on port 8443 that Rootwell cannot read",
+		&websiteprobe.Failure{Err: websiteprobe.ErrUnreadable, Address: "10.1.2.3"}: "10.1.2.3 sends a certificate on port 8443 that Rootwell cannot read: it is damaged, its RSA key is larger than 8,192 bits, or its key is of a kind Rootwell does not know.",
 		&websiteprobe.Failure{Err: websiteprobe.ErrTooMany, Address: "10.1.2.3"}:    "10.1.2.3 sends more certificates on port 8443 than Rootwell reads: 10 at most, and 128 KiB together.",
 		syscall.ECONNRESET:         "The check did not finish",
 		errors.New("sentinel <b>"): "The check did not finish",
@@ -193,9 +193,10 @@ func TestWebsiteFailuresAreExplainedWithoutPeerText(t *testing.T) {
 		if got := websiteFailure(target, err); !strings.Contains(got, want) || strings.Contains(got, "sentinel") || strings.Contains(got, "reset") {
 			t.Fatalf("%v explained as %q", err, got)
 		}
-		// The page shows an answer of less than 300 characters.
+		// The page shows an answer of less than 800 characters, and no name is
+		// longer than 253.
 		longest := &websiteprobe.Failure{Err: err, Address: "2001:db8:1111:2222:3333:4444:5555:6666"}
-		if got := websiteFailure(websiteprobe.Target{Host: "intranet.example.org", Port: 65535}, longest); len(got) >= 300 {
+		if got := websiteFailure(websiteprobe.Target{Host: strings.Repeat("a.", 126) + "a", Port: 65535}, longest); len(got) >= 800 {
 			t.Fatalf("%v is %d characters long", err, len(got))
 		}
 	}

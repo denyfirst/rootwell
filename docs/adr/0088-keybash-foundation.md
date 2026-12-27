@@ -232,7 +232,9 @@ These follow Keybash:
   with backoff. A success costs nothing (RW-07).
   - Each try is counted before it is checked and given back on success, so
     tries sent together cannot slip past the count.
-  - A browser that signed in completely keeps a 30-day device cookie. Its
+  - A browser that signed in completely keeps a 30-day device cookie (since
+    27 December 2026, [ADR 0124](0124-what-the-read-before-the-release-found.md):
+    is known for 30 days by its page key, and there is no such cookie). Its
     failures count against that device alone, so guesses at the name, or a
     shared address such as `127.0.0.1`, cannot lock the owner out of it.
   - Wrong setup codes count against their source only.

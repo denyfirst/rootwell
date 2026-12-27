@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -425,6 +426,90 @@ func TestAnAnswerNobodyTakesKeepsNoSlot(t *testing.T) {
 		w := ask()
 		if w.Code != tc.code || !during || w.busy || g.websiteBusy {
 			t.Errorf("%s: %d, the slot taken during the check %v, while the answer is written %v, after it %v", name, w.Code, during, w.busy, g.websiteBusy)
+		}
+	}
+}
+
+// The slot is given back once. While an answer is still being taken, the next
+// check has it, and the end of the first request does not give that away
+// (ADR 0125).
+func TestALateAnswerGivesNobodyElsesSlotBack(t *testing.T) {
+	g, cookie, _ := readyGate(t)
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		return websitechain.Report{State: "verified"}, nil
+	}
+	r := httptest.NewRequest("POST", "https://"+localHost+"/api/website-check", strings.NewReader(websiteConsent))
+	for name, value := range map[string]string{pageKeyHeader: testPageKey, "Content-Type": "application/json",
+		"Origin": "https://" + localHost, "X-Rootwell-Request": "1"} {
+		r.Header.Set(name, value)
+	}
+	r.AddCookie(cookie)
+	next := false
+	g.ServeHTTP(&duringWriter{httptest.NewRecorder(), func() {
+		if !next {
+			g.mu.Lock()
+			g.websiteLast = time.Time{}
+			g.mu.Unlock()
+			next = g.websiteTurn(t.Context(), false, always)
+		}
+	}}, r)
+	if !next || !g.websiteBusy {
+		t.Fatalf("the next check got the slot %v, and has it after the first request %v", next, g.websiteBusy)
+	}
+}
+
+// duringWriter does something each time the answer is written.
+type duringWriter struct {
+	*httptest.ResponseRecorder
+	during func()
+}
+
+func (w *duringWriter) Write(p []byte) (int, error) {
+	w.during()
+	return w.ResponseRecorder.Write(p)
+}
+
+// The hourly run checks the watched websites, then sends the alerts that are
+// due. Neither begins once Rootwell stops: an alert that goes out while the
+// vault closes is not written down, and goes out again after the start
+// (ADR 0125).
+func TestNoAlertGoesOutInAStop(t *testing.T) {
+	trouble := errors.New("a fault")
+	for _, tc := range []struct {
+		name            string
+		before, during  bool // whether Rootwell stops before the run, or in its first half
+		watched, alerts error
+		ran, said       string
+		again           bool
+	}{
+		{"an ordinary hour", false, false, nil, nil, "watched alerts ", "", true},
+		{"both in trouble", false, false, trouble, trouble, "watched alerts ", alertTrouble(trouble, "a watched website could not be checked, or an alert about it not sent") + "\n" + alertTrouble(trouble, "the alerts could not be prepared") + "\n", true},
+		{"the run's time ended", false, false, context.DeadlineExceeded, nil, "watched alerts ", "", true},
+		{"a stop while the websites are checked", false, true, nil, nil, "watched ", "", false},
+		{"a stop before", true, false, nil, nil, "", "", false},
+	} {
+		ran, said, over := "", &strings.Builder{}, tc.before
+		half := func(name string, err error) func(context.Context) error {
+			return func(ctx context.Context) error {
+				if _, limited := ctx.Deadline(); !limited {
+					t.Errorf("%s: the %s have no limit", tc.name, name)
+				}
+				ran += name + " "
+				over = over || tc.during
+				return err
+			}
+		}
+		again := hourly(half("watched", tc.watched), half("alerts", tc.alerts), func() bool { return over }, said)
+		if ran != tc.ran || said.String() != tc.said || again != tc.again {
+			t.Errorf("%s: ran %q, said %q, again %v", tc.name, ran, said, again)
+		}
+	}
+	// Rootwell stops at the signal, and has stopped once it is closed.
+	for name, end := range map[string]func(*gate){"stop": (*gate).stop, "Close": func(g *gate) { _ = g.Close() }} {
+		g, _, _ := readyGate(t)
+		before := g.over()
+		if end(g); before || !g.over() {
+			t.Errorf("%s: over before it %v, after it %v", name, before, g.over())
 		}
 	}
 }

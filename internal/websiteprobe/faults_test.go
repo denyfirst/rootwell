@@ -3,7 +3,9 @@ package websiteprobe
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -14,6 +16,8 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"syscall"
@@ -267,6 +271,26 @@ func largeKey(t *testing.T) []byte {
 	return der
 }
 
+// unknownCurve is a certificate whose key says that it is on a curve Go does
+// not read, as brainpoolP256r1 and secp256k1 are.
+func unknownCurve(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(97), Subject: pkix.Name{CommonName: "Another curve"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256, prime192 := []byte{0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}, []byte{0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x01}
+	if bytes.Count(der, p256) != 1 {
+		t.Fatal("the certificate names its curve another number of times")
+	}
+	return bytes.Replace(der, p256, prime192, 1)
+}
+
 // More certificates than Rootwell reads, by number or by size, have a name of
 // their own, and so has one that cannot be read. None of them is shown. As many
 // as it reads are read.
@@ -312,6 +336,7 @@ func TestMoreCertificatesThanRootwellReadsAreNamed(t *testing.T) {
 		{"more than Go takes", chain(5, 60<<10), ErrTooMany},
 		{"one that cannot be read", [][]byte{certificate.Certificate[0], []byte("no certificate")}, ErrUnreadable},
 		{"one with a larger key than Go takes", [][]byte{certificate.Certificate[0], largeKey(t)}, ErrUnreadable},
+		{"one with a key of a kind Go does not know", [][]byte{certificate.Certificate[0], unknownCurve(t)}, ErrUnreadable},
 	} {
 		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
 			t.Run(tc.name+" over "+tls.VersionName(version), func(t *testing.T) {
@@ -373,6 +398,46 @@ func TestWhatIsKnownOutlastsTheTimeOfTheCheck(t *testing.T) {
 				t.Errorf("%s: %v with %d connections after %v", tc.name, err, dials, time.Since(began))
 			}
 			time.Sleep(2 * time.Hour) // the pipes close
+		})
+	}
+	// Nor is what is known of the first address when the second one takes the
+	// rest of the time. A session that ends there hears nothing.
+	for _, tc := range []struct {
+		name           string
+		first          error
+		lookup, second time.Duration
+		ends           bool
+		want           error
+	}{
+		{"the second address is dialed too late", os.ErrDeadlineExceeded, 5 * time.Second, time.Minute, false, ErrTimeout},
+		{"the first address refused", syscall.ECONNREFUSED, 5 * time.Second, time.Minute, false, ErrRefused},
+		{"the session ended", os.ErrDeadlineExceeded, 5 * time.Second, time.Minute, true, ErrConnection},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			may, began := true, time.Now()
+			_, err := probe(context.Background(), Target{"website.example.org", 443}, nil, func() bool { return may }, dependencies{
+				lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+					time.Sleep(tc.lookup)
+					return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("fd00::5")}, nil
+				},
+				dial: func(ctx context.Context, _, address string) (net.Conn, error) {
+					if address == "10.0.0.5:443" {
+						time.Sleep(3 * time.Second)
+						return nil, tc.first
+					}
+					may = !tc.ends
+					select {
+					case <-time.After(tc.second):
+					case <-ctx.Done():
+					}
+					return nil, ctx.Err()
+				},
+				roots: func() (*x509.CertPool, error) { return roots, nil }, now: time.Now,
+			})
+			var failure *Failure
+			if !errors.Is(err, tc.want) || errors.As(err, &failure) == tc.ends || (!tc.ends && failure.Address != "10.0.0.5") || time.Since(began) < Timeout {
+				t.Errorf("%s: %v after %v", tc.name, err, time.Since(began))
+			}
 		})
 	}
 	// Nor is it lost when the question gets no connection, and no other address

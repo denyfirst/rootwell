@@ -8,7 +8,7 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C123 — The session cookie alone opens nothing (ADR 0119, ADR 0124)
+## C123 — The session cookie alone opens nothing (ADR 0119, ADR 0124, ADR 0125)
 
 Browsers do not keep cookies apart by port, so another program that a person
 opens at Rootwell's name on another port receives Rootwell's cookies (audit
@@ -39,7 +39,7 @@ sooner than fifteen after the last of these. What a script does is not use, and
 an open page that nobody touches says nothing. Where nobody is signed in with
 both, a page that opens goes to the sign-in page; one that was open already
 stays, since it may hold a key that is nowhere else, and says that the session
-ended. `/login` and `/setup` are served whatever the cookie says, and their
+ended, also when the dialog for a phone code learns it first. `/login` and `/setup` are served whatever the cookie says, and their
 script asks who is signed in, so a browser that lost its page key meets the
 sign-in form.
 
@@ -54,12 +54,15 @@ before a password or a setup code leaves the page.
 
 The other program's cookies come with every request too. The server reads 64 KiB
 of headers, room for fifteen of the largest cookies a browser keeps, and
-answers 431 to more; then only taking those cookies away helps.
+refuses more, with 431 or, over HTTP/2, by closing the connection; then only
+taking those cookies away helps. A connection has at most thirty requests open at
+once, each of which may hold that much.
 
 Two servers that a person opens at the same address, one after the other
-through a tunnel, are one address to the browser, and the second receives both
-secrets of the first. So a person signs out before the tunnel goes to another
-server.
+through a tunnel, are one address to the browser. The second receives both
+secrets of the first, and can leave a script at the address that reads what is typed
+into the first later, after a sign-out too. Nothing here holds that back: such
+servers need a browser profile each, as `docs/install.md` says.
 
 A program that can read the browser's own files or memory has both secrets;
 nothing here holds it back.
@@ -277,8 +280,9 @@ workflow writes, in printable characters.
 out with nothing changed or added, ignored files the build could read
 included, and asks git again before the rebuild. It asks with an index made
 from the commit for that question, so a changed file the checkout's own index
-says not to look at is seen too, and it reads no object that `git replace` on that
-machine put in another's place (ADR 0124). It takes no program named
+says not to look at is seen too. From its first question on it reads no object that
+`git replace` on that machine put in another's place, and no parents that a list of
+grafts or the commit-graph gives a commit (ADR 0124, ADR 0125). It takes no program named
 `git` or `ssh-keygen` from the checkout and the build script only from the
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
@@ -384,8 +388,12 @@ its `Match` blocks as for the person's connection, would not let their
 account forward to Rootwell's port, it prints lines for that one account
 and address: they keep what the account may forward already, open nothing
 else, and change nothing for any other account (ADR 0105). They hold for every
-connection of the account, so where one of SSH's `Match` blocks goes by where a
-connection comes from, it gives none and says so (ADR 0124). It changes no SSH
+connection of the account only where every `Match` block of SSH goes by the account
+alone, in words `install.sh` knows. Where one may go by where a connection comes from,
+they hold for connections from this address to this address and port, which is what
+SSH was asked about, and change nothing for any other. Where a block goes by a
+routing domain, by a name that SSH looks up, or in words `install.sh` does not know,
+there are none (ADR 0125). It changes no SSH
 setting itself: where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes
