@@ -537,7 +537,7 @@
     const firstName = (choice) => {
       const names = choice ? choice.names : [];
       const wildcard = names.find((n) => n.startsWith("*."));
-      return names.find((n) => !n.startsWith("*.") && !names.includes("*." + n)) || (wildcard ? wildcard.replace("*", "rootwell") : names[0] || "");
+      return names.find((n) => !n.startsWith("*.") && !names.includes("*." + n)) || (wildcard ? "rootwell" + wildcard.slice(1) : names[0] || "");
     };
     const label = (choice) => choice.names[0] + (choice.names.length > 1 ? " and " + (choice.names.length - 1) + " more" : "") +
       " · " + choice.issuer + " · ends " + day(choice.not_after);
