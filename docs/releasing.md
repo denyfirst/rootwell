@@ -17,7 +17,7 @@ Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
 **The first release is `v0.1.0`.** The install on a clean host (Phase 3e) and the
-review (Phase 4) came before it, and the dry run on `v0.1.0-rc8` passed with the
+review (Phase 4) came before it, and the dry run on `v0.1.0-rc9` passed with the
 scripts as they are.
 
 ---
@@ -135,7 +135,8 @@ powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0
 ## The dry run
 
 Once, on a tag you are not releasing, before the first release and after any
-change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts:
+change to `release.ps1`, `build.sh` or the `check-release-*.sh` scripts, and
+with no pull request open against `main`:
 
 ```powershell
 git checkout main
@@ -150,6 +151,8 @@ Write-Host "STOP: v0.1.0-rc1 is not on the commit GitHub's main is on; nothing w
 Write-Host "STOP: CI on main has not said success for the commit of v0.1.0-rc1; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0-rc1"
 } elseif ("$(git rev-parse 'v0.1.0-rc1^{commit}')" -cne $commit) {
 Write-Host "STOP: v0.1.0-rc1 is not on the commit it was to be made on in this window; nothing was pushed. Take the tag away here, and begin again where it is made: git tag -d v0.1.0-rc1"
+} elseif ("$(gh pr list -R denyfirst/rootwell --state open --base main --limit 1 --json number --jq length)" -cne '0') {
+Write-Host "STOP: a pull request is open against main, or GitHub did not say; nothing was pushed. Close it and paste this statement again, or merge it, take the tag away here and begin again: git tag -d v0.1.0-rc1"
 } else { git push origin v0.1.0-rc1 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0-rc1 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
@@ -158,7 +161,7 @@ Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc8` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc9` are used; the next dry run takes the
 next free number in every line above. After a `STOP`, end the wait for a build
 with Ctrl+C: there will be none. A dry run's tag waits for CI and not for the
 scheduled checks, which a release's does.
@@ -201,8 +204,9 @@ gh workflow run fuzz.yml
 gh workflow run versions.yml
 
 # Nothing may be waiting. Any output here is a stop: Porch has three times
-# cut a release one merge early. The build workflow refuses such a tag as
-# well, but by then the tag exists for ever and the cure is the next number.
+# cut a release one merge early. The statement that pushes the tag asks again,
+# and the build workflow refuses such a tag as well, but by then the tag exists
+# for ever and the cure is the next number.
 gh pr list --state open
 
 git log --oneline -1              # the commit this will release
@@ -232,6 +236,8 @@ Write-Host "STOP: v0.1.0 is not on the commit GitHub's main is on; nothing was p
 Write-Host "STOP: CI on main has not said success for the commit of v0.1.0; nothing was pushed. If it still runs, wait and paste this statement again; else take the tag away here: git tag -d v0.1.0"
 } elseif ("$(git rev-parse 'v0.1.0^{commit}')" -cne $commit) {
 Write-Host "STOP: v0.1.0 is not on the commit it was to be made on in this window; nothing was pushed. Take the tag away here, and begin again where it is made: git tag -d v0.1.0"
+} elseif ("$(gh pr list -R denyfirst/rootwell --state open --base main --limit 1 --json number --jq length)" -cne '0') {
+Write-Host "STOP: a pull request is open against main, or GitHub did not say; nothing was pushed. Close it and paste this statement again, or merge it, take the tag away here and begin again: git tag -d v0.1.0"
 } else { git push origin v0.1.0 }
 do { Start-Sleep 5; $id = gh run list --workflow=build-release.yml --limit 1 --branch v0.1.0 --json databaseId --jq '.[].databaseId' } until ($id)
 gh run watch $id
@@ -263,6 +269,9 @@ release nobody else can see. To rebuild after a failure:
 ```powershell
 gh workflow run build-release.yml -f tag=v0.1.0
 ```
+
+GitHub lists a build started by hand under `main` and not under its tag. To find
+it, put `--event workflow_dispatch` in place of `--branch v0.1.0` in the lines here.
 
 If the build stopped because a pull request was open against main, read
 which one it names:

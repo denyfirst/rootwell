@@ -287,9 +287,9 @@ administrator can create a tag, of any name, and a published release cannot chan
 tag does so only when everything that runs on `main` by itself is green on that
 commit: CI, and in the last day known vulnerabilities, the public roots and every fuzz
 target (ADR 0123). The tag goes on the commit that was asked about, and the statement
-that pushes it stops where it is on another, or where CI has not passed that commit on
-`main` itself (ADR 0124). The workflow that watches `main` fetches the branch by its
-full name, which no tag can take.
+that pushes it stops where it is on another, where CI has not passed that commit on
+`main` itself, or where a pull request is open against `main` (ADR 0124). The workflow
+that watches `main` fetches the branch by its full name, which no tag can take.
 While one of those checks is red, an issue says which, and nothing of what it
 found. Every page that names the release key names the one of `.allowed_signers`,
 by its letters and by its fingerprint.

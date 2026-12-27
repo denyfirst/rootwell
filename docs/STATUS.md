@@ -47,7 +47,8 @@ that did not answer.
 
 On 26 December three AI readers read what was changed since the 24th. They found
 nothing of high severity and one point of medium; all twenty points are closed since 27
-December (ADR 0124).
+December (ADR 0124). The dry run with the signing script as they left it, on
+`v0.1.0-rc9`, passed the same day.
 
 Renewal through ACME and delivery to servers come after the first release.
 
@@ -392,7 +393,13 @@ Renewal through ACME and delivery to servers come after the first release.
     changed (ADR 0122): the same 15 files in all three builds again, and the
     signature good for Rootwell alone. Its signed `rootwelld` restores without a
     terminal where the key file is there, as going back needs, and refuses, with
-    nothing made, where it is not. The draft was deleted; the tag stays.
+    nothing made, where it is not. The draft was deleted; the tag stays;
+  - one on 27 December on `v0.1.0-rc9`, because `release.ps1` had changed
+    (ADR 0124): the workflow first refused to build, since a pull request was open
+    against `main`. The maintainer started the build by hand, which skips that
+    question alone. The same 15 files in all three builds, and the signature good
+    for Rootwell alone. The draft was deleted; the tag stays. The statement that
+    pushes a tag asks for open pull requests by itself since then.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if

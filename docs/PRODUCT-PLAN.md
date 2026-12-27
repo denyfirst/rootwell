@@ -395,7 +395,9 @@ The dry run on `v0.1.0-rc7` passed on 25 December. Its files, on the owner's tes
 machine, showed that `install.sh --back` failed on a real Docker; that is fixed,
 with four gaps in the release path (ADR 0122).
 
-The dry run with those scripts, on `v0.1.0-rc8`, passed the same day.
+The dry run with those scripts, on `v0.1.0-rc8`, passed the same day. What was changed
+since 24 December was then read once more, and the dry run after those fixes, on
+`v0.1.0-rc9`, passed on 27 December (ADR 0124).
 
 **Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
 
