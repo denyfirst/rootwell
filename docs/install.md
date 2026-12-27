@@ -122,10 +122,12 @@ ssh -L 4180:127.0.0.1:4180 you@your-server
 `install.sh` prints this line with your name and the server's address. Keep
 that window open while you use Rootwell.
 
-If you run Rootwell on more than one server, sign out of one before you open
-this line to another. Your browser takes them for one site, since both are
-`https://localhost:4180` to it, and sends the second server what signs it in
-to the first.
+If you run Rootwell on more than one server, use a browser profile of its own for
+each. In one profile they are one site to the browser, since all are
+`https://localhost:4180`. The second server is then sent what signs you in to the
+first, and if somebody took it over, it can leave a script there that reads your
+password and code when you open the first one again. Signing out does not prevent
+that.
 
 - Open `https://localhost:4180`. The browser warns once, because it does not
   know Rootwell's authority yet. Download the authority with the link on the
@@ -151,8 +153,7 @@ The browser then does not connect, and the window with the `ssh` line shows
 `Match` blocks, as for the connection you run it in. If Rootwell's port is
 not among it, `install.sh` prints lines that allow your account that one
 address and nothing more; every other account stays as it is (ADR 0105). If
-SSH does not answer it, or goes by where a connection comes from, it says so
-and prints no lines. On a server that refuses with
+SSH does not answer it, it says so and prints no lines. On a server that refuses with
 `AllowTcpForwarding no`, they are these two. Run from another account, they
 allow that account the same:
 
@@ -175,23 +176,23 @@ sudo sshd -t && sudo systemctl reload ssh
   ```
 
   Then run the last line above, and stay connected until a new connection works.
-- **`install.sh` says that SSH has rules that go by where a connection comes
+- **`install.sh` says that SSH has rules that may go by where a connection comes
   from.** These are `Match` lines with `Address`, `Host`, `LocalAddress`,
-  `LocalPort` or `RDomain` in `/etc/ssh/sshd_config` or a file it includes. The
-  lines above hold for every connection of the account and come before all those
-  rules, so they would open for every place what one may reach, or take away
-  what another has. If no such rule has `AllowTcpForwarding`, `PermitOpen` or
-  `DisableForwarding` in it, the lines above are right for you. If one does, add
-  Rootwell's port to the rule that holds for your connection, and leave what is
-  there:
+  `LocalPort` or `RDomain`, or lines it cannot read, in `/etc/ssh/sshd_config` or a
+  file it includes. Take its own lines then, not the two above: those hold for every
+  connection of your account, and could open for every place what one may reach, or
+  take away what another has. Its own begin with `Match User you Address …` and
+  hold only for connections like the one you ran it in: from that address, to that
+  address and port of the server. Nothing else changes (ADR 0125).
 
-  ```text
-  Match Address 192.0.2.0/24
-      AllowTcpForwarding local
-      PermitOpen 10.0.0.5:443 127.0.0.1:4180
-  ```
+  Do you sign in from another place too, or did your address change? Run
+  `install.sh` again from there. It gives the lines for that place, in a file of
+  their own.
 
-  Then run the last line above, and stay connected until a new connection works.
+  It gives no lines where SSH looks up names (`UseDNS yes`) or uses a routing
+  domain, or where you did not run it over SSH: it cannot know then what your
+  connection may do. In the last case, run it again over SSH. In the others, ask
+  whoever wrote those rules to let your account reach `127.0.0.1:4180`.
 - **`install.sh` said nothing of SSH, and SSH still refuses?** Then the key you sign
   in with may have limits of its own, which `install.sh` does not see. Look at its
   line in `~/.ssh/authorized_keys` on the server: `restrict`,

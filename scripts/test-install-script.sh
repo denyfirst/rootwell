@@ -263,7 +263,10 @@ cat >/usr/sbin/sshd <<'END'
 #!/bin/sh
 echo "$*" >>/stub/sshd
 test -f /stub/sshd-says || exit 1
-case "$1" in -ddd) if test -f /stub/sshd-blocks; then cat /stub/sshd-blocks >&2; fi ;; esac
+case "$*" in
+  -ddd*' -f /dev/stdin') sed "s/^\(.*\)$/debug3: checking syntax for '\1' on line 1/" >&2 ;;
+  -ddd*) if test -f /stub/sshd-blocks; then cat /stub/sshd-blocks >&2; fi ;;
+esac
 cat /stub/sshd-says
 END
 chmod 0755 /usr/sbin/sshd
@@ -1236,8 +1239,14 @@ installed v1.0.0 "${digest1}" none
 printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
 printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
 on_terminal v1.0.0 '' || true
-check 'where SSH goes by the address, it gives no SSH lines' lacks /tmp/out sshd_config.d
-check 'and says why, and where to read on' holds /tmp/out 'rules that go by where a connection comes from'
+check 'where SSH goes by the address, its lines are for her connection alone' holds /tmp/out 'printf '"'"'Match User alice Address 192.0.2.7 LocalAddress 192.0.2.10 LocalPort 22\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice-192.0.2.7.conf'
+check 'and it says which connection' holds /tmp/out '192.0.2.7 to 192.0.2.10, port 22. Everything else stays as it is:'
+installed v1.0.0 "${digest1}" none
+printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\nusedns yes\n' >"${S}/sshd-says"
+printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
+on_terminal v1.0.0 '' || true
+check 'where SSH looks up names too, it gives no SSH lines' lacks /tmp/out sshd_config.d
+check 'and says why, and where to read on' holds /tmp/out 'rules that may go by where a connection comes from'
 rm "${S}/sshd-blocks"
 
 installed v1.0.0 "${digest1}" none

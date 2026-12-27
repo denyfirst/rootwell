@@ -47,7 +47,9 @@ that did not answer.
 
 On 26 December three AI readers read what was changed since the 24th. They found
 nothing of high severity and one point of medium; all twenty points are closed since 27
-December (ADR 0124).
+December (ADR 0124). Two more then read that work. They found nothing of high severity,
+one point of medium, in the guide, and fifteen smaller ones, closed the same day
+(ADR 0125).
 
 Renewal through ACME and delivery to servers come after the first one.
 
@@ -180,7 +182,7 @@ Renewal through ACME and delivery to servers come after the first one.
 - Trusts public roots and the roots saved in Certificates.
 - When a check fails, says why in its own words: among others too many
   certificates, one that cannot be read, and a server that takes the old RSA key
-  exchange and nothing current that Rootwell offers (ADR 0121, ADR 0124).
+  exchange and nothing current that Rootwell offers (ADR 0121, ADR 0124, ADR 0125).
 - One check runs at a time. A check pressed while another runs, one of a watched
   website say, waits for its turn, and the page says so when it takes long
   (ADR 0120).
@@ -353,7 +355,8 @@ Renewal through ACME and delivery to servers come after the first one.
     public roots and every fuzz target (ADR 0123);
   - since 27 December 2026, those answers are of the last day, the tag goes on the
     commit that was asked about, only an administrator can create a tag of any
-    name, and `release.ps1` reads no replaced git object (ADR 0124);
+    name, and `release.ps1` reads no replaced git object (ADR 0124) and no graft
+    (ADR 0125);
   - on 29 November 2026 a build on Windows and two on Linux, one with a
     fetched and one with an installed Go, made the same 14 files to the
     byte; `install.sh` makes 15 since;

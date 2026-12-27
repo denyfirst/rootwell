@@ -338,6 +338,12 @@ const serverMessagesPerMinute = 10
 // (ADR 0124).
 const maxHeaderBytes = 64 << 10
 
+// maxStreams bounds the requests one HTTP/2 connection may have open at once.
+// Each may hold maxHeaderBytes, and HTTP/2 packs headers so well that little has
+// to be sent for it: with Go's 250 requests, forty connections of a stranger held
+// 800 MB, with thirty 130. No page asks for thirty things at once (ADR 0125).
+const maxStreams = 30
+
 // newServer is the HTTPS server serve runs: bounded reads, writes and
 // headers, and its own messages bounded on their way to messages.
 func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
@@ -345,8 +351,8 @@ func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], m
 		Handler: handler, TLSConfig: tlsConfig(current),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: maxHeaderBytes,
-		ErrorLog:       log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
+		MaxHeaderBytes: maxHeaderBytes, HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxStreams},
+		ErrorLog: log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
 	}
 	if g, ok := handler.(*gate); ok {
 		server.RegisterOnShutdown(g.stop)
@@ -443,22 +449,36 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 		// Alerts: a minute after the start, then every hour. A run sends only
 		// what is due, so restarts and missed hours send nothing twice.
 		time.Sleep(time.Minute)
-		for {
-			// Watched websites first, so their news goes out this hour.
-			watch, stop := context.WithTimeout(context.Background(), 30*time.Minute)
-			if err := gate.checkWatched(watch); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-				fmt.Fprintln(os.Stderr, alertTrouble(err, "a watched website could not be checked, or an alert about it not sent"))
-			}
-			stop()
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			if err := gate.alerts.Run(ctx); err != nil {
-				fmt.Fprintln(os.Stderr, alertTrouble(err, "the alerts could not be prepared"))
-			}
-			cancel()
+		for hourly(gate.checkWatched, gate.alerts.Run, gate.over, os.Stderr) {
 			time.Sleep(time.Hour)
 		}
 	}()
 	return serveUntil(server, listeners, stop, os.Stdout)
+}
+
+// hourly checks the watched websites, then sends the alerts that are due, and
+// says whether there is a next hour. None of it begins once Rootwell stops: an
+// alert that goes out while the vault closes could not be written down, and
+// would go out again after the start (ADR 0125).
+func hourly(watched, alert func(context.Context) error, over func() bool, messages io.Writer) bool {
+	if over() {
+		return false
+	}
+	// Watched websites first, so their news goes out this hour.
+	watch, stop := context.WithTimeout(context.Background(), 30*time.Minute)
+	if err := watched(watch); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		fmt.Fprintln(messages, alertTrouble(err, "a watched website could not be checked, or an alert about it not sent"))
+	}
+	stop()
+	if over() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if err := alert(ctx); err != nil {
+		fmt.Fprintln(messages, alertTrouble(err, "the alerts could not be prepared"))
+	}
+	return true
 }
 
 // alertTrouble says on the daemon's log what kept a run of watched checks or

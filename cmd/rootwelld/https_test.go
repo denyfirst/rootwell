@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -117,38 +118,70 @@ func TestTheServerSpeaksTLS13OnlyAndTheAuthorityVerifiesIt(t *testing.T) {
 		_ = conn.Close()
 		t.Fatal("the certificate verified for a name it does not cover")
 	}
-	client := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		},
-	}}
-	response, err := client.Get("https://localhost:4180/login")
+	// Browsers speak HTTP/2, and send the cookies of every program at localhost.
+	// Fifteen of the largest a browser keeps leave Rootwell open. Without end they
+	// do not: it answers 431, or over HTTP/2 closes the connection.
+	for version, http2 := range map[int]bool{1: false, 2: true} {
+		client := &http.Client{Transport: &http.Transport{
+			ForceAttemptHTTP2: http2,
+			TLSClientConfig:   &tls.Config{RootCAs: roots},
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, address)
+			},
+		}}
+		for _, cookies := range []int{0, 15, 40} {
+			r, err := http.NewRequest("GET", "https://localhost:4180/login", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range cookies {
+				name := fmt.Sprintf("other_app_%d", i)
+				r.AddCookie(&http.Cookie{Name: name, Value: strings.Repeat("j", 4096-len(name))})
+			}
+			response, err := client.Do(r)
+			if err != nil {
+				if !http2 || cookies <= 15 {
+					t.Fatalf("HTTP/%d, %d cookies of other programs: %v", version, cookies, err)
+				}
+				continue
+			}
+			_ = response.Body.Close()
+			want := http.StatusOK
+			if cookies > 15 {
+				want = http.StatusRequestHeaderFieldsTooLarge
+			}
+			if response.StatusCode != want || response.ProtoMajor != version {
+				t.Fatalf("HTTP/%d, %d cookies of other programs: %s %d", version, cookies, response.Proto, response.StatusCode)
+			}
+		}
+	}
+	// How many requests of a connection may be open at once, as the server says
+	// itself in the first thing it sends: each may hold that many headers.
+	streams, err := tls.Dial("tcp", address, &tls.Config{RootCAs: roots, ServerName: "localhost", NextProtos: []string{"h2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("a real HTTPS request: %d", response.StatusCode)
+	defer streams.Close()
+	_ = streams.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := streams.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")); err != nil {
+		t.Fatal(err)
 	}
-	// Browsers send the cookies of every program at localhost. Fifteen of the
-	// largest a browser keeps leave Rootwell open; without end they do not.
-	for cookies, want := range map[int]int{15: http.StatusOK, 40: http.StatusRequestHeaderFieldsTooLarge} {
-		r, err := http.NewRequest("GET", "https://localhost:4180/login", nil)
-		if err != nil {
-			t.Fatal(err)
+	head := make([]byte, 9)
+	if _, err := io.ReadFull(streams, head); err != nil || head[3] != 4 {
+		t.Fatalf("the server's settings: %x, %v", head, err)
+	}
+	settings := make([]byte, int(head[1])<<8|int(head[2]))
+	if _, err := io.ReadFull(streams, settings); err != nil {
+		t.Fatal(err)
+	}
+	most := uint32(0)
+	for ; len(settings) >= 6; settings = settings[6:] {
+		if binary.BigEndian.Uint16(settings) == 3 {
+			most = binary.BigEndian.Uint32(settings[2:])
 		}
-		for i := range cookies {
-			r.AddCookie(&http.Cookie{Name: fmt.Sprintf("other_app_%d", i), Value: strings.Repeat("j", 4000)})
-		}
-		response, err := client.Do(r)
-		if err != nil {
-			t.Fatalf("%d cookies of other programs: %v", cookies, err)
-		}
-		_ = response.Body.Close()
-		if response.StatusCode != want {
-			t.Fatalf("%d cookies of other programs: %d", cookies, response.StatusCode)
-		}
+	}
+	if most != maxStreams || maxStreams > 30 {
+		t.Fatalf("%d requests may be open at once on one connection", most)
 	}
 	// A renewed certificate is served from the next connection on, also to a
 	// client that names no server, as one that connects by address does.

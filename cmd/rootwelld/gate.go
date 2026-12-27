@@ -114,6 +114,13 @@ func (g *gate) stop() {
 	g.mu.Unlock()
 }
 
+// over says whether Rootwell is stopping, or has stopped.
+func (g *gate) over() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stopping || g.closed
+}
+
 func (g *gate) Close() error {
 	g.mu.Lock()
 	g.closed = true

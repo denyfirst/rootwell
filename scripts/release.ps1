@@ -138,6 +138,15 @@ try {
         throw "No signing key at $SigningKey."
     }
 
+    # A name in refs/replace makes git read another object in one's place, under
+    # the name of the first: another commit, or another tag that names another
+    # commit. A line in .git/info/grafts gives a commit other parents. Then
+    # everything asked of git agrees with it. A clone and a fetch bring neither,
+    # and this script reads past both from its first question on (reads of 27
+    # December 2026). git says nothing of a list of grafts that is not there.
+    $env:GIT_NO_REPLACE_OBJECTS = '1'
+    $env:GIT_GRAFT_FILE = Join-Path ([System.IO.Path]::GetTempPath()) "denyfirst-no-grafts-$([System.IO.Path]::GetRandomFileName())"
+
     $tagged = (git rev-list -n 1 $Tag 2>$null)
     if (-not $tagged) {
         throw "Tag $Tag does not exist locally. Create and push it first:`n  git tag -s $Tag -m 'notes'`n  git push origin $Tag"
@@ -189,12 +198,6 @@ try {
             throw "The checkout of $Tag has changes $($when):`n  $($changes -join "`n  ")`nThe checks and the build this script runs are read from it, so it has to hold the tag and nothing else. A line with !! is a file git ignores and the build may not: move it or delete it. Nothing was signed."
         }
     }
-
-    # A name in refs/replace makes git read another commit in a commit's place,
-    # under the name of the first, and then nothing here differs from HEAD. A
-    # clone and a fetch bring no such names, and this script reads past them
-    # (read of 27 December 2026).
-    $env:GIT_NO_REPLACE_OBJECTS = '1'
 
     # cmd, used below for its redirection, looks for a program in the current
     # folder before it looks on PATH, and the current folder is the checkout.
