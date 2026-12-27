@@ -51,6 +51,11 @@ December (ADR 0124). Two more then read that work. They found nothing of high se
 one point of medium, in the guide, and fifteen smaller ones, closed the same day. One
 more read what closed those, and found six small points, closed too (ADR 0125).
 
+The first install on a rented server, by the owner as a new user, worked, and showed
+where a person is left alone: one wrong key ended it, the `ssh` line had no port, SSH had
+to be opened by hand, and what to do next was hard to find. All of it is changed since 27
+December (ADR 0126).
+
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists

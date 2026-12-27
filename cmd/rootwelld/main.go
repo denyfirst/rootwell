@@ -211,6 +211,27 @@ func initialize(dir, keyFile string, input io.Reader, output io.Writer) error {
 	return initializeWith(dir, keyFile, input, output, true)
 }
 
+// recoveryCodeText shows the instance key's recovery code, between lines that
+// set it apart from what a terminal holds before it. It says that this is not
+// the setup code before it shows the code: an install shows both.
+const recoveryCodeText = `
+────────────────────────────────────────────────────────────────────────
+  RECOVERY CODE: write it down now, and keep it
+────────────────────────────────────────────────────────────────────────
+
+  It is shown only here, once. It is not the setup code and never goes in
+  a browser.
+
+      %s
+
+  If the key file %s is ever lost, only this code
+  rebuilds it. Without both, every saved certificate and key is lost. Keep
+  the code apart from this server and from the backups.
+
+────────────────────────────────────────────────────────────────────────
+
+`
+
 // initializeWith is initialize; without withCode it makes no setup code, for
 // an installer that makes one itself with setup-code and shows it last.
 func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, withCode bool) error {
@@ -252,13 +273,17 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 	if err != nil {
 		return errors.New("an instance key could not be made")
 	}
-	message := fmt.Sprintf("Instance key recovery code (shown only here). It is not the setup code and never goes in a browser: it rebuilds the key file %s if that file is lost; without both, every saved certificate and key is lost. Keep it apart from this host and from backups:\n\n  %s\n\nType SAVED and press Enter once it is written down: ", keyFile, recovery)
-	if _, err := io.WriteString(output, message); err != nil {
+	if _, err := fmt.Fprintf(output, recoveryCodeText, recovery, keyFile); err != nil {
 		return errors.New("the recovery code could not be shown; nothing was created")
 	}
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil || strings.TrimSpace(line) != "SAVED" {
-		return errors.New("nothing was created, because saving the recovery code was not confirmed")
+	answers := bufio.NewReader(input)
+	if !confirmSaved(func(prompt string) (string, error) {
+		if _, err := io.WriteString(output, prompt); err != nil {
+			return "", err
+		}
+		return answers.ReadString('\n')
+	}) {
+		return errors.New("nothing was created, because saving the recovery code was not confirmed: the code shown above opens nothing")
 	}
 	if err := vault.WriteKeyFile(keyFile, key); err != nil {
 		return errors.New("the instance key file could not be written; its directory must be private (0700) and owned by this user")
@@ -291,16 +316,16 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 
 // showSetupCode prints a setup code as a link that fills it in, and what to do
 // with it. The code rides in the link's fragment, which browsers never send,
-// so it reaches no request line or log. The link is the last line, under the
-// one thing to do with it: the bare code above it is only for /setup at
-// another address, and says so, so that nobody types one code for another.
+// so it reaches no request line or log. The link is the last line, and the only
+// place the code is in: a code on its own was taken for the recovery code, and
+// at another address the same link works with that address in it (ADR 0126).
 func showSetupCode(out io.Writer, code string, until time.Time, name string) error {
 	with, fragment := "a name and a password", "code="+code
 	if name != "" {
 		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
 	}
-	_, err := fmt.Fprintf(out, "Setup code (works once, until %s UTC). The link below fills it in, so there is nothing to type. Type it only on /setup at another address of Rootwell:\n\n  %s\n\nIf the time runs out, the setup page shows how to make a new one, under “No link, or it ran out?”.\n\nOpen this link in your browser once Rootwell runs, and choose %s:\n\n  https://%s/setup#%s\n",
-		until.UTC().Format("2006-01-02 15:04"), code, with, localHost, fragment)
+	_, err := fmt.Fprintf(out, "The link below holds the setup code: there is nothing to type. It works once,\nuntil %s UTC. If that passes, the setup page shows how to make a\nnew one, under “No link, or it ran out?”. If you open Rootwell at another\naddress, put that in place of %s.\n\nOpen it in your browser once Rootwell runs, and choose %s:\n\n  https://%s/setup#%s\n",
+		until.UTC().Format("2006-01-02 15:04"), localHost, with, localHost, fragment)
 	if err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")
 	}

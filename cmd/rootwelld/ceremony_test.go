@@ -67,32 +67,24 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 			t.Fatalf("display failure leaked the code: %v", err)
 		}
 		var output bytes.Buffer
-		// The code shows twice: on its own for a browser that reaches
-		// Rootwell at another address, and inside the link, after the #.
-		link := "\n  https://localhost:4180/setup#code=" + code
+		// The code shows once, inside the link, after the #: a code on its own
+		// was taken for the recovery code.
+		link := "  https://localhost:4180/setup#code=" + code
 		if name != "" {
 			link += "&name=" + name
 		}
-		if err := showSetupCode(&output, code, until, name); err != nil || strings.Count(output.String(), code) != 2 ||
-			!strings.Contains(output.String(), link+"\n") || !strings.Contains(output.String(), "\n  "+code+"\n") || !strings.Contains(output.String(), "2026-11-25 12:00") {
-			t.Fatalf("successful display did not show the link and the code with its end: %v %q", err, output.String())
+		if err := showSetupCode(&output, code, until, name); err != nil || strings.Count(output.String(), code) != 1 ||
+			!strings.HasSuffix(output.String(), "\n\n"+link+"\n") || !strings.Contains(output.String(), "2026-11-25 12:00") {
+			t.Fatalf("successful display did not end with the link, with the code in it alone, and say its end: %v %q", err, output.String())
 		}
-		if name != "" && !strings.Contains(output.String(), "a new password for "+name) {
+		text := strings.Join(strings.Fields(output.String()), " ")
+		if name != "" && !strings.Contains(text, "a new password for "+name) {
 			t.Fatal("a reset code does not say which account it replaces")
 		}
-		// The link is the last line, right under what to do with it; the bare
-		// code comes before it and says it is not to be typed here.
-		text := strings.TrimRight(output.String(), "\n")
-		lines := strings.Split(text, "\n")
-		if last := lines[len(lines)-1]; last != strings.TrimPrefix(link, "\n") {
-			t.Fatalf("the last line is not the link: %q", last)
-		}
-		open := strings.Index(text, "Open this link in your browser")
-		if open < 0 || strings.Index(text, "\n  "+code+"\n") > open || strings.LastIndex(text, link) < open {
-			t.Fatalf("the bare code does not come before the link's one instruction: %q", text)
-		}
-		if !strings.Contains(text, "nothing to type") || !strings.Contains(text, "only on /setup at another address") {
-			t.Fatalf("the bare code does not say when it is typed: %q", text)
+		for _, said := range []string{"The link below holds the setup code: there is nothing to type", "at another address, put that in place of localhost:4180", "Open it in your browser once Rootwell runs, and choose a"} {
+			if !strings.Contains(text, said) {
+				t.Fatalf("the link does not come with %q: %q", said, text)
+			}
 		}
 	}
 }
@@ -100,3 +92,44 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("simulated terminal failure") }
+
+// One wrong key does not end an install: the question comes again, until the
+// person types SAVED, in capitals or not, or gives no answer any more. It says
+// what was wrong: another word, or the code itself.
+func TestSavedIsAskedForUntilItIsTyped(t *testing.T) {
+	const first, word, itself = "Written down? Type SAVED", "That was not SAVED", "That is the code itself"
+	type step struct {
+		answer string
+		err    error
+		next   string // how the question after it begins; "" when none comes
+	}
+	gone := errors.New("the terminal is gone")
+	for name, c := range map[string]struct {
+		steps []step
+		saved bool
+	}{
+		"at once":              {[]step{{"SAVED", nil, ""}}, true},
+		"in small letters":     {[]step{{"saved\n", nil, ""}}, true},
+		"with spaces":          {[]step{{"  Saved \r\n", nil, ""}}, true},
+		"after Enter alone":    {[]step{{"\n", nil, word}, {"", errNothingTyped, word}, {"saved", nil, ""}}, true},
+		"after the code":       {[]step{{"rw1-abcde", nil, itself}, {"RW1-ABCDE-FGHIJ", nil, itself}, {"SAVED", nil, ""}}, true},
+		"after other words":    {[]step{{"yes", nil, word}, {"not saved", nil, word}, {"saved.", nil, word}, {"SAVE", nil, word}, {"SAVEDSAVED", nil, word}, {"SAVED", nil, ""}}, true},
+		"never":                {[]step{{"no", nil, word}, {"", gone, ""}}, false},
+		"with no terminal":     {[]step{{"", gone, ""}}, false},
+		"cut off at the word":  {[]step{{"SAVED", gone, ""}}, false},
+		"cut off after a line": {[]step{{"no", nil, word}, {"SAVED", gone, ""}}, false},
+	} {
+		asked, want := 0, first
+		saved := confirmSaved(func(prompt string) (string, error) {
+			if want == "" || !strings.HasPrefix(prompt, want) || !strings.Contains(prompt, "SAVED") {
+				t.Fatalf("%s: question %d is %q, want %q", name, asked+1, prompt, want)
+			}
+			s := c.steps[asked]
+			asked, want = asked+1, s.next
+			return s.answer, s.err
+		})
+		if saved != c.saved || asked != len(c.steps) {
+			t.Fatalf("%s: %v after %d answers", name, saved, asked)
+		}
+	}
+}

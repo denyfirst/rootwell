@@ -367,7 +367,9 @@ copy that cannot be made, a copy that cannot be restored or a full
 again; after an upgrade only its own copy and the compose file it kept stay
 of those named for a release, and only images with Rootwell's label that no
 container uses go; run again with the release a server runs, it gives the
-setup link, on a terminal while no account is made. The three directories in
+setup link, on a terminal while no account is made. What a person has to do next
+stands under a heading, in numbered steps that say where each is done, with the port
+their SSH session reached the server at where it is not 22 (ADR 0126). The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
 Docker Compose read the same, each once, in its shortest form, with nothing
 after it; any other form is refused, and so is a compose file that Compose
@@ -393,8 +395,12 @@ alone, in words `install.sh` knows. Where one may go by where a connection comes
 they hold for connections from this address to this address and port, which is what
 SSH was asked about, and change nothing for any other. Where a block goes by a
 routing domain, by a name that SSH looks up, or in words `install.sh` does not know,
-there are none (ADR 0125). It changes no SSH
-setting itself: where SSH takes no files of their own for them, it says where
+there are none (ADR 0125). It changes SSH only
+after the person types `yes` on a terminal, with those lines in a new file of its own,
+which it shows first. It never writes over a file. `sshd -t` checks it before SSH is
+told to read it, and where SSH does not take it, the file goes again. On any other
+answer and without a terminal, the lines are printed and nothing changes (ADR 0126).
+Where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes
 only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
@@ -700,7 +706,7 @@ the key file from it only after the restored vault opens with it.
 
 `rootwelld key-rotate <data-dir> <key-file>` checks the key's directory, then
 shows the new key's recovery code and changes nothing until the person types
-`SAVED`. It writes the new key beside the old one as `<key-file>.new`. Then,
+`SAVED`, asked for as `init` does (C107). It writes the new key beside the old one as `<key-file>.new`. Then,
 in one transaction, it seals every record again under a new data key wrapped
 by the new key, and seals the index and one-time-code keys in the meta record
 under it, so record IDs and the digests of setup and recovery codes stay as
@@ -1123,10 +1129,10 @@ once one exists. With an account's name it works only for that name,
 replaces the account's password and phone, and removes its passkeys, since
 the device that holds them may be lost. The code is printed as a link,
 `https://localhost:4180/setup#code=...` (with `&name=` for an account's
-reset), and on its own. The link is the last line, under the one thing to
-do with it; the code on its own comes before it and says it is typed only at
-another address, and the instance key's recovery code says it is not the
-setup code and never goes in a browser. The code rides in the fragment,
+reset), and nowhere else. The link is the last line; at another address the same
+link works with that address in it. The instance key's recovery code stands under
+a heading of its own and says it is not the setup code and never goes in a browser
+(ADR 0126). The setup code rides in the fragment,
 which browsers never send, so it reaches no request line or log; the setup
 page moves it into the
 form and removes the fragment from the address bar and the history. Before
@@ -1151,6 +1157,7 @@ Guarded by `TestASetupCodeMakesTheFirstAccountOnce`,
 `TestNewSeedsDrawAsAuthenticatorQRCodes`,
 `TestSetupSavesTheAccountOnlyOnceThePhoneIsConfirmed`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn` and
 `scripts/test-rootwelld-auth.mjs`.
 
@@ -1182,7 +1189,9 @@ link or a container's bind mount, is refused too, as is a data directory of
 more than 1,000 entries (ADR 0104). Another key cannot open the vault. `rootwelld
 init` never replaces a key file or a vault. It shows the key's recovery code
 (`RW1-` and grouped base32 with a check) once, and makes the key file and the
-vault only after the person types `SAVED`; then it prints a setup code for the
+vault only after the person types `SAVED`, in capitals or not. Any other answer is
+asked about again, and no answer, as after a lost connection, makes nothing
+(ADR 0126); then it prints a setup code for the
 first account (C108). `rootwelld key-restore <data-dir> <key-file>` reads the
 key's recovery code from the terminal and rebuilds a lost key file only after
 the code opens the vault in that data directory. It writes nothing for a code from another
@@ -1217,6 +1226,7 @@ Guarded by `TestRecordsRoundTripWithRevisionsAndGenerations`,
 `TestLinuxCertificatesNeedAReadySessionAndThePageHeader`,
 `TestLinuxCertificatesLiveInTheVaultAndSurviveARestart`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestNonLinuxInitCreatesNothing`, `TestNonLinuxOfflineCeremonyFailsClosed`,
 `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
 `TestTheKeyStaysOutOfTheDataHoweverItIsReached`,
@@ -1864,6 +1874,7 @@ nothing (C112).
 Guarded by `TestOfflineCommandClassificationAndNoSecretArgv`,
 `TestSetupCodeDisplayFailureDoesNotReturnTheCode`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn`,
 `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
 `TestLinuxServingNamesMakeANewAuthorityForThoseNames`,

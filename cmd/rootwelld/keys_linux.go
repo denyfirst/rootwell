@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/denyfirst/rootwell/internal/vault"
 )
@@ -107,9 +106,8 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 	if _, err := fmt.Fprintf(out, "New instance key recovery code (shown only here). After the rotation only the new key opens this vault; backups made before keep opening with the old key and its old code only:\n\n  %s\n\n", code); err != nil {
 		return errors.New("the new recovery code could not be shown; nothing was changed")
 	}
-	answer, err := read("Type SAVED once it is written down: ")
-	if err != nil || strings.TrimSpace(answer) != "SAVED" {
-		return errors.New("nothing was changed, because saving the new recovery code was not confirmed")
+	if !confirmSaved(read) {
+		return errors.New("nothing was changed, because saving the new recovery code was not confirmed: the new code shown above opens nothing")
 	}
 	if err := vault.WriteKeyFile(pending, next); err != nil {
 		return errors.New("the new key file could not be written beside the old one; nothing was changed")
