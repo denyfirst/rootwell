@@ -205,10 +205,14 @@ for (const name of alone.filter((name) => name !== 'ci.yml' && !/^ {2}schedule:$
   problems.push(`${name}: scripts/main-checks.sh does not see its schedule`);
 }
 // It takes the newest answer of a name, so two jobs of one name would hide each
-// other. A job made of a matrix says all of it.
+// other. A job made of a matrix says all of it. A name stands there as it is,
+// since YAML has more than one way to write the same one (ADR 0125).
 for (const name of alone) {
   const called = [...jobs(read(`.github/workflows/${name}`))].map(([job, lines]) => {
     const said = /^ {4}name: (.+)$/m.exec(code(lines))?.[1] ?? job;
+    if (!/^[A-Za-z][A-Za-z0-9 ,()_-]*(?<! )$/.test(said.replace(/\$\{\{ matrix\.\w+ \}\}/g, 'x'))) problems.push(`${name}: job ${job} has a name in quotes, or one that is not plain letters`);
+    if (/^ {4}name:(?!.*\S)|^ {4}name:.*\n\s* {5}/m.test(code(lines))) problems.push(`${name}: job ${job} has a name on more than one line, or none beside the word`);
+    if (code(lines).split('\n').some((line) => /^ {4}(?! )/.test(line) && !/^ {4}[a-z-]+:(?: |$)/.test(line))) problems.push(`${name}: job ${job} has a key that is not plain letters, which could be a name`);
     for (const [part] of new Set(code(lines).match(/\$\{\{ matrix\.\w+ \}\}/g) ?? []).entries()) {
       if (!said.includes(part)) problems.push(`${name}: job ${job} does not say ${part} in its name, so two of them could have one name`);
     }
@@ -216,18 +220,24 @@ for (const name of alone) {
   });
   if (new Set(called).size !== called.length) problems.push(`${name}: two jobs have one name, and one of them could be red and unseen`);
 }
-// It holds a token that writes, so it runs main's two scripts and nothing else.
-const steps = watch.slice(watch.indexOf('\njobs:\n')).split('\n').map((line) => line.trim());
-if (!same(steps.filter((line) => /^(- )?(run|uses|if):|\bgit\b|workflow_run/.test(line)), [
+// It holds a token that writes, so it runs main's two scripts and nothing else:
+// every line of its job is one of these (ADR 0125).
+const steps = watch.slice(watch.indexOf('\njobs:\n')).split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+if (!same(steps, [
+  'jobs:', 'issue:', 'name: A red check on main has an issue',
   "if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event != 'pull_request'",
-  'run: |',
+  'runs-on: ubuntu-24.04', 'timeout-minutes: 60',
+  'permissions:', 'actions: read', 'contents: read', 'issues: write',
+  'steps:', '- name: Check out main', 'run: |', 'set -eu',
   'git init -q',
   'git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"',
   'git fetch -q --depth 1 origin +refs/heads/main:refs/remotes/origin/main',
   'git checkout -q refs/remotes/origin/main',
+  '- name: Read how the checks on main stand', 'env:', 'GH_TOKEN: ${{ github.token }}',
   'run: sh scripts/main-checks.sh > "${RUNNER_TEMP}/report"',
+  '- name: Say it in an issue', 'env:', 'GH_TOKEN: ${{ github.token }}',
   'run: sh scripts/main-checks-issue.sh "${RUNNER_TEMP}/report"',
-])) problems.push("main-checks.yml runs something besides main's two scripts, or takes something from the run that ended");
+])) problems.push("main-checks.yml holds something besides the lines that run main's two scripts");
 const writes = workflows.filter((name) => /^\s*issues: write$/m.test(text.get(name)));
 if (!same(writes, ['main-checks.yml', 'versions.yml'])) problems.push(`these write issues: ${writes.join(', ')}`);
 

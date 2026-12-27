@@ -1014,6 +1014,44 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   assert.equal(link.clicked, true);
 }
 
+// ── The session ended while the dialog was open ────────────────────────────
+// The page may hold a new key that is nowhere else, so the dialog closes as
+// cancelled and the page says that the session ended. It is not left. Any other
+// refusal stays in the dialog.
+for (const [status, words, passkey, ended] of [
+  [401, "sign in again", false, true], [401, "You were signed out. Sign in again.", false, true], [409, "signed out", false, true],
+  [401, "sign in again", true, true], [409, "sign in first", true, true], [401, "Sign in again.", "asked", true],
+  [401, "that code does not match", false, false], [429, "wait", false, false], [401, "not accepted", true, false],
+]) {
+  const created = [], visits = [];
+  let told = 0;
+  const context = {
+    rootwellPage: pageFor(),
+    document: { body: { append: (...nodes) => created.push(...nodes) }, createElement: (tag) => new Node(tag) },
+    window: { location: { assign: (url) => visits.push(url), replace: (url) => visits.push(url) }, addEventListener() {} },
+    rootwellSession: { ended() { assert.equal(created[1].hidden, true, "the dialog is closed first"); told++; } },
+    rootwellPasskey: { supported: () => true, sign: async () => ({}) },
+    fetch: async (url) => url === "/api/session" ? json(200, { stage: "ready", passkeys: true }) :
+      url === "/api/passkey/options" && passkey !== "asked" ? json(200, { challenge: "Cg" }) : text(status, words),
+  };
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(scripts.fresh, context, { filename: "fresh.js" });
+  let answered = null;
+  const waiting = context.rootwellFresh().then((value) => { answered = value; });
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+  const form = created[1].children[0];
+  if (passkey) await form.children[2].children[1].fire("click");
+  else {
+    form.children[1].children[1].children[1].children[0].value = "123456";
+    await form.fire("submit");
+  }
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+  const what = `${status} ${words}, passkey ${passkey}`;
+  assert.deepEqual([visits, told, answered, created[1].hidden], [[], ended ? 1 : 0, ended ? false : null, ended], what);
+  if (ended) await waiting;
+}
+
 // ── Without codes.js the dialog's field still takes any code ───────────────
 {
   const created = [];

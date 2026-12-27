@@ -129,10 +129,7 @@ func (g *gate) websiteCheckEndpoint(w http.ResponseWriter, r *http.Request, s se
 		http.Error(w, "session no longer available", http.StatusUnauthorized)
 		return
 	}
-	g.mu.Lock()
-	stopping := g.stopping
-	g.mu.Unlock()
-	if !turn && stopping {
+	if !turn && g.over() {
 		http.Error(w, "Rootwell is stopping. Try again once it runs.", http.StatusServiceUnavailable)
 		return
 	}
@@ -193,7 +190,7 @@ func websiteFailure(target websiteprobe.Target, err error) string {
 	case errors.Is(err, websiteprobe.ErrTooMany):
 		return at + " sends more certificates on port " + port + " than Rootwell reads: " + strconv.Itoa(websitechain.MaxCertificates) + " at most, and " + strconv.Itoa(websitechain.MaxCertificateBytes>>10) + " KiB together. A website needs its own certificate and its issuers', usually two to four in all. Check the certificate file on the server: it may hold a whole list of authorities."
 	case errors.Is(err, websiteprobe.ErrUnreadable):
-		return at + " sends a certificate on port " + port + " that Rootwell cannot read: it is damaged, or its RSA key is larger than 8,192 bits. Check the certificate file on the server."
+		return at + " sends a certificate on port " + port + " that Rootwell cannot read: it is damaged, its RSA key is larger than 8,192 bits, or its key is of a kind Rootwell does not know. Check the certificate file on the server."
 	case errors.Is(err, websiteprobe.ErrHandshake):
 		return at + " did not finish a secure connection on port " + port + ". It may accept only TLS 1.0 or 1.1, which browsers no longer allow."
 	case errors.Is(err, websiteprobe.ErrTrustStore):
@@ -341,6 +338,10 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		}
 		if change == nil {
 			continue
+		}
+		if g.over() {
+			// Written down as not told yet: the next run says it (ADR 0125).
+			return trouble
 		}
 		if g.notify != nil {
 			subject, text := watchMessage(*change, g.alertSite)

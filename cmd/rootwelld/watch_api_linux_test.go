@@ -473,6 +473,43 @@ func TestLinuxAWatchedChangeNotDeliveredIsSaidAgain(t *testing.T) {
 	check()
 }
 
+// Rootwell stops while a watched website is checked: what the check found is
+// written down, no alert about it goes out any more, and the next run says it
+// (ADR 0125).
+func TestLinuxAWatchedChangeFoundInAStopIsSaidLater(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	if w := post(t, e, cookie, "/api/watch/add", map[string]any{"target": "shop.example"}); w.code != http.StatusCreated {
+		t.Fatalf("watch: %d", w.code)
+	}
+	leaf, stops, said := "AA", false, 0
+	g.websiteCheck = func(context.Context, websiteprobe.Target, []*x509.Certificate, func() bool) (websitechain.Report, error) {
+		if stops {
+			g.stop()
+		}
+		return websitechain.Report{State: "verified", Presented: []websitechain.Certificate{{Fingerprint: leaf, Subject: "shop.example", NotAfter: "2027-01-01T00:00:00Z", Position: 1}}}, nil
+	}
+	g.notify = func(context.Context, string, string) (bool, error) { said++; return true, nil }
+	at := time.Now()
+	for _, run := range []struct {
+		leaf  string
+		stops bool
+		said  int
+	}{{"AA", false, 0}, {"BB", true, 0}, {"BB", false, 1}, {"BB", false, 1}} {
+		leaf, stops = run.leaf, run.stops
+		at = at.Add(watchstore.Every)
+		g.now = func() time.Time { return at }
+		g.mu.Lock()
+		g.stopping, g.websiteLast = false, time.Time{}
+		g.mu.Unlock()
+		if err := g.checkWatched(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if said != run.said {
+			t.Fatalf("%+v: said %d times", run, said)
+		}
+	}
+}
+
 // The gate tells watched changes through its own alert service: it logs each
 // try, and says when nothing arrived. The context is cancelled, so nothing
 // leaves the machine.

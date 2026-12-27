@@ -136,7 +136,7 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 	retried := false // one classic attempt per check
 	for _, ip := range candidates {
 		if !allowed() {
-			return websitechain.Report{}, ErrConnection
+			break
 		}
 		address := ip.String()
 		connections++
@@ -168,13 +168,18 @@ func probe(ctx context.Context, target Target, saved []*x509.Certificate, permit
 				err = answer
 			}
 		}
-		if errors.Is(err, errUnauthorized) || !permit() {
-			return websitechain.Report{}, ErrConnection
+		if errors.Is(err, errUnauthorized) {
+			break
 		}
 		last, lastAddress = err, address
 		if !errors.Is(err, ErrRefused) && !errors.Is(err, ErrTimeout) {
 			break // the server answered; another address would not say more
 		}
+	}
+	// A check whose session is over says nothing. One that ran out of time says
+	// what it learned before that, at the first address too (ADR 0125).
+	if lastAddress == "" || !permit() {
+		return websitechain.Report{}, ErrConnection
 	}
 	if errors.Is(last, errSilent) || errors.Is(last, errClosed) || errors.Is(last, errNothingCommon) {
 		last = ErrHandshake
