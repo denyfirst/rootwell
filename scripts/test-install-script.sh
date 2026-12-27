@@ -39,6 +39,7 @@ if [ "${1:-}" != --inside ]; then
   docker image inspect "${image}" >/dev/null 2>&1 || docker pull -q "${image}" >/dev/null
   # The parts share nothing, so they run at the same time.
   inside cases &
+  inside ssh &
   inside killed-first &
   inside killed-upgrade &
   inside killed-back &
@@ -49,7 +50,7 @@ if [ "${1:-}" != --inside ]; then
   inside full-etc --tmpfs /etc/rootwell:size=16k &
   wait
   failed=''
-  for part in cases killed-first killed-upgrade killed-back locked full-disk full-etc; do
+  for part in cases ssh killed-first killed-upgrade killed-back locked full-disk full-etc; do
     echo "--- ${part}"
     cat "${out}/${part}"
     test -e "${out}/${part}.passed" || failed="${failed} ${part}"
@@ -65,7 +66,7 @@ if [ "${ROOTWELL_INSTALL_DRILL:-}" != 1 ] || ! test -f /.dockerenv || [ "$(id -u
 fi
 part=${2:-} full_disk=''
 case "${part}" in
-  cases | killed-first | killed-upgrade | killed-back | locked) ;;
+  cases | ssh | killed-first | killed-upgrade | killed-back | locked) ;;
   full-disk) full_disk=backup ;;
   full-etc) full_disk=etc ;;
   *) echo "no such part: ${part}" >&2; exit 2 ;;
@@ -254,15 +255,39 @@ exit 2
 EOF
 chmod 0755 /usr/bin/docker
 # The stand-in systemctl knows the service ssh, unless /stub/no-ssh-unit says
-# this system calls it sshd.
-printf '#!/bin/sh\n[ "$*" != "cat ssh.service" ] || test ! -e /stub/no-ssh-unit\n' >/usr/bin/systemctl
+# this system calls it sshd. It writes down what it was asked to do, says that a
+# service runs unless /stub/ssh-stopped is there, and that one does not once it
+# was reloaded with /stub/ssh-dies there.
+cat >/usr/bin/systemctl <<'END'
+#!/bin/sh
+echo "$*" >>/stub/systemctl
+case "$*" in
+  'cat ssh.service') test ! -e /stub/no-ssh-unit ;;
+  'is-active -q ssh') test ! -e /stub/ssh-stopped ;;
+  'reload ssh')
+    test ! -e /stub/fail-reload || exit 1
+    test ! -e /stub/ssh-dies || touch /stub/ssh-stopped ;;
+  'reload-or-restart ssh') rm -f /stub/ssh-stopped ;;
+esac
+END
 chmod 0755 /usr/bin/systemctl
 # The stand-in sshd says what /stub/sshd-says holds, as sshd -T would, and
 # fails without it; OpenSSH itself is checked by scripts/test-ssh-rule.sh.
 cat >/usr/sbin/sshd <<'END'
 #!/bin/sh
 echo "$*" >>/stub/sshd
+if [ "$*" = -t ]; then
+  cp /etc/ssh/sshd_config.d/00-0-rootwell-*.conf /stub/checked
+  if test -e /stub/fail-check; then echo '/etc/ssh/sshd_config line 7: Bad configuration option: NoSuch' >&2; exit 255; fi
+  exit 0
+fi
 test -f /stub/sshd-says || exit 1
+case "$*" in '-T -C user=alice,'*)
+  if test -e /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf && ! test -e /stub/read-before; then
+    printf 'allowtcpforwarding local\npermitopen 127.0.0.1:4180\ndisableforwarding no\n'
+    exit
+  fi ;;
+esac
 case "$*" in
   -ddd*' -f /dev/stdin') sed "s/^\(.*\)$/debug3: checking syntax for '\1' on line 1/" >&2 ;;
   -ddd*) if test -f /stub/sshd-blocks; then cat /stub/sshd-blocks >&2; fi ;;
@@ -339,6 +364,8 @@ nothing_made() {
   ! test -e /etc/rootwell/.env && ! test -e /srv/rootwell/data/rootwell.db && ! grep -q compose "${S}/calls"
 }
 running() { test -e "${S}/running"; }
+# The numbered steps install.sh ends with, each with its place.
+steps() { tr -d '\r' </tmp/out | sed -n 's/^\([0-9]\. [A-Z ]*: .*\)$/\1/p'; }
 # Every file of the installation, by path and content: a refusal changes none
 # of them, pulls nothing, and leaves the release running.
 all_files() {
@@ -407,6 +434,223 @@ EOF
   check 'with its setup link' holds /tmp/out 'setup#code=STANDIN-SETUP-CODE'
   [ "${failed}" = 0 ] || exit 1
   echo 'locked: all cases pass'
+  exit 0
+fi
+
+if [ "${part}" = ssh ]; then
+  # --- The person's account and the SSH lines -------------------------------------
+  # sudo says whose account runs install.sh, and its parent the SSH connection.
+  installed v1.0.0 "${digest1}" none
+  SUDO_USER=alice SSH_CONNECTION='192.0.2.7 50000 192.0.2.10 22'
+  export SUDO_USER SSH_CONNECTION
+  if on_terminal v1.0.0 ''; then ok 'run by alice over SSH, it completes'; else wrong 'run by alice over SSH, it failed'; cat /tmp/out; fi
+  check 'step 1 names her account and the address she reached, and no port, as it is 22' holds /tmp/out '     ssh -L 4180:127.0.0.1:4180 alice@192.0.2.10'
+  check 'it asked sshd what her connection may do' holds "${S}/sshd" '-T -C user=alice,host=192.0.2.7,addr=192.0.2.7,laddr=192.0.2.10,lport=22'
+  check 'with no answer from sshd, it gives no SSH lines' lacks /tmp/out sshd_config.d
+  check 'but says that it has none' holds /tmp/out 'SSH did not say whether alice may forward to'
+  check 'under the line it is about, not as a step' test "$(steps | head -n 1)" = '1. ON YOUR OWN COMPUTER: connect'
+
+  # SSH on another port than 22: without it, the line reaches nothing (found on
+  # the first real server Rootwell was put on, ADR 0126).
+  for port in 28847 2222 '' 2f; do
+    installed v1.0.0 "${digest1}" none
+    (SSH_CONNECTION="192.0.2.7 50000 192.0.2.10 ${port}" && export SSH_CONNECTION && on_terminal v1.0.0 '') || true
+    case "${port}" in
+      *[0-9][0-9][0-9]*) check "SSH on port ${port}: the line has it" holds /tmp/out "     ssh -p ${port} -L 4180:127.0.0.1:4180 alice@192.0.2.10" ;;
+      *) check "a port that is none, '${port}', goes into no line" lacks /tmp/out 'ssh -p' ;;
+    esac
+  done
+
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding yes\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  on_terminal v1.0.0 '' || true
+  check 'with forwarding allowed, it gives no SSH lines' lacks /tmp/out sshd_config.d
+  check 'and says nothing of SSH' lacks /tmp/out "This server's SSH"
+
+  # Reached over an SSH server of another kind, there is no sshd to ask.
+  installed v1.0.0 "${digest1}" none
+  mv /usr/sbin/sshd /usr/sbin/sshd.away
+  on_terminal v1.0.0 '' || true
+  check 'with no sshd, it says that SSH did not answer' holds /tmp/out 'SSH did not say whether alice may forward to'
+  installed v1.0.0 "${digest1}" none
+  (unset SSH_CONNECTION && on_terminal v1.0.0 '') || true
+  check 'with no sshd and no SSH connection, it says nothing of SSH' lacks /tmp/out "This server's SSH"
+  mv /usr/sbin/sshd.away /usr/sbin/sshd
+
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  on_terminal v1.0.0 '' || true
+  check 'with forwarding refused, it gives her lines' holds /tmp/out 'printf '"'"'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf'
+  check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
+  check 'they are the first step, on the server, before she connects' test "$(steps)" = "1. ON THIS SERVER: let SSH through to Rootwell
+2. ON YOUR OWN COMPUTER: connect
+3. IN YOUR BROWSER: trust Rootwell's certificate authority
+4. IN YOUR BROWSER: make your account"
+  check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+
+  # Asked on the terminal, install.sh does it itself after a yes, and after nothing
+  # else (ADR 0126).
+  d=/etc/ssh/sshd_config.d
+  hers="${d}/00-0-rootwell-alice.conf"
+  asked='Type yes to allow it, or no to see the lines and run them yourself:'
+  printf 'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n' >/tmp/hers
+  refusing() { # a server without an account yet, whose SSH lets nothing through; $1 is made in /stub
+    installed v1.0.0 "${digest1}" none
+    rm -rf "${d}"
+    mkdir -p "${d}"
+    printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+    [ -z "${1:-}" ] || touch "${S}/$1"
+  }
+  told() { sed -n '/^reload/p' "${S}/systemctl"; }
+  untouched() { test -z "$(ls -A "${d}")" && test -z "$(told)"; }
+  for typed in yes YES y 'maybe
+yes' '
+sure
+Yes'; do
+    said=$(printf '%s' "${typed}" | tr '\n' '/')
+    refusing
+    if on_terminal v1.0.0 "${typed}"; then ok "'${said}': it completes"; else wrong "'${said}': it failed"; cat /tmp/out; fi
+    check "'${said}': it asked" holds /tmp/out "${asked}"
+    check "'${said}': the file is hers, and holds what it showed" cmp -s /tmp/hers "${hers}"
+    check "'${said}': anybody may read it, and root alone change it" test "$(stat -c '%a %u' "${hers}")" = '644 0'
+    check "'${said}': nothing else is there" test "$(ls -A "${d}")" = 00-0-rootwell-alice.conf
+    check "'${said}': sshd checked that file" cmp -s /tmp/hers "${S}/checked"
+    check "'${said}': SSH was reloaded, once" test "$(told)" = 'reload ssh'
+    check "'${said}': it says so" holds /tmp/out "This server's SSH lets alice through to Rootwell now"
+    check "'${said}': no line to run is left" lacks /tmp/out 'sudo tee'
+    check "'${said}': three steps are left" test "$(steps | wc -l)" = 3
+    check "'${said}': the setup link is last" test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+  done
+  check 'what is no answer is asked about again, each time' test "$(tr -d '\r' </tmp/out | grep -o 'Type yes or no: ' | wc -l)" = 2
+  check 'it shows the file before it asks' holds /tmp/out "  ${hers}"
+  check 'and what goes into it' holds /tmp/out '          PermitOpen 127.0.0.1:4180'
+  for typed in no N '' 'yes please'; do
+    refusing
+    if on_terminal v1.0.0 "${typed}"; then ok "'${typed}': it completes"; else wrong "'${typed}': it failed"; cat /tmp/out; fi
+    check "'${typed}': it asked" holds /tmp/out "${asked}"
+    check "'${typed}': nothing of SSH was changed" untouched
+    check "'${typed}': the lines are the first of four steps" test "$(steps | sed -n '1p;$=' | tr '\n' ' ')" = '1. ON THIS SERVER: let SSH through to Rootwell 4 '
+  done
+
+  # What fails leaves SSH as it was, says what failed, and leaves her the lines.
+  for how in fail-check fail-reload ssh-dies; do
+    refusing "${how}"
+    if on_terminal v1.0.0 yes; then ok "${how}: it completes"; else wrong "${how}: it failed"; cat /tmp/out; fi
+    check "${how}: the file is gone again" test -z "$(ls -A "${d}")"
+    check "${how}: it says that SSH is as it was" holds /tmp/out 'That did not work, and SSH is as it was: '
+    check "${how}: it gives the lines" holds /tmp/out "sudo tee ${hers}"
+    check "${how}: it does not say that SSH lets her through" lacks /tmp/out 'through to Rootwell now'
+    case "${how}" in
+      fail-check)
+        check "${how}: it says what sshd said" holds /tmp/out 'line 7: Bad configuration option: NoSuch'
+        check "${how}: SSH was told nothing" test -z "$(told)" ;;
+      *)
+        check "${how}: SSH read again what it had" test "$(told | tr '\n' ' ')" = 'reload ssh reload-or-restart ssh '
+        check "${how}: SSH runs" test ! -e "${S}/ssh-stopped" ;;
+    esac
+  done
+  refusing
+  rm -rf "${d}"
+  on_terminal v1.0.0 yes || true
+  check 'where the file cannot be written, it says so' holds /tmp/out 'SSH is as it was: the file could not be written'
+  check 'and SSH was told nothing' test -z "$(told)"
+  refusing read-before
+  on_terminal v1.0.0 yes || true
+  check 'where a file read before says no still, it says why' holds /tmp/out 'allows it: a Match block in a file that SSH reads before that one says no.'
+  check 'and not that SSH lets her through' lacks /tmp/out 'through to Rootwell now'
+
+  # It does not ask where it could not do it, or would write over somebody's file.
+  not_asked() { # $1 what
+    check "$1: it does not ask" lacks /tmp/out "${asked}"
+    check "$1: SSH was told nothing" test -z "$(told)"
+    check "$1: it gives the lines" holds /tmp/out 'Match User alice'
+  }
+  refusing
+  (plain v1.0.0) || wrong 'without a terminal, it failed'
+  not_asked 'without a terminal'
+  check 'without a terminal: no file was written' untouched
+  refusing
+  echo '# her own' >"${hers}"
+  touch "${S}/read-before"
+  on_terminal v1.0.0 yes || true
+  not_asked 'a file by that name is there'
+  check 'a file by that name is there: it stays' test "$(cat "${hers}")" = '# her own'
+  refusing ssh-stopped
+  on_terminal v1.0.0 yes || true
+  not_asked "SSH's service does not run"
+  refusing
+  printf 'AllowTcpForwarding no\n' >/etc/ssh/sshd_config
+  on_terminal v1.0.0 yes || true
+  not_asked 'SSH takes no files of their own'
+  check 'SSH takes no files of their own: sshd_config stays' test "$(cat /etc/ssh/sshd_config)" = 'AllowTcpForwarding no'
+  rm /etc/ssh/sshd_config
+
+  # Once Rootwell has its account, the line run again is for whoever SSH does not
+  # let through yet: somebody else's account, or another place.
+  refusing
+  touch "${S}/account"
+  if on_terminal v1.0.0 yes; then ok 'run again after the account was made, it completes'; else wrong 'run again after the account was made, it failed'; cat /tmp/out; fi
+  check 'it asks and does it then too' cmp -s /tmp/hers "${hers}"
+  check 'and makes no setup link' lacks /tmp/out 'setup#code='
+  refusing
+  touch "${S}/account"
+  on_terminal v1.0.0 no || true
+  check 'after a no, it gives the lines' holds /tmp/out "sudo tee ${hers}"
+  rm -rf "${d}"
+
+  # And in one go: a first install, SAVED, yes.
+  fresh
+  mkdir -p "${d}"
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  if on_terminal v1.0.0 'SAVED
+yes'; then ok 'a first install with SAVED and yes completes'; else wrong 'a first install with SAVED and yes failed'; cat /tmp/out; fi
+  check 'her file is there' cmp -s /tmp/hers "${hers}"
+  check 'and three steps are left' test "$(steps | wc -l)" = 3
+  rm -rf "${d}"
+
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
+  on_terminal v1.0.0 '' || true
+  check 'where SSH goes by the address, its lines are for her connection alone' holds /tmp/out 'printf '"'"'Match User alice Address 192.0.2.7 LocalAddress 192.0.2.10 LocalPort 22\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice+192.0.2.7+192.0.2.10+22.conf'
+  check 'and it says which connection' holds /tmp/out '192.0.2.7 to 192.0.2.10, port 22. Everything else stays as it is:'
+  refusing
+  printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
+  on_terminal v1.0.0 yes || true
+  check 'there it asks for her connection alone' holds /tmp/out 'It holds only for connections like this one, from 192.0.2.7 to 192.0.2.10, port 22.'
+  check 'and a yes writes a file for it' test "$(sed -n 1p "${d}/00-0-rootwell-alice+192.0.2.7+192.0.2.10+22.conf")" = 'Match User alice Address 192.0.2.7 LocalAddress 192.0.2.10 LocalPort 22'
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\nusedns yes\n' >"${S}/sshd-says"
+  printf "debug3: checking syntax for 'Match Host *.example' on line 3\r\n" >"${S}/sshd-blocks"
+  on_terminal v1.0.0 '' || true
+  check 'where SSH goes by a name that it looks up, it gives no SSH lines' lacks /tmp/out sshd_config.d
+  check 'and says why, and where to read on' holds /tmp/out 'rules that may go by where a connection comes from'
+  rm "${S}/sshd-blocks"
+
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  touch "${S}/no-ssh-unit"
+  on_terminal v1.0.0 '' || true
+  check 'where the service is called sshd, the line reloads sshd' holds /tmp/out 'sudo sshd -t && sudo systemctl reload sshd'
+
+  installed v1.0.0 "${digest1}" none
+  printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
+  SUDO_USER='al ice'
+  on_terminal v1.0.0 '' || true
+  check 'an account name that is not plain goes into no line' lacks /tmp/out 'al ice'
+  check 'step 1 then names the address only' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 192.0.2.10'
+  check 'and it says where the SSH lines are' holds /tmp/out 'docs/install.md shows how to allow your account'
+
+  # A connection that is not four addresses and ports is not believed: it
+  # never reaches what sshd is asked, nor the line to paste.
+  installed v1.0.0 "${digest1}" none
+  SUDO_USER=alice SSH_CONNECTION='192.0.2.7,user=root 50000 192.0.2.10 22'
+  on_terminal v1.0.0 '' || true
+  check 'a connection with more in it is not passed to sshd' lacks "${S}/sshd" 'user=root'
+  check 'sshd is asked as for this host instead' holds "${S}/sshd" '-T -C user=alice,host=127.0.0.1,addr=127.0.0.1'
+  check 'and step 1 does not name that address' lacks /tmp/out '@192.0.2.10'
+  [ "${failed}" = 0 ] || exit 1
+  echo 'ssh: all cases pass'
   exit 0
 fi
 
@@ -620,6 +864,30 @@ check 'it shows the setup link last' test "$(grep . /tmp/out | tail -n 1 | tr -d
 check 'it shows the fingerprint' holds /tmp/out AA:BB:CC:DD
 check 'it made the vault and the key' test -f /srv/rootwell/data/rootwell.db -a -f /etc/rootwell/key/instance.key
 check 'Rootwell runs' running
+# What is to be done stands under a heading, in steps that begin with where
+# each is done (ADR 0126). This SSH lets everything through, so three are left.
+check 'what is left to do stands under a heading' holds /tmp/out '  Rootwell v1.0.0 runs. These steps open it:'
+check 'in three steps, each with its place' test "$(steps)" = "1. ON YOUR OWN COMPUTER: connect
+2. IN YOUR BROWSER: trust Rootwell's certificate authority
+3. IN YOUR BROWSER: make your account"
+check 'not one of them is lost above the heading' test "$(tr -d '\r' </tmp/out | grep -n 'These steps open it:' | cut -d: -f1)" -lt "$(tr -d '\r' </tmp/out | grep -n '^1\. ' | cut -d: -f1)"
+check 'the page that shows how to trust it is the one of this release' holds /tmp/out 'https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority'
+check 'the long line that makes another link is not among them' lacks /tmp/out 'maintenance setup-code'
+
+# Bold helps on a terminal that has it. Nobody's settings, no terminal and
+# NO_COLOR each leave plain text.
+escape=$(printf '\033')
+for with in 'TERM=xterm NO_COLOR=' 'TERM=xterm NO_COLOR=1' 'TERM=dumb NO_COLOR=' 'TERM= NO_COLOR='; do
+  installed v1.0.0 "${digest1}" none
+  (export "${with%% *}" "${with#* }" && on_terminal v1.0.0 '') || wrong "${with}: it failed"
+  case "${with}" in
+    'TERM=xterm NO_COLOR=') check "${with}: the heading is bold" holds /tmp/out "${escape}[1;36m" ;;
+    *) check "${with}: nothing but text" lacks /tmp/out "${escape}[" ;;
+  esac
+done
+installed v1.0.0 "${digest1}" none
+(export TERM=xterm && plain v1.0.0) || wrong 'with no terminal, it failed'
+check 'with no terminal, nothing but text' lacks /tmp/out "${escape}["
 
 fresh
 if (cd /work/v1.0.0 && printf 'SAVED\n' | script -qec "sh ${install_sh} --version=v1.0.0 >/tmp/file" /dev/null) >/tmp/out 2>&1; then
@@ -810,6 +1078,8 @@ check 'nothing changed there' unchanged
 
 fresh
 if on_terminal v1.0.0 no; then wrong 'a first install went on without SAVED'; else ok 'a first install without SAVED stops'; fi
+check 'it says that the code it showed is worth nothing' holds /tmp/out 'a recovery code shown above opens nothing: cross it out if you wrote it down'
+check 'and gives the one line to run again' test "$(tr -d '\r' </tmp/out | grep . | tail -n 1)" = '     sudo sh install.sh --version=v1.0.0'
 if on_terminal v1.0.0 SAVED; then ok 'run again, it completes'; else wrong 'run again after no SAVED, it failed'; cat /tmp/out; fi
 
 # A server set up by hand first: a person's own lines stay, and what upgrades
@@ -1198,80 +1468,9 @@ check 'Rootwell runs after the link' running
 installed v1.0.0 "${digest1}" none
 if plain v1.0.0; then ok 'run again without a terminal, it completes'; else wrong 'run again without a terminal, it failed'; cat /tmp/out; fi
 check 'without a terminal it gives no link' lacks /tmp/out 'setup#code='
-check 'but the line that makes one' holds /tmp/out 'The setup link is shown on a terminal only'
+check 'but says why' holds /tmp/out 'The setup link is shown on a terminal only'
+check 'and gives the line that makes one, last' test "$(grep . /tmp/out | tail -n 1)" = '     cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell'
 check 'and makes none' lacks "${S}/calls" setup-code
-
-# --- The person's account and the SSH lines -------------------------------------
-# sudo says whose account runs install.sh, and its parent the SSH connection.
-installed v1.0.0 "${digest1}" none
-SUDO_USER=alice SSH_CONNECTION='192.0.2.7 50000 192.0.2.10 22'
-export SUDO_USER SSH_CONNECTION
-if on_terminal v1.0.0 ''; then ok 'run by alice over SSH, it completes'; else wrong 'run by alice over SSH, it failed'; cat /tmp/out; fi
-check 'step 1 names her account and the address she reached' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 alice@192.0.2.10'
-check 'it asked sshd what her connection may do' holds "${S}/sshd" '-T -C user=alice,host=192.0.2.7,addr=192.0.2.7,laddr=192.0.2.10,lport=22'
-check 'with no answer from sshd, it gives no SSH lines' lacks /tmp/out sshd_config.d
-check 'but says that it has none' holds /tmp/out 'SSH did not say whether alice may forward to'
-
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding yes\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
-on_terminal v1.0.0 '' || true
-check 'with forwarding allowed, it gives no SSH lines' lacks /tmp/out sshd_config.d
-check 'and says nothing of SSH' lacks /tmp/out "This server's SSH"
-
-# Reached over an SSH server of another kind, there is no sshd to ask.
-installed v1.0.0 "${digest1}" none
-mv /usr/sbin/sshd /usr/sbin/sshd.away
-on_terminal v1.0.0 '' || true
-check 'with no sshd, it says that SSH did not answer' holds /tmp/out 'SSH did not say whether alice may forward to'
-installed v1.0.0 "${digest1}" none
-(unset SSH_CONNECTION && on_terminal v1.0.0 '') || true
-check 'with no sshd and no SSH connection, it says nothing of SSH' lacks /tmp/out "This server's SSH"
-mv /usr/sbin/sshd.away /usr/sbin/sshd
-
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
-on_terminal v1.0.0 '' || true
-check 'with forwarding refused, it gives her lines' holds /tmp/out 'printf '"'"'Match User alice\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice.conf'
-check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
-check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
-
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
-printf "debug3: checking syntax for 'Match Address 10.0.0.0/8' on line 3\r\n" >"${S}/sshd-blocks"
-on_terminal v1.0.0 '' || true
-check 'where SSH goes by the address, its lines are for her connection alone' holds /tmp/out 'printf '"'"'Match User alice Address 192.0.2.7 LocalAddress 192.0.2.10 LocalPort 22\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:4180\n'"'"' | sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice+192.0.2.7+192.0.2.10+22.conf'
-check 'and it says which connection' holds /tmp/out '192.0.2.7 to 192.0.2.10, port 22. Everything else stays as it is:'
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\nusedns yes\n' >"${S}/sshd-says"
-printf "debug3: checking syntax for 'Match Host *.example' on line 3\r\n" >"${S}/sshd-blocks"
-on_terminal v1.0.0 '' || true
-check 'where SSH goes by a name that it looks up, it gives no SSH lines' lacks /tmp/out sshd_config.d
-check 'and says why, and where to read on' holds /tmp/out 'rules that may go by where a connection comes from'
-rm "${S}/sshd-blocks"
-
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
-touch "${S}/no-ssh-unit"
-on_terminal v1.0.0 '' || true
-check 'where the service is called sshd, the line reloads sshd' holds /tmp/out 'sudo sshd -t && sudo systemctl reload sshd'
-
-installed v1.0.0 "${digest1}" none
-printf 'allowtcpforwarding no\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
-SUDO_USER='al ice'
-on_terminal v1.0.0 '' || true
-check 'an account name that is not plain goes into no line' lacks /tmp/out 'al ice'
-check 'step 1 then names the address only' holds /tmp/out 'ssh -L 4180:127.0.0.1:4180 192.0.2.10'
-check 'and it says where the SSH lines are' holds /tmp/out 'docs/install.md shows how to allow your account'
-
-# A connection that is not four addresses and ports is not believed: it
-# never reaches what sshd is asked, nor the line to paste.
-installed v1.0.0 "${digest1}" none
-SUDO_USER=alice SSH_CONNECTION='192.0.2.7,user=root 50000 192.0.2.10 22'
-on_terminal v1.0.0 '' || true
-check 'a connection with more in it is not passed to sshd' lacks "${S}/sshd" 'user=root'
-check 'sshd is asked as for this host instead' holds "${S}/sshd" '-T -C user=alice,host=127.0.0.1,addr=127.0.0.1'
-check 'and step 1 does not name that address' lacks /tmp/out '@192.0.2.10'
-unset SUDO_USER SSH_CONNECTION
 
 # --- An upgrade removes the images nothing uses ----------------------------------
 has_image() { holds "${S}/images" "$1"; }

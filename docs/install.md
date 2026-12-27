@@ -22,9 +22,31 @@ No Go, no source and no binaries: the image holds `rootwelld`, the pages it
 serves and the public roots, with no shell, no package manager and no libc,
 built byte for byte the same wherever it is built.
 
-## Install
+There are three steps, each in a place of its own:
 
-On the server, paste these lines. `V` is the newest release: the change made
+1. [on the server](#1-on-the-server-install), paste one block of lines;
+2. [on your own computer](#2-on-your-own-computer-connect), run one `ssh` line;
+3. [in your browser](#3-in-your-browser-make-your-account), trust Rootwell's
+   certificate authority and make your account.
+
+`install.sh` ends with the second and the third, filled in for your server.
+
+### Two codes, and which is which
+
+| | Recovery code | Setup link |
+| --- | --- | --- |
+| Looks like | `RW1-` and groups of capital letters and digits | `https://localhost:4180/setup#code=…` |
+| Comes | in the middle of the install, before `SAVED` | as the last line of the install |
+| What it is for | rebuilding the key file, if this server ever loses it | making your account, once |
+| What you do | write it down and keep it for as long as you use Rootwell | open it in your browser |
+| How long it works | for as long as the vault keeps its key | once, for 24 hours; a new one can always be made |
+| If it is lost | all is well while the key file is there: [show it again](CONTAINER-RECOVERY.md#show-the-recovery-code-again). Without both, every saved certificate and key is lost | nothing is lost |
+
+The recovery code never goes into a web page, and nobody has to type it now.
+
+## 1. On the server: install
+
+Paste these lines. `V` is the newest release: the change made
 just before a release writes its number here, and until the first one it
 stands as `vX.Y.Z`. For another release, write that one's number, as the
 [releases page](https://github.com/denyfirst/rootwell/releases) shows it:
@@ -32,7 +54,7 @@ stands as `vX.Y.Z`. For another release, write that one's number, as the
 <!-- scripts/install-lines-test.sh runs these lines as they are here. -->
 ```sh
 V=vX.Y.Z
-mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
+cd && mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
 for f in install.sh docker-compose.yml SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml || { rm -f install.sh docker-compose.yml; echo 'STOP: the download did not verify and was removed'; }
@@ -80,17 +102,21 @@ failing, or that `V` names no release.
    compose file and its settings to `/etc/rootwell`;
 4. makes the vault. The terminal shows, once, the instance key's
    **recovery code** (`RW1-` and groups of letters and digits). Write it
-   down, keep it offline and away from this server, then type `SAVED`. It is
+   down, keep it offline and away from this server, then type `SAVED`, in
+   capitals or not; anything else is asked about again. It is
    the key file's only backup: losing both the key file and the code loses
    every saved certificate and key. Nothing of this reaches Docker's logs:
    the maintenance container has no log and no network;
 5. starts Rootwell, which comes back by itself after a reboot, and prints
-   how to open it: the SSH line with this server's address, its
-   authority's SHA-256 fingerprint and, last, a **setup link** for the first
-   account, which works once, for 24 hours. Its code is after the `#`, which
-   browsers never send, so it reaches no log either.
+   how to open it, in numbered steps that say where each is done: the SSH line
+   with this server's address and port, its authority's SHA-256 fingerprint
+   and, last, a **setup link** for the first account, which works once, for 24
+   hours. Its code is after the `#`, which browsers never send, so it reaches
+   no log either.
 
-If you do not type `SAVED`, nothing is made: run the last line again.
+If you stop before `SAVED`, with Ctrl+C say, nothing is made, and the code you
+saw opens nothing: cross it out. To start over, run the last line again, alone,
+in the same folder; `install.sh` gives it. It shows a new code.
 
 Run it in a terminal, as it is: `install.sh` refuses a first install whose
 input or output is not the terminal, such as `| tee install.log` or
@@ -110,10 +136,10 @@ Every `docker` command runs with `sudo`. Adding yourself to the `docker`
 group instead is root without a password: anyone with your login could start
 a container that reads the vault.
 
-## Open it
+## 2. On your own computer: connect
 
 Rootwell answers over HTTPS on port 4180 of the server's own loopback only.
-From your computer:
+Open a terminal on your computer, PowerShell on Windows, and run:
 
 ```sh
 ssh -L 4180:127.0.0.1:4180 you@your-server
@@ -122,27 +148,50 @@ ssh -L 4180:127.0.0.1:4180 you@your-server
 `install.sh` prints this line with your name and the server's address. Keep
 that window open while you use Rootwell.
 
+**Is your server's SSH on another port than 22?** Then that port goes into the
+line too, after `-p`. `2222` is an example:
+
+```sh
+ssh -p 2222 -L 4180:127.0.0.1:4180 you@your-server
+```
+
+`install.sh` does that by itself. It knows the port your connection reached the
+server at. If something in between, such as a router, takes another port and
+passes it on, write the one you connect to.
+
+**Do you connect with a line of your own**, with a key file (`-i`) or a name from
+`~/.ssh/config`? Add `-L 4180:127.0.0.1:4180` to that line and leave the rest as
+it is:
+
+```sh
+ssh -L 4180:127.0.0.1:4180 my-server
+```
+
+## 3. In your browser: make your account
+
+1. Open `https://localhost:4180`. The browser warns once, because it does not
+   know Rootwell's authority yet. Download the authority with the link on the
+   sign-in page, check that its fingerprint is the one `install.sh` printed,
+   and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
+   shows. Reload: the warning is gone.
+2. Open the setup link `install.sh` printed last. Choose a name and a
+   password of at least 15 characters. Add Rootwell to an authenticator app on
+   your phone, enter the code it shows, and save the ten recovery codes, which
+   are shown only once: each stands in for the phone once, and none of them is
+   the code from the install. Before the first account, every page leads there.
+
+No link, or it ran out? This line, on the server, makes a new one:
+
+```sh
+cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell
+```
+
 If you run Rootwell on more than one server, use a browser profile of its own for
 each. In one profile they are one site to the browser, since all are
 `https://localhost:4180`. The second server is then sent what signs you in to the
 first, and if somebody took it over, it can leave a script there that reads your
 password and code when you open the first one again. Signing out does not prevent
 that.
-
-- Open `https://localhost:4180`. The browser warns once, because it does not
-  know Rootwell's authority yet. Download the authority with the link on the
-  sign-in page, check that its fingerprint is the one `install.sh` printed,
-  and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
-  shows. Reload: the warning is gone.
-- Open the setup link `install.sh` printed last. Choose a name and a
-  password of at least 15 characters. Add Rootwell to an authenticator app on
-  your phone, enter the code it shows, and save the ten recovery codes, which
-  are shown only once. Before the first account, every page leads there.
-- No link, or it ran out? This line, on the server, makes a new one:
-
-  ```sh
-  cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell
-  ```
 
 ### If SSH refuses to forward
 
@@ -151,9 +200,17 @@ The browser then does not connect, and the window with the `ssh` line shows
 
 `install.sh` asks the server's SSH what your account may forward, with its
 `Match` blocks, as for the connection you run it in. If Rootwell's port is
-not among it, `install.sh` prints lines that allow your account that one
-address and nothing more; every other account stays as it is (ADR 0105). If
-SSH does not answer it, it says so and prints no lines. On a server that refuses with
+not among it, it asks you one question and shows the file it would write, which
+allows your account that one address and nothing more; every other account stays
+as it is (ADR 0105). After `yes` it writes the file, has `sshd` check it and
+reloads SSH. Open connections stay open. If anything of that fails, it removes the
+file again (ADR 0126).
+
+**To take it back**, delete the file and reload SSH: `sudo rm` with the name
+`install.sh` showed, then the last of the lines below.
+
+After `no`, or where it cannot do it itself, it prints the lines for you to run. If
+SSH does not answer it, it says so and prints none. On a server that refuses with
 `AllowTcpForwarding no`, they are these two. Run from another account, they
 allow that account the same:
 
@@ -178,8 +235,8 @@ sudo sshd -t && sudo systemctl reload ssh
   Then run the last line above, and stay connected until a new connection works.
 - **`install.sh` says that SSH has rules that may go by where a connection comes
   from.** These are `Match` lines with `Address`, `Host`, `LocalAddress`,
-  `LocalPort` or `RDomain`, in `/etc/ssh/sshd_config` or a file it includes. Take its own lines then, not the two above: those hold for every
-  connection of your account, and could open for every place what one may reach, or
+  `LocalPort` or `RDomain`, in `/etc/ssh/sshd_config` or a file it includes. Take
+  its own lines then, not the two above: those hold for every connection of your account, and could open for every place what one may reach, or
   take away what another has. Its own begin with `Match User you Address …` and
   hold only for connections like the one you ran it in: from that address, to that
   address and port of the server. Nothing else changes (ADR 0125).
@@ -215,7 +272,7 @@ older than 29, do [one thing first](#the-store-docker-keeps-images-in).
 <!-- scripts/install-lines-test.sh runs these lines too, without a registry. -->
 ```sh
 V=vX.Y.Z
-mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
+cd && mkdir -p "rootwell-${V}" && cd "rootwell-${V}"
 for f in install.sh docker-compose.yml "rootwell-image_${V}.tar" SHA256SUMS SHA256SUMS.sig; do for try in 1 2 3; do curl -fsSLO "https://github.com/denyfirst/rootwell/releases/download/${V}/${f}" && break; sleep 2; done; done
 echo 'releases@denyfirst.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR' > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n rootwell-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS && awk -v v="${V}" 'BEGIN { w["install.sh"]; w["docker-compose.yml"]; w["rootwell-image_" v ".tar"] } length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { for (f in w) if (n[f] != 1) exit 1 }' SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS && test -f install.sh && test -f docker-compose.yml && test -f "rootwell-image_${V}.tar" || { rm -f install.sh docker-compose.yml "rootwell-image_${V}.tar"; echo 'STOP: the download did not verify and was removed'; }
@@ -431,6 +488,16 @@ left by going back too, picked by the label each one carries), the vault,
 the key file, the backups on this server and the downloads. Nothing else on
 the server holds them. Docker stays. Then remove Rootwell's authority from
 every computer that trusted it.
+
+If `install.sh` allowed your account Rootwell's port in SSH, this takes that back
+too:
+
+```sh
+sudo find /etc/ssh/sshd_config.d -name '00-0-rootwell-*.conf' -delete
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+On systems other than Debian and Ubuntu the last word is `sshd`.
 
 The last line removes every `rootwell-v*` folder in your home directory, a
 newer release you downloaded to install again included. To install again,

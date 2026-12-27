@@ -54,6 +54,13 @@ cat >/usr/local/bin/systemctl <<'END'
 #!/bin/sh
 if [ "$1" = cat ]; then test -e "${UNITS:-/usr/lib/systemd/system}/$2"; exit; fi
 echo "systemctl $*" >>/tmp/systemctl
+# With /tmp/real there, as for install.sh's own change: SSH is really told.
+test -e /tmp/real || exit 0
+pid=$(cat /run/sshd.pid 2>/dev/null)
+case "$1" in
+  is-active) test ! -e /tmp/ssh-dies && kill -0 "${pid}" ;;
+  reload | reload-or-restart) kill -HUP "${pid}" ;;
+esac
 END
 chmod 0755 /usr/local/bin/sudo /usr/local/bin/systemctl
 mkdir -p /run/sshd
@@ -77,7 +84,7 @@ if /usr/sbin/sshd -T | grep -q '^persourcepenalties '; then patient=-oPerSourceP
 /usr/sbin/sshd ${patient} -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
 # install.sh's own functions, as it defines them.
-eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|go_by|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
+eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|go_by|forwarding|open_ssh)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -113,6 +120,10 @@ reaches() { # account $1, connected from ${place} where one is named, opens a ch
   timeout 5 ssh ${place:+-b "${place}"} -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR -i /root/.ssh/id -p 2222 "$1@127.0.0.1" -W "$2" </dev/null 2>/dev/null | head -c 8 | grep -q '^SSH-2.0'
 }
+reaches_shell() { # account $1 signs in and runs a command
+  [ "$(timeout 5 ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -i /root/.ssh/id -p 2222 "$1@127.0.0.1" echo hello </dev/null 2>/dev/null)" = hello ]
+}
 ask() { # run install.sh's check for alice, connected as these cases do
   SUDO_USER=alice SSH_CONNECTION='127.0.0.1 50000 127.0.0.1 2222'
   export SUDO_USER SSH_CONNECTION
@@ -122,6 +133,14 @@ ask() { # run install.sh's check for alice, connected as these cases do
 paste() { # run the lines install.sh printed, as a person pastes them
   sed -n 's/^  //p' /tmp/said >/tmp/paste
   test "$(wc -l </tmp/paste)" = 2 && sh -e /tmp/paste >/dev/null && serve
+}
+itself() { # what install.sh does after a yes, with the real SSH told to read it
+  [ "${fix}" = yes ] || return 1
+  touch /tmp/real
+  done=no
+  if open_ssh; then done=yes; fi
+  rm -f /tmp/real
+  [ "${done}" = yes ] && test -s "${rule}" && ! test -e "${rule}.new"
 }
 by_hand() { # put the lines install.sh printed where it says, then run its last one
   sed -n 's/^  //p' /tmp/said | grep -v '^sudo ' >/tmp/block
@@ -142,7 +161,8 @@ only() { # only settings among $1 differ between effective files $2 and $3
 
 # case "what" "lines at the end of the shipped configuration" "settings
 # that may change for alice" "whether alice keeps another address" "hand, for
-# a server whose SSH takes no file of its own"
+# a server whose SSH takes no file of its own, or itself, for the same change
+# made by install.sh after a yes"
 case_of() {
   what=$1
   setup "$2"
@@ -155,7 +175,11 @@ case_of() {
   if [ "${5:-}" = hand ]; then
     check "${what}: the lines go into sshd_config itself" grep -q '^/etc/ssh/sshd_config, above its first Match line' /tmp/said
     check "${what}: and no line writes a file" test "$(grep -c 'sudo tee' /tmp/said)" = 0
+    check "${what}: install.sh does not offer to do it" test -z "${fix}"
     check "${what}: the lines, put there, pass sshd -t and reload SSH" by_hand
+  elif [ "${5:-}" = itself ]; then
+    what="${what}, by install.sh itself"
+    check "${what}: it is done" itself
   else
     check "${what}: the lines name alice's own file" grep -q '/etc/ssh/sshd_config.d/00-0-rootwell-alice.conf$' /tmp/said
     check "${what}: the lines pass sshd -t and reload SSH" paste
@@ -197,6 +221,41 @@ case_of 'a Match block for a group' 'AllowTcpForwarding no\nMatch Group hosts\n\
 case_of 'a Match block with quotes and a comment' 'AllowTcpForwarding no\nMatch Group "the hosts,host*" User="bob" # Address 192.0.2.7\n\tX11Forwarding no\n' \
   'allowtcpforwarding permitopen' no
 
+# --- The same, by install.sh itself after a yes (ADR 0126) --------------------------
+case_of 'AllowTcpForwarding no' 'AllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no itself
+case_of 'DisableForwarding yes' 'DisableForwarding yes\n' \
+  'allowagentforwarding allowstreamlocalforwarding allowtcpforwarding disableforwarding permitopen x11forwarding' no itself
+case_of 'AllowTcpForwarding remote' 'AllowTcpForwarding remote\n' 'allowtcpforwarding permitopen' no itself
+case_of 'PermitOpen elsewhere' 'PermitOpen 127.0.0.1:2222\n' 'permitopen' yes itself
+# A connection that is open stays open: she would lose the one she installs over.
+setup 'AllowTcpForwarding no\n'
+ask
+mkfifo /tmp/typed
+ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  -i /root/.ssh/id -p 2222 alice@127.0.0.1 cat </tmp/typed >/tmp/heard &
+open=$!
+exec 9>/tmp/typed
+echo before >&9
+for _ in 1 2 3 4 5 6 7 8 9 10; do ! grep -qx before /tmp/heard || break; sleep 0.5; done
+check 'a connection that is open: install.sh does it' itself
+echo after >&9
+exec 9>&-
+wait "${open}" || true
+check 'a connection that is open stays open' test "$(tr '\n' ' ' </tmp/heard)" = 'before after '
+# What SSH would not take leaves nothing behind, and SSH answers as before.
+for how in refused dies; do
+  setup 'AllowTcpForwarding no\n'
+  effective alice >/tmp/alice.before
+  ask
+  case "${how}" in refused) lines="${lines}\tNoSuchSetting yes\n" ;; dies) touch /tmp/ssh-dies ;; esac
+  if itself; then wrong "a change ${how}: it counted as done"; else ok "a change ${how}: it does not count as done"; fi
+  rm -f /tmp/ssh-dies /tmp/real
+  check "a change ${how}: no file is left" test -z "$(find /etc/ssh/sshd_config.d -name '00-0-*')"
+  effective alice >/tmp/alice.after
+  check "a change ${how}: nothing changes for alice" cmp -s /tmp/alice.before /tmp/alice.after
+  check "a change ${how}: SSH answers her" reaches_shell alice
+done
+
 # --- A Match block in a file read before the person's own ------------------------
 # Their lines are in place and change nothing: install.sh says why, and does
 # not give the same lines again.
@@ -208,6 +267,7 @@ check 'a file read first: alice is refused still' test "$(reach alice 127.0.0.1:
 ask
 check 'a file read first: run again, install.sh says why' grep -q '^allows it: a Match block in a file that SSH reads before' /tmp/said
 check 'a file read first: and gives no line to run' test "$(grep -c '^  ' /tmp/said)" = 0
+check 'a file read first: and does not offer to do it' test -z "${fix}"
 
 # --- SSH takes no files of /etc/ssh/sshd_config.d ----------------------------------
 grep -vi '^[[:space:]]*include' /tmp/sshd_config.shipped >/tmp/sshd_config.alone
@@ -302,6 +362,9 @@ place_case() { # place_case "what" "lines at the end of the configuration" "sett
   check "${what}: and install.sh says so" grep -q '^127.0.0.1 to 127.0.0.1, port 2222. Everything else stays as it is:$' /tmp/said
   if [ "${4:-}" = hand ]; then
     check "${what}: the lines, put into sshd_config, pass sshd -t and reload SSH" by_hand
+  elif [ "${4:-}" = itself ]; then
+    what="${what}, by install.sh itself"
+    check "${what}: it is done" itself
   else
     check "${what}: the lines pass sshd -t and reload SSH" paste
   fi
@@ -331,6 +394,7 @@ place_case 'a rule about passwords, and remote forwarding' "AllowTcpForwarding r
 check 'a rule about passwords: remote forwarding stays' grep -qx 'allowtcpforwarding yes' /tmp/alice.after
 place_case 'a rule about passwords, and PermitOpen elsewhere' "PermitOpen 127.0.0.1:2222\n${passwords}" permitopen
 check 'a rule about passwords: the address alice had stays' grep -qx 'permitopen 127.0.0.1:2222 127.0.0.1:4180' /tmp/alice.after
+place_case 'a rule for a place' "AllowTcpForwarding no\nMatch Address 192.0.2.0/24\n\tAllowTcpForwarding yes\n" 'allowtcpforwarding permitopen' itself
 shipped=/tmp/sshd_config.alone
 place_case 'a rule for a place, and no Include' "AllowTcpForwarding no\nMatch Address 192.0.2.0/24\n\tAllowTcpForwarding yes\n" 'allowtcpforwarding permitopen' hand
 shipped=/tmp/sshd_config.shipped

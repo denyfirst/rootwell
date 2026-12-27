@@ -5,11 +5,38 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 )
 
 type secretReader func(prompt string) (string, error)
+
+// errNothingTyped is what a secretReader gives for Enter alone.
+var errNothingTyped = errors.New("nothing was typed")
+
+// confirmSaved asks until the person types SAVED, in capitals or not. Any
+// other answer is asked about again, with the code still on the screen: one
+// wrong key ended the whole install, and the next run showed another code
+// (ADR 0126). Without an answer, as after Ctrl+C or a lost connection, it is
+// not confirmed.
+func confirmSaved(ask secretReader) bool {
+	prompt := "Written down? Type SAVED and press Enter: "
+	for {
+		answer, err := ask(prompt)
+		if err != nil && !errors.Is(err, errNothingTyped) {
+			return false
+		}
+		answer = strings.TrimSpace(answer)
+		if strings.EqualFold(answer, "SAVED") {
+			return true
+		}
+		prompt = "That was not SAVED, and nothing is done yet. Write the code above down, then type SAVED (Ctrl+C stops): "
+		if len(answer) >= 4 && strings.EqualFold(answer[:4], "RW1-") {
+			prompt = "That is the code itself, which is to be kept, not typed here. Once it is written down, type the word SAVED: "
+		}
+	}
+}
 
 // offline runs one of the commands below and gives its exit code. One that
 // reads or prints a secret starts only at a terminal.
@@ -77,7 +104,10 @@ func readTerminalSecret(prompt string) (string, error) {
 		return "", errors.New("secret could not be read from the terminal")
 	}
 	defer clear(raw)
-	if len(raw) == 0 || len(raw) > 1024 {
+	if len(raw) == 0 {
+		return "", errNothingTyped
+	}
+	if len(raw) > 1024 {
 		return "", errors.New("secret length is invalid")
 	}
 	return string(raw), nil

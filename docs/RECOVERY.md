@@ -38,12 +38,13 @@ rootwelld init /private/rootwell-data /private/rootwell-key/instance.key
 `init` shows two things:
 
 1. the **instance key's recovery code**: `RW1-` and groups of letters and
-   digits. Type `SAVED` once it is kept. Only then does `init` write the key
+   digits. Type `SAVED`, in capitals or not, once it is kept; anything else is
+   asked about again. Only then does `init` write the key
    file (`0600`) and create the vault. It never replaces an existing key file
    or installation.
 2. a **setup link** for the first account. It works once, for 24 hours.
-   The code in it, after the `#`, is printed on its own as well, for a
-   browser that reaches Rootwell at another address.
+   In a browser that reaches Rootwell at another address, put that address in
+   place of `localhost:4180`.
 
 Keep the recovery code offline, apart from this host and from every backup. It
 is the key file's only backup. **Losing both the key file and the code loses
