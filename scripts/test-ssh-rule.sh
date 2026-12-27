@@ -69,7 +69,12 @@ for who in alice bob; do
   install -d -m 0700 -o "${who}" "/home/${who}/.ssh"
   install -m 0600 -o "${who}" /root/.ssh/id.pub "/home/${who}/.ssh/authorized_keys"
 done
-/usr/sbin/sshd -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
+# From 9.8 on sshd refuses for a while whoever often connects and does not sign
+# in, which is what a look at a port does. These cases are many of those in a few
+# seconds, so neither server here keeps such a count.
+patient=''
+if /usr/sbin/sshd -T | grep -q '^persourcepenalties '; then patient=-oPerSourcePenalties=no; fi
+/usr/sbin/sshd ${patient} -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
 # install.sh's own functions, as it defines them.
 eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|go_by|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
@@ -93,7 +98,7 @@ serve() { # the server's SSH, on port 2222, with the configuration as it is now
     while kill -0 "${pid}" 2>/dev/null; do sleep 0.1; done
     rm -f /run/sshd.pid
   fi
-  /usr/sbin/sshd -p 2222
+  /usr/sbin/sshd ${patient} -p 2222
 }
 setup() { # the shipped configuration, then the lines $1 at its end
   cp "${shipped:-/tmp/sshd_config.shipped}" /etc/ssh/sshd_config
