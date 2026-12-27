@@ -397,7 +397,8 @@ with four gaps in the release path (ADR 0122).
 
 The dry run with those scripts, on `v0.1.0-rc8`, passed the same day. What was changed
 since 24 December was then read once more, and the dry run after those fixes, on
-`v0.1.0-rc9`, passed on 27 December (ADR 0124).
+`v0.1.0-rc9`, passed on 27 December (ADR 0124). Those fixes were read too, and the dry
+run with what came of it, on `v0.1.0-rc10`, passed the same day (ADR 0125).
 
 **Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
 

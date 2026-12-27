@@ -51,7 +51,8 @@ December (ADR 0124). The dry run with the signing script as they left it, on
 `v0.1.0-rc9`, passed the same day. Two more then read that work. They found nothing of
 high severity, one point of medium, in the guide, and fifteen smaller ones, closed the
 same day. One more read what closed those, and found six small points, closed too
-(ADR 0125).
+(ADR 0125). The dry run with the signing script as they left it, on `v0.1.0-rc10`, passed
+the same day.
 
 Renewal through ACME and delivery to servers come after the first release.
 
@@ -403,7 +404,10 @@ Renewal through ACME and delivery to servers come after the first release.
     against `main`. The maintainer started the build by hand, which skips that
     question alone. The same 15 files in all three builds, and the signature good
     for Rootwell alone. The draft was deleted; the tag stays. The statement that
-    pushes a tag asks for open pull requests by itself since then.
+    pushes a tag asks for open pull requests by itself since then;
+  - one the same day on `v0.1.0-rc10`, because `release.ps1` had changed again
+    (ADR 0125): the same 15 files in all three builds, and the signature good for
+    Rootwell alone. The draft was deleted; the tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
