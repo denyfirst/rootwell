@@ -1029,6 +1029,113 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   assert.equal(link.clicked, true);
 }
 
+// ── A certificate of the operator's own, on the Installation page ───────────
+{
+  const facts = { names: ["localhost"], fingerprint: "AB:CD", serving_until: "2027-02-22T11:36:48Z", certificates: 3, listening: [] };
+  const choices = [
+    { fingerprint: "AA:01", names: ["*.example.com", "example.com"], issuer: "Example CA", not_after: "2027-06-01T00:00:00Z" },
+    { fingerprint: "BB:02", names: ["*.lab.example", "keys.example.net"], issuer: "Lab", not_after: "2027-05-01T00:00:00Z" },
+    { fingerprint: "CC:03", names: ["one.example.org"], issuer: "Lab", not_after: "2027-04-01T00:00:00Z" },
+  ];
+  const used = { name: "rootwell.example.com", state: "used", fingerprint: "AA:01", issuer: "Example CA", not_after: "2027-06-01T00:00:00Z" };
+  const shown = (page) => ["own-used", "own-form", "own-none"].filter((id) => !page.$(id).hidden).join();
+  const open = async (first, answer = () => { throw new Error("unexpected change"); }) => {
+    const page = load("installation", (url, options) => {
+      if (url === "/api/installation") return json(200, { ...facts, ...first });
+      return answer(url, page.requests.at(-1).body);
+    }, { fresh: async () => { page.asked = (page.asked || 0) + 1; return page.code !== false; } });
+    for (let i = 0; i < 3; i++) await page.settle();
+    return page;
+  };
+  const refused = (status, word) => new Response("no", { status, headers: { "content-type": "text/plain", "X-Rootwell-Refusal": word } });
+
+  // Nothing fits: the page says what it takes, and where to get one.
+  const none = await open({ own: null, own_choices: [] });
+  assert.equal(shown(none), "own-none");
+  assert.equal(none.$("own-pill").hidden, true);
+
+  // Choosing: the names are offered, never one with a star in it.
+  let answers = [text(428, "Enter a code from your phone first."), json(200, { ...facts, own: used, own_choices: choices })];
+  const page = await open({ own: null, own_choices: choices }, () => answers.shift());
+  assert.equal(shown(page), "own-form");
+  assert.deepEqual(page.$("own-certificate").children.map((o) => [o.value, o.textContent]), [
+    ["AA:01", "*.example.com and 1 more · Example CA · ends 2027-06-01"], ["BB:02", "*.lab.example and 1 more · Lab · ends 2027-05-01"], ["CC:03", "one.example.org · Lab · ends 2027-04-01"]]);
+  assert.deepEqual([page.$("own-certificate").value, page.$("own-name").value, page.$("own-cancel").hidden], ["AA:01", "rootwell.example.com", true], "a name below the wildcard, not the website's own");
+  for (const [fingerprint, name] of [["BB:02", "keys.example.net"], ["CC:03", "one.example.org"]]) {
+    page.$("own-certificate").value = fingerprint;
+    await page.$("own-certificate").fire("change");
+    assert.equal(page.$("own-name").value, name);
+  }
+  page.$("own-certificate").value = "AA:01";
+  page.$("own-name").value = " rootwell.example.com ";
+  await page.submit("own-form");
+  const sent = page.requests.filter((r) => r.url === "/api/installation/certificate");
+  assert.equal(page.asked, 1, "a fresh code is asked for once");
+  assert.deepEqual(sent.map((r) => r.body), Array(2).fill({ name: "rootwell.example.com", fingerprint: "AA:01" }));
+  assert.equal(shown(page), "own-used");
+  assert.deepEqual([page.$("own-link").href, page.$("own-link").textContent, page.$("own-issuer").textContent, page.$("own-ends").textContent],
+    ["https://rootwell.example.com:4180/", "https://rootwell.example.com:4180", "Example CA", "2027-06-01"]);
+  assert.deepEqual([page.$("own-pill").textContent, page.$("own-notice").hidden, page.$("own-listening").hidden], ["In use", true, false], "it says that only this server is listened on");
+  assert.match(page.$("status").textContent, /at rootwell\.example\.com\. You sign in there anew\.$/);
+
+  // Changing begins with what is in use, and can be left.
+  await page.$("own-change").fire("click");
+  assert.deepEqual([shown(page), page.$("own-certificate").value, page.$("own-name").value, page.$("own-cancel").hidden], ["own-form", "AA:01", "rootwell.example.com", false]);
+  await page.$("own-cancel").fire("click");
+  assert.equal(shown(page), "own-used");
+
+  const last = await open({ own: { ...used, name: "one.example.org", fingerprint: "CC:03" }, own_choices: choices });
+  await last.$("own-change").fire("click");
+  assert.deepEqual([last.$("own-certificate").value, last.$("own-name").value], ["CC:03", "one.example.org"], "not the first of the list");
+
+  // Every refusal is told in the card, and nothing is drawn as changed.
+  for (const [answer, says] of [
+    [refused(400, "own-name"), "Enter a DNS name, such as rootwell.example.com."],
+    [refused(409, "own-not-covered"), "This certificate is not for that name."],
+    [refused(409, "own-not-usable"), "Browsers would not take this certificate from a website. Choose another."],
+    [refused(409, "own-here"), "You are at this name now. Open Rootwell at https://localhost:4180 to change it."],
+    [text(404, "gone"), "That certificate is not kept here any more. Reload this page."],
+    [text(503, "<b>disk</b>"), "That did not go through. Try again."],
+  ]) {
+    const no = await open({ own: null, own_choices: choices }, () => answer);
+    await no.submit("own-form");
+    assert.deepEqual([no.$("own-status").textContent, shown(no), no.$("own-pill").hidden], [says, "own-form", true]);
+    no.$("own-name").value = "x";
+    await no.$("own-name").fire("input");
+    assert.equal(no.$("own-status").textContent, "", "typing again clears it");
+  }
+  const unasked = await open({ own: null, own_choices: choices }, () => text(428, "Enter a code from your phone first."));
+  unasked.code = false;
+  await unasked.submit("own-form");
+  assert.equal(unasked.$("own-status").textContent, "Nothing changed. That needs a code from your phone.");
+
+  // One that ended, or is gone, is said so, and can be changed.
+  for (const [own, pill, notice] of [
+    [{ ...used, state: "ended" }, "Ended", /has ended, so browsers refuse this name/],
+    [{ name: "rootwell.example.com", state: "gone" }, "Not found", /not among the certificates kept here any more/],
+  ]) {
+    const bad = await open({ own, own_choices: [] });
+    assert.deepEqual([shown(bad), bad.$("own-pill").textContent, bad.$("own-pill").className, bad.$("own-notice").hidden, bad.$("own-next").hidden, bad.$("own-listening").hidden],
+      ["own-used", pill, "pill pill-bad", false, true, true]);
+    assert.match(bad.$("own-notice").textContent, notice);
+    await bad.$("own-change").fire("click");
+    assert.equal(shown(bad), "own-none");
+  }
+
+  // Listening beyond this server, there is nothing to say about it.
+  answers = [refused(409, "own-here"), json(200, { ...facts, own: null, own_choices: choices })];
+  const lan = await open({ listening: ["192.0.2.10"], own: used, own_choices: choices }, (url, body) => {
+    assert.deepEqual([url, body], ["/api/installation/certificate/remove", {}]);
+    return answers.shift();
+  });
+  assert.equal(lan.$("own-listening").hidden, true);
+  await lan.$("own-remove").fire("click");
+  assert.deepEqual([shown(lan), lan.$("own-status").textContent], ["own-used", "You are at this name now. Open Rootwell at https://localhost:4180 to change it."]);
+  await lan.$("own-remove").fire("click");
+  assert.deepEqual([shown(lan), lan.$("own-pill").hidden, lan.$("own-status").textContent], ["own-form", true, ""]);
+  assert.match(lan.$("status").textContent, /Yours stays in Certificates\.$/);
+}
+
 // ── The session ended while the dialog was open ────────────────────────────
 // The page may hold a new key that is nowhere else, so the dialog closes as
 // cancelled and the page says that the session ended. It is not left. Any other

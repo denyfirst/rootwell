@@ -283,7 +283,7 @@ func TestTheToolColourIsNeverAVerdictColour(t *testing.T) {
 	}
 	// The organisation's red marks only the denyfirst credit.
 	for _, line := range strings.Split(sheet, "\n") {
-		if strings.Contains(line, "var(--brand)") && !strings.HasPrefix(strings.TrimSpace(line), ".credit-stop") {
+		if strings.Contains(line, "var(--brand)") && !strings.HasPrefix(strings.TrimSpace(line), ".org-deny, .credit-stop") {
 			t.Errorf("rootwell.css draws something other than the credit in the brand red: %s", strings.TrimSpace(line))
 		}
 	}
@@ -312,7 +312,7 @@ func TestEveryWorkspacePageCarriesTheSharedShell(t *testing.T) {
 		if strings.Count(page, `aria-current="page"`) != 1 {
 			t.Errorf("%s: the rail marks more or fewer than one current place", current)
 		}
-		for _, part := range []string{`id="theme-toggle"`, `id="rail-sign-out"`, `<p class="credit">rootwell, by denyfirst<span class="credit-stop">.</span></p>`} {
+		for _, part := range []string{`id="theme-toggle"`, `id="rail-sign-out"`, `<p class="credit">by <span class="org"><span class="org-deny">deny</span>first<span class="credit-stop">.</span></span></p>`} {
 			if !strings.Contains(page, part) {
 				t.Errorf("%s: the rail lacks %s", current, part)
 			}

@@ -67,6 +67,7 @@ func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
 				allowedLoopbackServer = allowedLoopbackServer || (filepath.ToSlash(relative) == "cmd/rootwelld/account_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/passkey_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/installation_api.go" && importPath == "net/http") ||
+					(filepath.ToSlash(relative) == "cmd/rootwelld/own_certificate.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/request_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/device.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/page_key.go" && importPath == "net/http") ||

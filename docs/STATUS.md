@@ -214,6 +214,9 @@ Renewal through ACME and delivery to servers come after the first one.
 - It answers on this host's own names: `localhost`, `127.0.0.1` and `::1`.
   `rootwelld serving-names` adds LAN or VPN names and makes a new authority
   for them; `serve --listen <address>` then answers on such an address too.
+- At one more DNS name it can show a certificate of the operator's own, chosen
+  on the Installation page among those kept in Rootwell. It follows a renewal by
+  itself; `localhost` keeps Rootwell's own certificate (ADR 0128, C125).
 
 **Installation and backups (Linux only)**
 - The Installation page shows the names Rootwell answers to on port 4180,

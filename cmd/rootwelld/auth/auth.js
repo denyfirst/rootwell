@@ -13,7 +13,7 @@
 
   // send posts body and returns the status and, for JSON answers, the value.
   // One deadline covers the whole exchange.
-  async function send(path, body, method = "POST") {
+  async function send(path, body, method = "POST", most = 16384) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
@@ -23,19 +23,19 @@
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const text = await response.text();
-      if (text.length > 16384) throw new Error("large answer");
+      if (text.length > most) throw new Error("large answer");
       let value = null;
       if (response.ok && (response.headers.get("content-type") || "").split(";")[0].trim() === "application/json") value = JSON.parse(text);
-      return { status: response.status, ok: response.ok, text, value };
+      return { status: response.status, ok: response.ok, text, value, refusal: response.headers.get("X-Rootwell-Refusal") || "" };
     } finally {
       clearTimeout(timer);
     }
   }
 
   // A change that needs a fresh phone code asks for one once, then repeats.
-  async function sendFresh(path, body) {
-    let answer = await send(path, body);
-    if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body);
+  async function sendFresh(path, body, most) {
+    let answer = await send(path, body, "POST", most);
+    if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body, "POST", most);
     if (signedOut(answer)) toSignIn(answer);
     return answer;
   }
@@ -515,14 +515,110 @@
   }
   // ── Installation ────────────────────────────────────────────────────────
   if (mode === "installation") {
-    void send("/api/installation", undefined, "GET").then((answer) => {
+    // A list of certificates comes with it, each with its names.
+    const mostInstallation = 262144;
+    void send("/api/installation", undefined, "GET", mostInstallation).then((answer) => {
       if (!answer.ok || !answer.value) return say(failed);
       const v = answer.value;
       $("names").textContent = (Array.isArray(v.names) ? v.names : []).join(", ");
       $("fingerprint").textContent = String(v.fingerprint || "");
       $("serving").textContent = "The server certificate renews itself; this one lasts until " + String(v.serving_until || "").slice(0, 10) + ".";
       $("contents").textContent = Number(v.certificates) === 1 ? "1 certificate is saved." : Number(v.certificates) + " certificates are saved.";
+      drawOwn(v);
     }).catch(() => say(failed));
+
+    // A certificate of the operator's own (ADR 0128): which one browsers get
+    // at which name. The server decides whether it fits.
+    let own = null, choices = [];
+    const day = (value) => String(value || "").slice(0, 10);
+    const sayOwn = (text) => { $("own-status").textContent = text || ""; };
+    // The name offered for a certificate: its first, or one below a wildcard.
+    // The name a wildcard stands on is most often a website's already.
+    const firstName = (choice) => {
+      const names = choice ? choice.names : [];
+      const wildcard = names.find((n) => n.startsWith("*."));
+      return names.find((n) => !n.startsWith("*.") && !names.includes("*." + n)) || (wildcard ? wildcard.replace("*", "rootwell") : names[0] || "");
+    };
+    const label = (choice) => choice.names[0] + (choice.names.length > 1 ? " and " + (choice.names.length - 1) + " more" : "") +
+      " · " + choice.issuer + " · ends " + day(choice.not_after);
+    function openOwnForm(cancel) {
+      $("own-used").hidden = true;
+      $("own-none").hidden = choices.length > 0;
+      $("own-form").hidden = choices.length === 0;
+      $("own-cancel").hidden = !cancel;
+      const list = $("own-certificate");
+      list.replaceChildren(...choices.map((choice) => {
+        const option = document.createElement("option");
+        option.value = choice.fingerprint;
+        option.textContent = label(choice);
+        return option;
+      }));
+      const now = own && choices.find((choice) => choice.fingerprint === own.fingerprint);
+      if (choices.length) list.value = (now || choices[0]).fingerprint;
+      $("own-name").value = own ? own.name : firstName(choices[0]);
+    }
+    function drawOwn(v) {
+      choices = (Array.isArray(v.own_choices) ? v.own_choices : []).filter((c) => c && Array.isArray(c.names) && c.names.length);
+      own = v.own && typeof v.own.name === "string" ? v.own : null;
+      const pill = $("own-pill");
+      pill.hidden = !own;
+      if (!own) return openOwnForm(false);
+      const good = own.state === "used";
+      pill.className = "pill pill-" + (good ? "good" : "bad");
+      pill.textContent = good ? "In use" : own.state === "ended" ? "Ended" : "Not found";
+      $("own-form").hidden = true;
+      $("own-none").hidden = true;
+      $("own-used").hidden = false;
+      $("own-link").href = "https://" + own.name + ":4180/";
+      $("own-link").textContent = "https://" + own.name + ":4180";
+      $("own-issuer").textContent = own.issuer || "Unknown";
+      $("own-ends").textContent = day(own.not_after) || "Unknown";
+      $("own-notice").className = "notice bad";
+      $("own-notice").textContent = own.state === "ended" ? "It has ended, so browsers refuse this name. Add a newer one in Certificates, or choose another." :
+        "It is not among the certificates kept here any more, or has no key. Browsers refuse this name until you choose another.";
+      $("own-notice").hidden = good;
+      $("own-next").hidden = !good;
+      $("own-listening").hidden = !good || (Array.isArray(v.listening) && v.listening.length > 0);
+    }
+    // What a refused choice means, by the server's own word for it.
+    const ownRefusals = {
+      "own-name": "Enter a DNS name, such as rootwell.example.com.",
+      "own-not-covered": "This certificate is not for that name.",
+      "own-not-usable": "Browsers would not take this certificate from a website. Choose another.",
+      "own-here": "You are at this name now. Open Rootwell at https://localhost:4180 to change it.",
+    };
+    const sayRefused = (answer) => sayOwn(ownRefusals[answer.refusal] || (answer.status === 428 ? "Nothing changed. That needs a code from your phone." :
+      answer.status === 404 ? "That certificate is not kept here any more. Reload this page." : failed));
+    $("own-certificate").addEventListener("change", () => {
+      sayOwn("");
+      $("own-name").value = firstName(choices.find((choice) => choice.fingerprint === $("own-certificate").value));
+    });
+    $("own-name").addEventListener("input", () => sayOwn(""));
+    $("own-change").addEventListener("click", () => { sayOwn(""); openOwnForm(true); $("own-certificate").focus(); });
+    $("own-cancel").addEventListener("click", () => { sayOwn(""); $("own-form").hidden = true; $("own-none").hidden = true; $("own-used").hidden = false; });
+    guard($("own-form"), async () => {
+      sayOwn("");
+      const answer = await sendFresh("/api/installation/certificate", { name: $("own-name").value.trim(), fingerprint: $("own-certificate").value }, mostInstallation);
+      if (answer.status !== 200 || !answer.value) return sayRefused(answer);
+      drawOwn(answer.value);
+      say("Browsers get your certificate at " + own.name + ". You sign in there anew.");
+    });
+    $("own-remove").addEventListener("click", async () => {
+      const button = $("own-remove");
+      if (button.disabled) return;
+      button.disabled = true;
+      sayOwn("");
+      try {
+        const answer = await sendFresh("/api/installation/certificate/remove", {}, mostInstallation);
+        if (answer.status !== 200 || !answer.value) return sayRefused(answer);
+        drawOwn(answer.value);
+        say("Rootwell shows only its own certificate again. Yours stays in Certificates.");
+      } catch {
+        sayOwn(failed);
+      } finally {
+        button.disabled = false;
+      }
+    });
     // The backup is a file, not JSON: it is fetched and handed to the browser
     // as a download, after a fresh code when Rootwell asks for one.
     const fetchBackup = () => fetch("/api/backup", {

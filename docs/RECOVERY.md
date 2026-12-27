@@ -132,14 +132,43 @@ rootwelld serve /private/rootwell-data /private/rootwell-key/instance.key web/wo
   are fixed. `serving-names` prints its fingerprint. Trust the new one on
   every computer, as above, and remove the old one.
 - `--listen` takes an IP address of this host that the names cover; repeat it
-  for another. Loopback is always there; `0.0.0.0`, `::`, a multicast
-  address and an address not covered are refused. Rootwell never listens on
-  every address.
+  for another. Loopback is always there; `0.0.0.0`, `::` and a multicast
+  address are refused. An address not covered is not listened on, and
+  Rootwell says so at its start. It never listens on every address.
 - A DNS name must lead to that address: through your DNS, or each computer's
   hosts file.
 - Open `https://192.168.1.5:4180` or `https://rootwell.lan:4180`. On these
   names the browser also remembers to use only HTTPS, for a year.
 - Do not expose Rootwell to the internet.
+
+### With a certificate of your own
+
+If your browsers trust a certificate you have, from your company's authority or
+a public one, Rootwell can be opened with it. Nothing then has to be trusted on
+each computer, and no `serving-names` is needed.
+
+1. Keep the certificate in Rootwell with its key: **Certificates**, **Add
+   certificate**. Or make a request on the **Request** page, and add the
+   certificate you get for it.
+2. On the **Installation** page, under **A certificate of your own**, choose it,
+   and the name you will open Rootwell at. Take a name for Rootwell alone, such
+   as `rootwell.example.com`: browsers use only HTTPS for it from then on, on
+   every port.
+3. Have that name lead to the server: through your DNS, or each computer's
+   hosts file.
+4. Start `serve` with `--listen` and the server's address, as above. In
+   Docker, `compose.override.yaml` does it
+   ([container recovery](CONTAINER-RECOVERY.md#reach-rootwell-from-another-machine)).
+5. Open `https://rootwell.example.com:4180` and sign in there.
+
+- `https://localhost:4180` keeps Rootwell's own certificate, through SSH too.
+  Should yours end or be the wrong one, open Rootwell there and choose another.
+- When a newer certificate takes its place in Certificates, Rootwell shows that
+  one by itself. It reminds you before it ends, as for every certificate, if
+  alerts are set up.
+- Where you can choose, take a certificate for this one name rather than a
+  wildcard: its key stays open in Rootwell's memory while it is used.
+- **Stop using it** goes back to Rootwell's own certificate alone.
 
 ## Passkeys
 

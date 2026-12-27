@@ -117,35 +117,62 @@ func WithMatchedKey(certificateInput, privateKeyInput []byte, use func(*x509.Cer
 	if use == nil {
 		return ErrInvalidPrivateKey
 	}
-	certificate, _, err := certinspect.Parse(certificateInput)
-	if err != nil {
-		return ErrInvalidCertificate
-	}
-	key, _, err := parsePrivateKey(privateKeyInput)
+	certificate, key, err := matchedKey(certificateInput, privateKeyInput)
 	if err != nil {
 		return err
 	}
 	defer destroyPrivateKey(key)
+	return use(certificate, key)
+}
+
+// MatchedKey is WithMatchedKey for the server itself, which signs with the key
+// for as long as it runs: the key is the caller's, and is not cleared.
+func MatchedKey(certificateInput, privateKeyInput []byte) (*x509.Certificate, crypto.Signer, error) {
+	certificate, key, err := matchedKey(certificateInput, privateKeyInput)
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		destroyPrivateKey(key)
+		return nil, nil, ErrUnsupportedPrivateKey
+	}
+	return certificate, signer, nil
+}
+
+func matchedKey(certificateInput, privateKeyInput []byte) (_ *x509.Certificate, key any, err error) {
+	certificate, _, err := certinspect.Parse(certificateInput)
+	if err != nil {
+		return nil, nil, ErrInvalidCertificate
+	}
+	if key, _, err = parsePrivateKey(privateKeyInput); err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if err != nil {
+			destroyPrivateKey(key)
+		}
+	}()
 	public, ok := publicKey(key)
 	if !ok {
-		return ErrUnsupportedPrivateKey
+		return nil, key, ErrUnsupportedPrivateKey
 	}
 	certificateSPKI, err := x509.MarshalPKIXPublicKey(certificate.PublicKey)
 	if err != nil {
-		return ErrInvalidCertificate
+		return nil, key, ErrInvalidCertificate
 	}
 	keySPKI, err := x509.MarshalPKIXPublicKey(public)
 	if err != nil {
-		return ErrInvalidPrivateKey
+		return nil, key, ErrInvalidPrivateKey
 	}
 	defer clear(keySPKI)
 	if len(certificateSPKI) != len(keySPKI) || subtle.ConstantTimeCompare(certificateSPKI, keySPKI) != 1 {
-		return ErrKeyMismatch
+		return nil, key, ErrKeyMismatch
 	}
 	if !Works(key) {
-		return ErrInvalidPrivateKey
+		return nil, key, ErrInvalidPrivateKey
 	}
-	return use(certificate, key)
+	return certificate, key, nil
 }
 
 // Works reports whether a parsed private key does what its public key says.

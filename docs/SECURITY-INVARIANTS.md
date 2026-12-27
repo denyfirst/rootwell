@@ -8,6 +8,37 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C125 — A certificate of the operator's is shown at its one name, and never shuts anybody out (ADR 0128)
+
+Rootwell's own pages may be shown with a certificate kept in it, at one DNS name that it
+covers. Only a client that asks for exactly that name gets it. Every other, `localhost`, the
+addresses and a client that names nobody included, gets the certificate of Rootwell's
+authority (C112), whatever became of the chosen one: ended, deleted or unreadable.
+
+Choosing one and going back need a signed-in session, the page's own request and a fresh code
+(C111), since Rootwell answers to one more name from then on: that name with `:4180`, in
+lower case, and nothing else. A name is a DNS name of at least two labels; `localhost`, a name
+below it, an address and a wildcard are refused. So is either change when it comes from the
+name it would take away.
+
+The server checks the certificate, never the page alone: it has its matching key, covers the
+name, is valid now, is not an authority's, may identify a server, and has an RSA, P-256 or
+P-384 key. A newer one that takes its place in Certificates is held to the same before it is
+shown. What is kept is a name and a fingerprint, in a sealed record of its own; what cannot be
+opened is not kept. No answer holds the key. The key of the certificate in use stays open in
+the server's memory while it is used, unlike every other, which is lent for one task.
+
+The certificate in use cannot be deleted. The server sends it with its issuers, without the
+root.
+
+Guarded by `TestLinuxACertificateOfTheOperatorsIsShownAtItsNameAlone`,
+`TestLinuxACertificateThatDoesNotFitIsNotChosen`,
+`TestLinuxANewerCertificateTakesTheShownOnesPlaceByItself`,
+`TestLinuxAnEndedMissingOrUnreadableChoiceShutsNobodyOut`,
+`TestANameOfTheOperatorsIsADNSNameBrowsersCanOpen`,
+`TestOnlyACertificateBrowsersTakeFromAWebsiteIsShown` and
+`TestTheChoiceOfACertificateIsKeptApartFromTheAuthority`.
+
 ## C124 — A browser keeps public code, and no page or answer (ADR 0127)
 
 The files the pages are made of, scripts, styles, icon, typeface and engine, are public
@@ -844,9 +875,11 @@ Guarded by `TestEachAlgorithmRegistersAndSignsIn`,
 the key exchange, the hybrid post-quantum X25519MLKEM768 first. A TLS 1.2
 client is refused, and plain HTTP to the port gets nothing usable. The server
 listens on port 4180 of `127.0.0.1` and `[::1]` (C33), and on each
-`--listen <address>` as well. A `--listen` address must be an IP address the
-certificate covers: a loopback, unspecified (`0.0.0.0`, `::`) or multicast
-address, a name, or an address it does not cover refuses the start. Rootwell
+`--listen <address>` as well. A `--listen` address must be an IP address: a
+loopback, unspecified (`0.0.0.0`, `::`) or multicast address, or a name,
+refuses the start. Rootwell listens there only if its certificate covers the
+address, or if it shows a certificate of the operator's (C125), whose name may
+lead to it; otherwise it says that it does not, and starts without it. It
 never listens on every address.
 
 The covered names are `localhost`, `127.0.0.1` and `::1`, always, and the
@@ -854,7 +887,7 @@ names added with `rootwelld serving-names`: IP addresses, or DNS names of at
 least two labels, such as `rootwell.lan`; no wildcards, and no one-word name
 but `localhost`, since a limit for `lan` or `com` would cover every name below
 it. At most 16 names in all. Every request must come over TLS and carry
-one of them with `:4180` as its Host; any other name, port or spelling gets
+one of them, or the name of the operator's certificate (C125), with `:4180` as its Host; any other name, port or spelling gets
 400, so a rebound DNS name or another port reaches nothing (audit RW-02).
 Every change must carry an Origin of exactly `https://` and that same Host, so
 a page on one name cannot act on another. A name that is not loopback gets

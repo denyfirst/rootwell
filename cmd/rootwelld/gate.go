@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/accountstore"
@@ -70,6 +71,11 @@ type gate struct {
 	// service's Notify, which tests replace.
 	notify func(ctx context.Context, subject, text string) (told bool, err error)
 	static staticFiles
+	// own is the operator's certificate, nil without one; ownMu orders its
+	// changes. listening are the addresses besides loopback.
+	own       atomic.Pointer[ownServing]
+	ownMu     sync.Mutex
+	listening []string
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS
@@ -103,9 +109,9 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 	g.vault = v
 	g.backups = make(chan struct{}, 1)
 	g.alertStore = alerts.NewStore(v)
-	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, alertLink(linkHost(g.hosts, g.loopback)))
+	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, func(fingerprint string) string { return alertLink(g.linkHost())(fingerprint) })
 	g.watches = watchstore.New(v)
-	g.alertSite = siteLink(linkHost(g.hosts, g.loopback))
+	g.alertSite = func(target string) string { return siteLink(g.linkHost())(target) }
 	g.notify = g.alerts.Notify
 	return g, nil
 }
@@ -146,7 +152,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// HTTPS only, and only for the names this installation answers to: a
 	// rebound DNS name or another port reaches nothing (audit RW-02).
-	if r.TLS == nil || !g.hosts[r.Host] || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost && r.Method != http.MethodDelete) {
+	if r.TLS == nil || !g.answersTo(r.Host) || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost && r.Method != http.MethodDelete) {
 		http.Error(w, "request refused", http.StatusBadRequest)
 		return
 	}
@@ -208,6 +214,12 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/installation":
 		g.installationEndpoint(w, r)
+		return
+	case "/api/installation/certificate":
+		g.ownCertificateEndpoint(w, r)
+		return
+	case "/api/installation/certificate/remove":
+		g.ownCertificateRemoveEndpoint(w, r)
 		return
 	case "/api/backup":
 		g.backupEndpoint(w, r)

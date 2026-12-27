@@ -113,7 +113,8 @@ The service speaks only HTTPS, with TLS 1.3, on port 4180 of this host's
 loopback addresses. To reach it from another machine on the LAN or a VPN,
 add the name or address with `rootwelld serving-names`, and start `serve`
 with `--listen <address>`
-([how](docs/RECOVERY.md#reach-rootwell-from-another-machine)). A lost phone
+([how](docs/RECOVERY.md#reach-rootwell-from-another-machine)). Or choose a
+certificate your browsers trust already, on the Installation page. A lost phone
 or password, a lost key file, backups and a new instance key are covered in
 [recovery](docs/RECOVERY.md): a backup is downloaded from the Installation
 page while Rootwell runs, never carries the instance key, and is put back
