@@ -210,7 +210,8 @@ for (const name of alone.filter((name) => name !== 'ci.yml' && !/^ {2}schedule:$
 for (const name of alone) {
   const called = [...jobs(read(`.github/workflows/${name}`))].map(([job, lines]) => {
     const said = /^ {4}name: (.+)$/m.exec(code(lines))?.[1] ?? job;
-    if (!/^[A-Za-z][A-Za-z0-9 ,()_-]*$/.test(said.replace(/\$\{\{ matrix\.\w+ \}\}/g, 'x'))) problems.push(`${name}: job ${job} has a name in quotes, or one that is not plain letters`);
+    if (!/^[A-Za-z][A-Za-z0-9 ,()_-]*(?<! )$/.test(said.replace(/\$\{\{ matrix\.\w+ \}\}/g, 'x'))) problems.push(`${name}: job ${job} has a name in quotes, or one that is not plain letters`);
+    if (/^ {4}name:(?!.*\S)|^ {4}name:.*\n\s* {5}/m.test(code(lines))) problems.push(`${name}: job ${job} has a name on more than one line, or none beside the word`);
     if (code(lines).split('\n').some((line) => /^ {4}(?! )/.test(line) && !/^ {4}[a-z-]+:(?: |$)/.test(line))) problems.push(`${name}: job ${job} has a key that is not plain letters, which could be a name`);
     for (const [part] of new Set(code(lines).match(/\$\{\{ matrix\.\w+ \}\}/g) ?? []).entries()) {
       if (!said.includes(part)) problems.push(`${name}: job ${job} does not say ${part} in its name, so two of them could have one name`);

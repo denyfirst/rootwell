@@ -16,6 +16,9 @@ found was tried again before it was taken.
 They found nothing of high severity, one point of medium, three of low and twelve
 notes. The medium one is in the guide, not in the program.
 
+A third reader then read what closed them. It found three points of low severity and
+three notes, all in what was new; they are closed too, and in the list below.
+
 ## The session
 
 1. **A sign-out does not keep two servers apart** (medium). The guide said to sign out of
@@ -31,22 +34,25 @@ notes. The medium one is in the guide, not in the program.
    is 130.
 3. **The dialog for a code leaves no page.** Where the session had ended while it was
    open, the sixth digit went to the sign-in page, though such a page stays since
-   ADR 0124. The dialog closes, and the page says that the session has ended.
+   ADR 0124. The dialog closes, and the page says that the session has ended, whether a
+   code or a passkey was asked for.
 4. **Two sentences blamed the wrong thing.** A key's password of more than 256 bytes was
    told that the person may be signed out, and a file that could not be made after the
    session ended, that the key may not belong to its certificate.
 
 ## The lines for SSH
 
-5. **What `install.sh` cannot read counts as a rule for a place.** It looked for rules that
+5. **A rule that `install.sh` cannot read is no longer passed over.** It looked for rules that
    go by where a connection comes from in what `sshd` says that it reads. It missed one
    with a word in quotes, and one so long that `sshd` cuts the line, as a list of sixty
    addresses is. It then gave lines for the whole account, which opened Rootwell's port
    to every place and took from one place what it had. It asks the other way round now:
    whether every rule goes by the account alone, in words that it knows.
-6. **Where one does not, the lines are for that connection alone**: this account, from this
-   address, to this address and port. That is exactly what `sshd` was asked about, so
-   nothing opens or closes for any other connection. Before, the guide told people
+6. **Where one goes by the place too, the lines are for that connection alone**: this
+   account, from this address, to this address and port, in a file named for all of
+   them. That is exactly what `sshd` was asked about, so nothing opens or closes for any
+   other connection. Where a rule goes by something that `sshd` was not asked about, or
+   that `install.sh` cannot read, there are no lines. Before, the guide told people
    what to write. For three of the four ways in which a server can refuse, its lines took
    something away or did not help, and its way for a place opened the port to every
    account from there.
@@ -57,10 +63,12 @@ notes. The medium one is in the guide, not in the program.
    first which commit the tag is on, so another tag in the place of the real one was
    followed, and that commit's own check ran on the machine that signs. Nothing would
    have been signed. A list of grafts, git's older way to the same end, is not read
-   either.
-8. **`check-release-workflows.mjs` takes a job's name only as plain letters**, since a name
-   in quotes is the same name to GitHub, and holds every line of the job that may write
-   issues, not only the lines it had thought of.
+   either, nor is the commit-graph, git's own list of which commit comes after which: git
+   believes it without a look at the commits.
+8. **`check-release-workflows.mjs` takes a job's name only as plain letters on one
+   line**, since a name in quotes, or continued on the next line, is the same name to
+   GitHub. And it holds every line of the job that may write issues, not only the lines
+   it had thought of.
 
 ## Website check
 
@@ -70,7 +78,8 @@ notes. The medium one is in the guide, not in the program.
     cannot be read. It is not damaged then.
 11. **Nothing more goes out in a stop.** The alerts that are due came after the watched
     websites also when Rootwell was stopping. One sent then could not be written down,
-    and would have been sent again.
+    and would have been sent again. What a check under way finds is written down, and said
+    after the start.
 12. **The page asks for five seconds whether the session ended**, not without end, and
     says that it did only when the server says so.
 13. **A long name keeps its sentence.** The page showed no answer of 300 characters or
@@ -95,21 +104,21 @@ notes. The medium one is in the guide, not in the program.
 - **The number of connections has no limit.** Rootwell listens on the server's own
   loopback, or on the addresses that the person names. Who reaches the port can still
   fill memory with many connections, at the price it had before ADR 0124.
-- **`install.sh` gives no lines where SSH looks up names, or uses a routing domain**, beside
-  a rule that may go by the place: what `sshd` says to a question may then differ from
-  what it does with a connection.
+- **`install.sh` gives no lines** where a rule goes by a routing domain, by a name that SSH
+  looks up, or in words that it cannot read, or where it is not run over SSH: what `sshd`
+  says to its question may then differ from what it does with the connection.
 
 ## Verified by
 
 - `scripts/test-ssh-rule.sh`, on OpenSSH itself on Ubuntu 24.04 and Debian 13: twelve
-  rules for a place, each in what it opens and in what stays for six other connections,
+  servers with a rule for a place, each in what the lines open and in what stays for six other connections,
   letter by letter; `scripts/test-install-script.sh`; `scripts/test-release-script.sh`.
 - `cmd/rootwelld/https_test.go`, over HTTP/1.1 and HTTP/2, and `website_turn_test.go`;
   `internal/websiteprobe/faults_test.go`; `scripts/test-session.mjs`,
   `scripts/test-rootwelld-auth.mjs`, `scripts/test-request.mjs`,
   `scripts/test-convert.mjs` and `scripts/test-website-check.mjs`.
-- Bent on purpose in 58 ways, 9 in the lines for SSH, 8 in the release path, 16 in the
-  server and 25 in the pages, each was noticed by one of these.
+- Bent on purpose in 71 ways, 13 in the lines for SSH, 14 in the release path, 18 in the
+  server and 26 in the pages, each was noticed by one of these.
 - Microsoft Edge, with Rootwell's own service. A second server at the same address, after a
   sign-out from the first, held the password and the code typed into the first one
   later. On three pages, a code typed after the session had ended closed the dialog, and

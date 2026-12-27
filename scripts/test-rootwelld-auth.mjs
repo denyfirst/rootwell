@@ -1020,7 +1020,7 @@ const buffer = (...b) => new Uint8Array(b).buffer;
 // refusal stays in the dialog.
 for (const [status, words, passkey, ended] of [
   [401, "sign in again", false, true], [401, "You were signed out. Sign in again.", false, true], [409, "signed out", false, true],
-  [401, "sign in again", true, true], [409, "sign in first", true, true],
+  [401, "sign in again", true, true], [409, "sign in first", true, true], [401, "Sign in again.", "asked", true],
   [401, "that code does not match", false, false], [429, "wait", false, false], [401, "not accepted", true, false],
 ]) {
   const created = [], visits = [];
@@ -1032,7 +1032,7 @@ for (const [status, words, passkey, ended] of [
     rootwellSession: { ended() { assert.equal(created[1].hidden, true, "the dialog is closed first"); told++; } },
     rootwellPasskey: { supported: () => true, sign: async () => ({}) },
     fetch: async (url) => url === "/api/session" ? json(200, { stage: "ready", passkeys: true }) :
-      url === "/api/passkey/options" ? json(200, { challenge: "Cg" }) : text(status, words),
+      url === "/api/passkey/options" && passkey !== "asked" ? json(200, { challenge: "Cg" }) : text(status, words),
   };
   context.globalThis = context;
   vm.createContext(context);

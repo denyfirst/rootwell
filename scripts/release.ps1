@@ -140,12 +140,16 @@ try {
 
     # A name in refs/replace makes git read another object in one's place, under
     # the name of the first: another commit, or another tag that names another
-    # commit. A line in .git/info/grafts gives a commit other parents. Then
-    # everything asked of git agrees with it. A clone and a fetch bring neither,
-    # and this script reads past both from its first question on (reads of 27
-    # December 2026). git says nothing of a list of grafts that is not there.
+    # commit. A line in .git/info/grafts gives a commit other parents, and so
+    # can git's own list of who comes after whom, the commit-graph. Then
+    # everything asked of git agrees with it. A clone and a fetch bring none of
+    # these, and this script reads past all from its first question on (reads of
+    # 27 December 2026). git says nothing of a list of grafts that is not there.
     $env:GIT_NO_REPLACE_OBJECTS = '1'
     $env:GIT_GRAFT_FILE = Join-Path ([System.IO.Path]::GetTempPath()) "denyfirst-no-grafts-$([System.IO.Path]::GetRandomFileName())"
+    $env:GIT_CONFIG_COUNT = '1'
+    $env:GIT_CONFIG_KEY_0 = 'core.commitGraph'
+    $env:GIT_CONFIG_VALUE_0 = 'false'
 
     $tagged = (git rev-list -n 1 $Tag 2>$null)
     if (-not $tagged) {

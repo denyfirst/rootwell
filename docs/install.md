@@ -178,8 +178,7 @@ sudo sshd -t && sudo systemctl reload ssh
   Then run the last line above, and stay connected until a new connection works.
 - **`install.sh` says that SSH has rules that may go by where a connection comes
   from.** These are `Match` lines with `Address`, `Host`, `LocalAddress`,
-  `LocalPort` or `RDomain`, or lines it cannot read, in `/etc/ssh/sshd_config` or a
-  file it includes. Take its own lines then, not the two above: those hold for every
+  `LocalPort` or `RDomain`, in `/etc/ssh/sshd_config` or a file it includes. Take its own lines then, not the two above: those hold for every
   connection of your account, and could open for every place what one may reach, or
   take away what another has. Its own begin with `Match User you Address …` and
   hold only for connections like the one you ran it in: from that address, to that
@@ -189,10 +188,11 @@ sudo sshd -t && sudo systemctl reload ssh
   `install.sh` again from there. It gives the lines for that place, in a file of
   their own.
 
-  It gives no lines where SSH looks up names (`UseDNS yes`) or uses a routing
-  domain, or where you did not run it over SSH: it cannot know then what your
-  connection may do. In the last case, run it again over SSH. In the others, ask
-  whoever wrote those rules to let your account reach `127.0.0.1:4180`.
+  It gives no lines where one of those rules goes by a routing domain (`RDomain`),
+  by a name that SSH looks up (`Host` with `UseDNS yes`) or in words it cannot read,
+  or where you did not run it over SSH: it cannot know then what your connection
+  may do. In the last case, run it again over SSH. In the others, ask whoever wrote
+  those rules to let your account reach `127.0.0.1:4180`.
 - **`install.sh` said nothing of SSH, and SSH still refuses?** Then the key you sign
   in with may have limits of its own, which `install.sh` does not see. Look at its
   line in `~/.ssh/authorized_keys` on the server: `restrict`,

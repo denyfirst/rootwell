@@ -9,8 +9,8 @@
 #     to look at included, or another commit checked out stops it before
 #     anything runs, and one added while it runs stops it before the rebuild;
 #   - another commit or tag that git replace puts in the place of the real one
-#     stops it too, and so does a tag that only .git/info/grafts puts into the
-#     default branch's history;
+#     stops it too, and so does a tag that only .git/info/grafts or the
+#     commit-graph puts into the default branch's history;
 #   - the signers are the default branch's, also when the server has a tag
 #     with that branch's name, and a tag the check refuses is where it ends;
 #   - a program put into the checkout while it runs is not run;
@@ -282,6 +282,26 @@ else
 	echo 'ok    a tag that only a graft puts into the default branch is refused'
 fi
 rm "$(git rev-parse --git-path info/grafts)"
+
+# The same said by the commit-graph, git's own list of who comes after whom,
+# which it believes without a look at the commits: the entry of the branch's
+# last commit gets the tag's as a second parent, four bytes at 24 in it.
+git commit-graph write --reachable
+graph=$(git rev-parse --git-path objects/info/commit-graph)
+place_of() { git rev-list --all | sort | awk -v id="$(git rev-parse "$1")" '$1 == id { print NR - 1 }'; }
+chunks=$(od -An -tu1 -j6 -N1 "${graph}" | tr -d ' ')
+data=$(od -An -v -tx1 -w12 -j8 -N$((12 * chunks)) "${graph}" | awk '$1 $2 $3 $4 == "43444154" { print $9 $10 $11 $12 }')
+chmod u+w "${graph}"
+printf "\\000\\000\\000\\$(printf %03o "$(place_of HEAD)")" |
+	dd of="${graph}" bs=1 seek=$((0x${data} + 36 * $(place_of refs/remotes/origin/main) + 24)) conv=notrunc 2>/dev/null
+git merge-base --is-ancestor HEAD refs/remotes/origin/main || wrong 'git does not take the commit-graph, so this tries nothing'
+run none
+if [ "${status}" = 0 ] || ! has 'Checking the tag' || ! has 'is cut from the default branch'; then
+	wrong 'a tag that only the commit-graph puts into the default branch was not refused'
+else
+	echo 'ok    a tag that only the commit-graph puts into the default branch is refused'
+fi
+rm -f "${graph}"
 tag=${released}
 git checkout -q -f --detach "${tag}"
 git tag -d v9.9.8 >/dev/null

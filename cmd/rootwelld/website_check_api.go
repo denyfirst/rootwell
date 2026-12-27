@@ -339,6 +339,10 @@ func (g *gate) checkWatched(ctx context.Context) error {
 		if change == nil {
 			continue
 		}
+		if g.over() {
+			// Written down as not told yet: the next run says it (ADR 0125).
+			return trouble
+		}
 		if g.notify != nil {
 			subject, text := watchMessage(*change, g.alertSite)
 			told, err := g.notify(ctx, subject, text)

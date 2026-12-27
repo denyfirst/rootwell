@@ -72,7 +72,7 @@ done
 /usr/sbin/sshd -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
 # install.sh's own functions, as it defines them.
-eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|by_account_alone|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
+eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|go_by|forwarding)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -189,6 +189,8 @@ case_of 'PermitOpen elsewhere' 'PermitOpen 127.0.0.1:2222\n' 'permitopen' yes
 check 'PermitOpen elsewhere: the address alice had stays' grep -qx 'permitopen 127.0.0.1:2222 127.0.0.1:4180' /tmp/alice.after
 case_of 'a Match block for alice' 'Match User alice\n\tAllowTcpForwarding no\n' 'allowtcpforwarding permitopen' no
 case_of 'a Match block for a group' 'AllowTcpForwarding no\nMatch Group hosts\n\tX11Forwarding no\n' 'allowtcpforwarding permitopen' no
+case_of 'a Match block with quotes and a comment' 'AllowTcpForwarding no\nMatch Group "the hosts,host*" User="bob" # Address 192.0.2.7\n\tX11Forwarding no\n' \
+  'allowtcpforwarding permitopen' no
 
 # --- A Match block in a file read before the person's own ------------------------
 # Their lines are in place and change nothing: install.sh says why, and does
@@ -312,11 +314,10 @@ while [ "${i}" -lt 70 ]; do
   i=$((i + 1))
   long="${long},198.51.100.${i}/32"
 done
-for block in 'Address 192.0.2.0/24' 'User bob Address 192.0.2.0/24' 'host=*.example' 'LocalAddress 192.0.2.10' 'LocalPort 22' 'RDomain other' \
-  '"Address" 192.0.2.0/24' 'User bob "Address" 192.0.2.0/24' "Address ${long}"; do
+for block in 'Address 192.0.2.0/24' 'User bob Address 192.0.2.0/24' 'host=*.example' 'LocalAddress 192.0.2.10' 'LocalPort 22' \
+  'User "bob" Address "192.0.2.0/24"' 'Address 192.0.2.0/24 # the office'; do
   place_case "a block that goes by $(printf '%.40s' "${block}")" "AllowTcpForwarding no\nMatch ${block}\n\tAllowTcpForwarding yes\n" 'allowtcpforwarding permitopen'
 done
-check 'the long line is one that sshd cuts' test "$(/usr/sbin/sshd -ddd -T -C user=alice,host=x,addr=127.0.0.1,laddr=127.0.0.1,lport=2222 2>&1 >/dev/null | grep "'Match Address 192" | grep -c "'.*'")" = 0
 # Each way a server can refuse, beside a rule about passwords for one place.
 passwords='Match Address 10.0.0.0/8\n\tPasswordAuthentication yes\n'
 place_case 'a rule about passwords, and DisableForwarding yes' "DisableForwarding yes\n${passwords}" \
@@ -326,12 +327,12 @@ check 'a rule about passwords: remote forwarding stays' grep -qx 'allowtcpforwar
 place_case 'a rule about passwords, and PermitOpen elsewhere' "PermitOpen 127.0.0.1:2222\n${passwords}" permitopen
 check 'a rule about passwords: the address alice had stays' grep -qx 'permitopen 127.0.0.1:2222 127.0.0.1:4180' /tmp/alice.after
 shipped=/tmp/sshd_config.alone
-place_case 'a rule for a place, and no Include' "AllowTcpForwarding no\nMatch Address ${long}\n\tAllowTcpForwarding yes\n" 'allowtcpforwarding permitopen' hand
+place_case 'a rule for a place, and no Include' "AllowTcpForwarding no\nMatch Address 192.0.2.0/24\n\tAllowTcpForwarding yes\n" 'allowtcpforwarding permitopen' hand
 shipped=/tmp/sshd_config.shipped
 
 # Over real connections: 127.0.0.2 is the place with a rule, 127.0.0.1 any other.
 from() { place=$1; reach alice "$2"; }
-setup "AllowTcpForwarding no\nMatch Address ${long},127.0.0.2\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:2222\n"
+setup "AllowTcpForwarding no\nMatch Address 192.0.2.0/24,127.0.0.2\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:2222\n"
 check 'a rule for one place: what is reached there and elsewhere' test \
   "$(from 127.0.0.2 127.0.0.1:4180)$(from 127.0.0.2 127.0.0.1:2222)$(from 127.0.0.1 127.0.0.1:4180)" = noyesno
 place=''
@@ -341,7 +342,7 @@ check 'asked from elsewhere: Rootwell is reached there, and there alone' test "$
 check 'asked from elsewhere: the place keeps what it had' test "$(from 127.0.0.2 127.0.0.1:2222)" = yes
 SSH_CONNECTION='127.0.0.2 50000 127.0.0.1 2222'
 forwarding >/tmp/said
-check 'asked from the place: it gets lines and a file of its own' grep -q 'sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice-127.0.0.2.conf$' /tmp/said
+check 'asked from the place: it gets lines and a file of its own' grep -q 'sudo tee /etc/ssh/sshd_config.d/00-0-rootwell-alice+127.0.0.2+127.0.0.1+2222.conf$' /tmp/said
 check 'asked from the place: the lines pass sshd -t and reload SSH' paste
 check 'asked from the place: Rootwell is reached, and what the rule allows' test "$(from 127.0.0.2 127.0.0.1:4180)$(from 127.0.0.2 127.0.0.1:2222)" = yesyes
 check 'asked from the place: from elsewhere it is reached still, and no more' test "$(from 127.0.0.1 127.0.0.1:4180)$(from 127.0.0.1 127.0.0.1:2222)" = yesno
@@ -354,31 +355,45 @@ check 'an IPv6 connection: the lines pass sshd -t' paste
 /usr/sbin/sshd -T -C 'user=alice,host=2001:db8::7,addr=2001:db8::7,laddr=2001:db8::10,lport=22' >/tmp/alice.after
 check 'an IPv6 connection: and hold for it' grep -qx 'permitopen 127.0.0.1:4180' /tmp/alice.after
 
-# Where what sshd says here may not be what it says of the connection, there
-# are no lines: names looked up, a routing domain, or no connection to ask of.
+# From one place to two addresses of the server: the lines for the second leave
+# those for the first where they are.
+setup "AllowTcpForwarding no\n${passwords}"
+for to in 192.0.2.10 10.0.0.10; do
+  SSH_CONNECTION="192.0.2.7 50000 ${to} 22"
+  forwarding >/tmp/said
+  check "to ${to}: the lines pass sshd -t" paste
+done
+for to in 192.0.2.10 10.0.0.10; do
+  effective alice 192.0.2.7 22 "${to}" >/tmp/alice.after
+  check "to both addresses: ${to} lets her reach Rootwell's port" grep -qx 'permitopen 127.0.0.1:4180' /tmp/alice.after
+done
+
+# Where what sshd says here may not be what it says of the connection, or what a
+# block goes by is not known, there are no lines.
 none_given() { # $1 what
   check "$1: install.sh says that SSH may go by the place" grep -q '^rules that may go by where a connection comes from, and what they say of$' /tmp/said
   check "$1: and gives no line to run" test "$(grep -c '^  ' /tmp/said)" = 0
 }
+for block in 'RDomain other' 'Address 192.0.2.0/24 RDomain="other"' '"Address" 192.0.2.0/24' 'User bob "Address" 192.0.2.0/24' "Address ${long}"; do
+  setup "AllowTcpForwarding no\nMatch ${block}\n\tAllowTcpForwarding yes\n"
+  ask
+  none_given "a block that goes by $(printf '%.40s' "${block}")"
+done
+check 'the long line is one that sshd cuts' test "$(/usr/sbin/sshd -ddd -T -C user=alice,host=x,addr=127.0.0.1,laddr=127.0.0.1,lport=2222 2>&1 >/dev/null | grep "'Match Address 192" | grep -c "'.*'")" = 0
 setup 'UseDNS yes\nAllowTcpForwarding no\nMatch Host *.example\n\tAllowTcpForwarding yes\n'
 ask
 none_given 'names looked up'
+place_case 'names looked up, and no rule goes by one' "UseDNS yes\nAllowTcpForwarding no\n${passwords}" 'allowtcpforwarding permitopen'
 setup 'AllowTcpForwarding no\nMatch Address 192.0.2.0/24\n\tAllowTcpForwarding yes\n'
 (connection() { :; }; forwarding >/tmp/said)
 none_given 'no connection to ask of'
-(
-  # sshd says a routing domain in its answer; no such domain is here to try.
-  sshd() { case "$*" in -T*) /usr/sbin/sshd "$@" | sed 's/^listenaddress 0.0.0.0:22$/& rdomain vrf1/' ;; *) /usr/sbin/sshd "$@" ;; esac; }
-  ask
-)
-none_given 'a routing domain'
 # An sshd that names its blocks in other words: which there are is not known.
 (
   sshd() { case "$1" in -ddd) /usr/sbin/sshd "$@" 2>&1 >/dev/null | sed 's/checking syntax for/reading/' >&2 ;; *) /usr/sbin/sshd "$@" ;; esac; }
   setup 'AllowTcpForwarding no\n'
   ask
 )
-check 'an sshd of other words: the lines are for this connection alone' grep -q 'Match User alice Address 127.0.0.1 LocalAddress' /tmp/said
+none_given 'an sshd of other words'
 
 kill "$(cat /run/sshd.pid)" "$(cat /run/rootwell-port.pid)" 2>/dev/null || true
 [ "${failed}" = 0 ] || exit 1

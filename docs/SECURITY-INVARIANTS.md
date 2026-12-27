@@ -282,7 +282,7 @@ included, and asks git again before the rebuild. It asks with an index made
 from the commit for that question, so a changed file the checkout's own index
 says not to look at is seen too. From its first question on it reads no object that
 `git replace` on that machine put in another's place, and no parents that a list of
-grafts gives a commit (ADR 0124, ADR 0125). It takes no program named
+grafts or the commit-graph gives a commit (ADR 0124, ADR 0125). It takes no program named
 `git` or `ssh-keygen` from the checkout and the build script only from the
 tag, always rebuilds and compares, and stops if `.allowed_signers` is missing.
 Nobody can move or delete a `v*` tag, only an
@@ -391,8 +391,9 @@ else, and change nothing for any other account (ADR 0105). They hold for every
 connection of the account only where every `Match` block of SSH goes by the account
 alone, in words `install.sh` knows. Where one may go by where a connection comes from,
 they hold for connections from this address to this address and port, which is what
-SSH was asked about, and change nothing for any other; and where SSH's answer may
-differ from what it does, there are none (ADR 0125). It changes no SSH
+SSH was asked about, and change nothing for any other. Where a block goes by a
+routing domain, by a name that SSH looks up, or in words `install.sh` does not know,
+there are none (ADR 0125). It changes no SSH
 setting itself: where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes

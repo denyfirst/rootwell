@@ -193,6 +193,7 @@
     parts.error.textContent = "";
     try {
       const options = await post("/api/passkey/options", {});
+      if (options.status === 401) return signedOut();
       if (options.status !== 200) {
         parts.error.textContent = options.status === 404 ? "This account has no passkey yet. Enter a code." :
           options.status === 409 ? "Passkeys work on a name, such as localhost, not on an IP address." : "Rootwell could not ask the passkey. Try again.";

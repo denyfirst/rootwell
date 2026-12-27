@@ -603,15 +603,14 @@ takes_files() {
 blocks() {
   sshd -ddd -T "$@" 2>&1 >/dev/null | tr -d '\r' | sed -n "s/^debug3: checking syntax for 'Match //p"
 }
-# Whether all of them go by the account alone, so that what sshd says of this
-# connection holds for every other one of the account. What is not plain here
-# counts as no: a word in quotes, a line so long that sshd cuts it, and an sshd
-# that names a block in other words (ADR 0125). $1 is the connection, as
-# sshd -C takes it.
-by_account_alone() {
+# Whether all of them go by nothing but the words of $2, user|group for the
+# account alone. What is not plain here counts as no: any other word, one in
+# quotes, a line so long that sshd cuts it, and an sshd that names a block in
+# another way (ADR 0125). $1 is the connection, as sshd -C takes it.
+go_by() {
   [ "$(echo 'Match all' | blocks -C "$1" -f /dev/stdin | cut -c 1-4)" = "all'" ] || return 1
-  whose="(user|group)[[:space:]=]+[^[:space:]\"\\\\']+"
-  ! blocks -C "$1" | grep -Eqiv "^(all|${whose}([[:space:]]+${whose})*)[[:space:]]*'( on line [0-9]+)?\$"
+  one="($2)[[:space:]=]+([^[:space:]\"\\\\']+|\"[^\"\\\\]+\")"
+  ! blocks -C "$1" | grep -Eqiv "^(all|${one}([[:space:]]+${one})*)([[:space:]]+#.*)?[[:space:]]*'( on line [0-9]+)?\$"
 }
 # Whether this server's SSH lets the person's account forward to Rootwell's
 # port, asked of sshd itself, with its Match blocks applied as for this
@@ -667,10 +666,12 @@ forwarding() {
     return 0 ;;
   esac
   match="User ${account}" rule="/etc/ssh/sshd_config.d/00-0-rootwell-${account}" here=''
-  if ! by_account_alone "${spec}"; then
-    # Asked by name or by routing domain, SSH may answer another connection
-    # otherwise than it answered here.
-    if [ $# -lt 4 ] || printf '%s\n' "${config}" | grep -Eqi '^(usedns yes|listenaddress .* rdomain )'; then
+  if ! go_by "${spec}" 'user|group'; then
+    # sshd was asked about the addresses and the port of this connection, not
+    # about its routing domain, nor about the name that UseDNS finds for it.
+    words='user|group|address|localaddress|localport'
+    printf '%s\n' "${config}" | grep -qix 'usedns yes' || words="${words}|host"
+    if [ $# -lt 4 ] || ! go_by "${spec}" "${words}"; then
       cat <<END
 
 This server's SSH does not let ${account} forward to Rootwell's port. It has
@@ -680,7 +681,7 @@ refuses to forward", says what to do.
 END
       return 0
     fi
-    match="${match} Address $1 LocalAddress $3 LocalPort $4" rule="${rule}-$1" here=yes
+    match="${match} Address $1 LocalAddress $3 LocalPort $4" rule="${rule}+$1+$3+$4" here=yes
   fi
   rule="${rule}.conf"
   lines="Match ${match}\n\tAllowTcpForwarding ${tcp}\n\tPermitOpen ${open:+${open} }127.0.0.1:4180\n"
