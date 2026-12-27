@@ -101,6 +101,10 @@ once on each computer you use Rootwell from:
    certificate settings or in the operating system's trusted root
    certificates. Reload: the warning is gone.
 
+A browser that passes over the warning instead keeps nothing large from
+Rootwell. It then downloads the engine, 2.7 MB, again on every page that works
+with certificates, which takes seconds over a slow line.
+
 The authority lasts ten years and can sign only for this installation's
 names. It publishes no revocation list, so on Windows `curl` and other
 command-line tools that use the system's TLS (schannel) need

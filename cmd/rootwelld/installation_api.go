@@ -82,6 +82,7 @@ func (g *gate) backupEndpoint(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(copy.Len()))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTime))
 	_, _ = w.Write(copy.Bytes())
 }
 

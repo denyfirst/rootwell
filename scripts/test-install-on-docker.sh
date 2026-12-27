@@ -109,6 +109,17 @@ first=$(authority) || wrong 'after the first install, no sign-in page answers'
 state 'a first install, on a terminal' v0.0.0-rc1 "${first}" "${srv}/data"
 grep -q '/setup#code=' "${tmp}/out" || wrong 'the first install gave no setup link'
 
+# A browser keeps the pages' files (ADR 0127). An image records no file times, so
+# only a release that is installed shows whether it can: asked again with what the
+# first answer named, the second one is 304 and holds nothing.
+file=https://localhost:4180/rootwell.css
+etag=$(curl -4 -sS --fail --cacert "${tmp}/ca.pem" -D - -o /dev/null "${file}" | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
+again=$(curl -4 -sS --cacert "${tmp}/ca.pem" -H "If-None-Match: ${etag}" -o "${tmp}/again" -w '%{http_code} %{size_download}' "${file}")
+if [ -z "${etag}" ] || [ "${again}" != '304 0' ]; then
+  wrong "a browser gets the pages' files again on every page: ${again}, ETag '${etag}'"
+fi
+echo "ok    a browser keeps the pages' files"
+
 on_terminal "${new}" --version=v0.0.0-rc2 "--image=rootwell-image_v0.0.0-rc2.tar"
 state 'an upgrade, on a terminal' v0.0.0-rc2 "${first}" "${srv}/data"
 

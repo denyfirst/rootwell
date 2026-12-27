@@ -83,10 +83,10 @@ The hidden Renewals page and its older stylesheet were removed on
 - `codes.js`, from `cmd/rootwelld/auth` — puts a code from the phone in six
   boxes. It stays one real field, its digits spaced to sit in the boxes
   drawn behind it, so typing, pasting, one-time-code autofill and screen
-  readers work as with any field. On sign-in and in the dialog, the sixth
-  digit sends the form; a letter, or **Use a recovery code** under the
-  boxes, turns them into one plain field for a recovery code. Setting up a
-  phone keeps its **Confirm** button. It sends and keeps nothing itself.
+  readers work as with any field. The sixth digit sends the form. On sign-in
+  and in the dialog, a letter, or **Use a recovery code** under the boxes,
+  turns them into one plain field for a recovery code. It sends and keeps
+  nothing itself.
   Every page with a code field or `fresh.js` loads it first.
 - `passkey.js`, from `cmd/rootwelld/auth` — turns Rootwell's passkey options
   into the browser's WebAuthn request, always asking the device to verify
