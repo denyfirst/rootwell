@@ -209,8 +209,9 @@ Renewal through ACME and delivery to servers come after the first one.
   vault. It signs a 90-day server certificate, which the running server
   replaces 30 days before it ends.
 - A browser trusts the authority once: download `/rootwell-ca.pem`, linked
-  from the sign-in page, and check that its fingerprint matches the one
-  `rootwelld` prints at every start.
+  from the sign-in and setup pages. The guide has lines for Windows and macOS
+  that trust it only if its fingerprint is the one `rootwelld` prints at
+  every start (ADR 0130, C127).
 - It answers on this host's own names: `localhost`, `127.0.0.1` and `::1`.
   `rootwelld serving-names` adds LAN or VPN names and makes a new authority
   for them; `serve --listen <address>` then answers on such an address too.

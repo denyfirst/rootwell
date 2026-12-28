@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/hmac"
 	"crypto/sha1" // #nosec G505 -- RFC 6238 fixes HMAC-SHA1; the tests compute phone codes independently.
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -881,4 +883,80 @@ func waitFor(g *gate, keys ...limitKey) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.waitLocked(g.now(), keys)
+}
+
+// The setup page makes the first account. Once there is one, the page is told
+// so and leads to signing in: a browser that opened the address from its
+// history asked its owner for a new account over the one that was there. Where
+// it cannot be read whether there is one, nobody is asked to make one either.
+func TestTheSetupPageSaysThatThereIsAnAccount(t *testing.T) {
+	const plain, told = `<body data-mode="setup">`, `<body data-mode="setup" data-account="made">`
+	setup := func(e *testEnv, wants, lacks string) string {
+		t.Helper()
+		w := call(e.g, "GET", "/setup", "", nil)
+		body := w.Body.String()
+		if w.Code != http.StatusOK || strings.Count(body, wants) != 1 || strings.Contains(body, lacks) {
+			t.Fatalf("/setup: %d, wants %s", w.Code, wants)
+		}
+		if got := w.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Fatalf("/setup is %q", got)
+		}
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("a browser may keep the page from before the account: %q", got)
+		}
+		// Browsers take it packed, and the server keeps each packed page: it
+		// must be the same one.
+		r := httptest.NewRequest("GET", "https://"+localHost+"/setup", nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		packed := httptest.NewRecorder()
+		e.g.ServeHTTP(packed, r)
+		if packed.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatal("the setup page is not sent packed")
+		}
+		unpack, err := gzip.NewReader(packed.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(unpack); err != nil || string(got) != body {
+			t.Fatalf("the packed page is another one: %v", err)
+		}
+		return body
+	}
+	e := newTestEnv(t)
+	before := setup(e, plain, told)
+	// Beginning a setup makes no account: the phone's code does.
+	code, _, err := e.g.accounts.NewSetupCode("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(e.g, "POST", "/api/setup", `{"code":"`+code+`","name":"ada","password":"`+testPassword+`"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("beginning a setup: %d", w.Code)
+	}
+	setup(e, plain, told)
+	e.withAccount(t)
+	after := setup(e, told, plain)
+	if strings.Replace(after, told, plain, 1) != before {
+		t.Fatal("the page says more than that there is an account")
+	}
+	// A link that lets the account in again is answered the same: its code is
+	// in the fragment, which the page reads and no server is sent.
+	if _, _, err := e.g.accounts.NewSetupCode(testName); err != nil {
+		t.Fatal(err)
+	}
+	setup(e, told, plain)
+	if w := call(e.g, "POST", "/setup", "", nil); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("a POST to /setup: %d", w.Code)
+	}
+
+	closed := newTestEnv(t)
+	if err := closed.v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := closed.g.accounts.Exists(); err == nil {
+		t.Fatal("a closed vault still says whether there is an account")
+	}
+	setup(closed, told, plain)
+	if w := call(closed.g, "GET", "/login", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("/login with a closed vault: %d", w.Code)
+	}
 }

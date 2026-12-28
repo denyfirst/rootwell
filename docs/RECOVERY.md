@@ -62,7 +62,8 @@ fingerprint. An installation from before HTTPS keeps its accounts and
 certificates, and gets its authority at its next start. Trust the authority
 in your browser first ([below](#trust-rootwells-certificate-authority)), then
 open the setup link on the same host. Before the first account, every page
-leads to `/setup`, where the code can be typed too.
+leads to `/setup`, where the code can be typed too. Once there is an account,
+`/setup` says so and leads to signing in.
 
 1. Choose a name, and a password of at least 15 characters, twice. The link
    has filled in the code.
@@ -87,19 +88,88 @@ Rootwell speaks only HTTPS, with TLS 1.3, on port 4180. Its certificate comes
 from its own authority, which no browser knows until you trust it. Do this
 once on each computer you use Rootwell from:
 
-1. Open `https://localhost:4180` (or the name you added). The browser warns
-   that it does not know the certificate; this first time, that is expected.
-   Continue, but do not sign in yet.
-2. Download the authority with the link on the sign-in page,
-   `/rootwell-ca.pem`.
-3. Check that its SHA-256 fingerprint is the one `rootwelld` printed, every
-   pair of characters, for example on the host with
-   `openssl x509 -in rootwell-ca.pem -noout -fingerprint -sha256`. If they
-   differ, stop: something else answered. A file you checked can be copied
-   to your other computers.
-4. Trust the file as an authority that identifies websites, in the browser's
-   certificate settings or in the operating system's trusted root
-   certificates. Reload: the warning is gone.
+1. Have its SHA-256 fingerprint at hand. `install.sh` printed it at its end, and
+   `rootwelld` prints it at every start. This line shows it again, on the server
+   where `install.sh` put Rootwell:
+
+   ```sh
+   cd /etc/rootwell && sudo docker compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is' | tail -n 1
+   ```
+
+2. Open `https://localhost:4180/rootwell-ca.pem`, with the name you added in
+   place of `localhost` if you use one. The browser warns that it does not know
+   the certificate; this one time, that is expected. Continue, and it downloads
+   the authority. Do not sign in yet.
+3. Paste the lines for your system below into a terminal on the computer you
+   browse from. They ask for the fingerprint, look among your downloads for the
+   file that has it, and trust that one alone. `STOP` means that nothing was
+   trusted: download the file again, and if it says `STOP` once more, something
+   else answered.
+4. Close the browser, all its windows, and open Rootwell again: the warning is
+   gone.
+
+**On Windows**, in PowerShell. Windows then asks once more, in a window named
+Security Warning that can open behind the others: answer **Yes** if it names
+`Rootwell local authority`.
+
+```powershell
+& {
+  $want = (Read-Host 'Paste the fingerprint from the server').Trim()
+  $folder = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path
+  foreach ($file in Get-ChildItem "$folder\rootwell-ca*") {
+    try { $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $file.FullName } catch { continue }
+    $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ca.RawData)).Replace('-', ':')
+    if ($sum -eq $want) { return Import-Certificate -FilePath $file.FullName -CertStoreLocation Cert:\CurrentUser\Root }
+  }
+  "STOP: no rootwell-ca file in $folder has that fingerprint. Nothing was trusted."
+}
+```
+
+**On macOS**, in Terminal. macOS asks for your password:
+
+```sh
+sh -c '
+  printf "Paste the fingerprint from the server: "; read -r want
+  for file in "$HOME"/Downloads/rootwell-ca*; do
+    sum=$(openssl x509 -in "$file" -noout -fingerprint -sha256 2>/dev/null) || continue
+    [ "${sum#*=}" = "$want" ] || continue
+    security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" "$file"
+    exit
+  done
+  echo "STOP: no rootwell-ca file in Downloads has that fingerprint. Nothing was trusted."
+'
+```
+
+Chrome, Edge and Safari take it from there, and so does Firefox unless you
+switched off its setting to trust what you install in the system.
+
+**On Linux** each browser keeps its own list, so these lines only find the right
+file:
+
+```sh
+sh -c '
+  printf "Paste the fingerprint from the server: "; read -r want
+  folder=$(xdg-user-dir DOWNLOAD 2>/dev/null) || folder=$HOME/Downloads
+  for file in "$folder"/rootwell-ca*; do
+    sum=$(openssl x509 -in "$file" -noout -fingerprint -sha256 2>/dev/null) || continue
+    [ "${sum#*=}" = "$want" ] || continue
+    echo "This is the one, import it: $file"
+    exit
+  done
+  echo "STOP: no rootwell-ca file in $folder has that fingerprint. Import none of them."
+'
+```
+
+- **Firefox:** in Settings, under Privacy & Security, open **View
+  Certificates**, then **Authorities**, then **Import**, and let it identify
+  websites.
+- **Chrome, Chromium and those built on them:** open
+  `chrome://settings/certificates` and import it as a trusted certificate.
+
+A file you checked can be copied to your other computers. To stop trusting it,
+delete **Rootwell local authority**: on Windows in `certmgr.msc`, under Trusted
+Root Certification Authorities; on macOS in Keychain Access, under login; on
+Linux where you imported it.
 
 A browser that passes over the warning instead keeps nothing large from
 Rootwell. It then downloads the engine, 2.7 MB, again on every page where you
@@ -232,6 +302,9 @@ rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key a
   replaces it.
 - Without a name, `setup-code` makes a code for the first account; once an
   account exists, it refuses.
+
+The setup page shows the line for a server where `install.sh` put Rootwell, with
+your name in it: on the sign-in page, open **A setup link from the server**.
 
 Anyone who can run `rootwelld` as the service user can do this. It is the way
 back from the server itself.

@@ -8,6 +8,25 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C127 — Nobody is asked for a second account, and only the file with the server's fingerprint is trusted (ADR 0130)
+
+Once there is an account, `/setup` says so and leads to signing in, also where the vault
+cannot say whether there is one. It shows its form again only for a setup link that names the
+account, or to somebody who typed the name and asks to type the code. What a code may do is
+decided by the server alone. The line for the server holds nothing typed that is not an
+account's name: letters, digits, dots, dashes and underscores, beginning with a letter or a
+digit.
+
+The lines in `docs/RECOVERY.md` that trust Rootwell's certificate authority ask for its
+SHA-256 fingerprint, which the person has from the server. They trust a file only if its
+fingerprint is that one, whole, for that person and not for every account of the computer.
+With another, a part, a pattern or nothing typed they trust nothing and say so. No page shows
+the lines or a fingerprint to compare with before sign-in: it would come over the connection
+that is in question.
+
+Guarded by `TestTheSetupPageSaysThatThereIsAnAccount`,
+`scripts/test-rootwelld-auth.mjs` and `scripts/test-trust-lines.mjs`.
+
 ## C126 — A page fetches the engine once it is needed, and takes nothing private before (ADR 0129)
 
 Opening a page fetches no engine. The page asks for it when a person opens a file field, drags

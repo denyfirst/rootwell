@@ -147,7 +147,7 @@ const startHidden = ["safety-pill", "safety-codes", "safety-passkeys", "safety-c
   assert.ok(html.indexOf('class="account-side"') < html.indexOf('class="stack account-main"'), "the summary comes before the cards");
 }
 
-function load(mode, server, { fresh = async () => true, credentials = null, hash = "", storage = new Storage() } = {}) {
+function load(mode, server, { fresh = async () => true, credentials = null, hash = "", storage = new Storage(), account } = {}) {
   const rootwellPage = pageFor(storage);
   const replaced = [];
   const nodes = {};
@@ -159,9 +159,11 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   for (const id of forms) $(id).buttons = [new Node("button")];
   $("code-form").hidden = true;
   // As the pages start them: hidden until the script has something to show.
-  for (const id of ["phone-step", "codes-step", ...startHidden]) $(id).hidden = true;
+  for (const id of ["phone-step", "codes-step", "lost-step", ...startHidden]) $(id).hidden = true;
   const body = new Node("body");
   body.dataset.mode = mode;
+  // What the server says in the setup page once there is an account.
+  if (account) body.dataset.account = account;
   const document = {
     body,
     getElementById: $,
@@ -200,7 +202,7 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   // type puts text in a field as typing, pasting or autofill does: the value
   // changes, then the field hears "input".
   const type = (id, value, inputType = "insertText") => { $(id).value = value; return $(id).fire("input", { inputType }); };
-  return { $, requests, redirects, replaced, context, rootwellPage, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
+  return { $, body, requests, redirects, replaced, context, rootwellPage, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
 function noSecrets(page) {
@@ -431,6 +433,86 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   assert.equal(odd.$("title").textContent, "");
 }
 
+// ── Setup where there is an account: the page leads to signing in ──────────
+const serverLine = (name) => "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key" + name + "; sudo docker compose up -d rootwell";
+{
+  // The page holds both, and the style sheet shows one: which, the server says
+  // in the body's tag, so the wrong one never shows for a moment.
+  const html = read("../cmd/rootwelld/auth/setup.html");
+  const css = read("../web/workbench/rootwell.css");
+  assert.match(html, /<body data-mode="setup">/, "the server adds what it knows to this tag (gate.go, setupPage)");
+  assert.match(html, /<div class="stack once-made" id="account-step">\s*<h1>Already set up<\/h1>/);
+  assert.match(html, /<a class="btn btn-block" href="\/login">Sign in<\/a>/);
+  assert.match(html, /<div class="until-made" id="setup-step">/);
+  assert.match(html, /<p class="meta center on-replace"><a href="\/login">Sign in instead<\/a><\/p>/);
+  assert.match(html, /<div class="stack" id="lost-step" hidden>/);
+  assert.ok(html.includes('id="setup-line">' + serverLine("").replaceAll("&&", "&amp;&amp;") + "</p>"), "the first account's line has no name");
+  assert.ok(css.includes('body:not([data-account="made"]) .once-made, body[data-account="made"] .until-made, body:not([data-account="replace"]) .on-replace { display: none; }'));
+  assert.match(read("../cmd/rootwelld/auth/login.html"), /<a href="\/setup#lost">A setup link from the server<\/a>/);
+  // The page a browser meets first is the one that warned: it has the authority too.
+  for (const page of ["login", "setup"]) assert.match(read("../cmd/rootwelld/auth/" + page + ".html"), /<a href="\/rootwell-ca\.pem">/, page);
+
+  const none = () => json(200, { stage: "none" });
+  const plain = load("setup", none, { account: "made" });
+  await plain.settle();
+  assert.deepEqual(plain.requests.map((r) => [r.method, r.url]), [["GET", "/api/session"]]);
+  assert.deepEqual([plain.body.dataset.account, plain.$("setup-code").value, Boolean(plain.$("lost").open)], ["made", "", false]);
+  const signedIn = load("setup", () => json(200, { stage: "ready" }), { account: "made" });
+  await signedIn.settle();
+  await signedIn.settle();
+  assert.deepEqual(signedIn.redirects, ["/certificates"], "whoever is signed in goes on");
+
+  // The first account's link, opened again, makes no second account. A link
+  // whose name is damaged is no better: neither shows the form.
+  for (const hash of ["#code=aaaaaa-bbbbbb-cccccc-dddddd", "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=not%20a%20name", "#code=x&name=ada", "#name=ada"]) {
+    const page = load("setup", none, { account: "made", hash });
+    await page.settle();
+    assert.equal(page.body.dataset.account, "made", hash);
+    assert.deepEqual(page.replaced, ["/setup"], hash + ": the fragment is removed all the same");
+    assert.deepEqual([page.$("setup-code").value, page.$("name").value, page.$("title").textContent], ["", "", ""], hash);
+    assert.equal(page.requests.length, 1, hash + ": it asks who is signed in, as without a link");
+  }
+  // The link for this account shows the form, and asks for nothing first.
+  const linked = load("setup", () => { throw new Error("nothing is asked"); }, { account: "made", hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=ada" });
+  await linked.settle();
+  assert.equal(linked.body.dataset.account, "replace");
+  assert.deepEqual([linked.$("setup-code").value, linked.$("name").value, linked.$("title").textContent], ["aaaaaa-bbbbbb-cccccc-dddddd", "ada", "Choose a new password"]);
+  assert.equal(linked.$("setup-line").textContent, serverLine(" ada"), "a new link for this account needs its name");
+  assert.equal(linked.$("password").focused, true);
+
+  // Without a link, the server's line shows once a name is typed: with
+  // "ada; reboot" in it, it would be another line.
+  let answer = text(401, "no");
+  const lost = load("setup", (url) => (url === "/api/setup" ? answer : none()), { account: "made", hash: "#lost" });
+  await lost.settle();
+  assert.deepEqual([lost.$("lost").open, lost.$("lost-name").focused, lost.replaced], [true, true, ["/setup"]], "the sign-in page's link opens this part");
+  assert.equal(lost.$("lost-step").hidden, true);
+  for (const name of ["", " ", "ada; reboot", "ada$(id)", "-ada", "ada lovelace", "a".repeat(65), "ada&name=eve", "ада"]) {
+    await lost.type("lost-name", "ada");
+    assert.equal(lost.$("lost-step").hidden, false);
+    await lost.type("lost-name", name);
+    assert.deepEqual([lost.$("lost-step").hidden, lost.$("lost-line").textContent], [true, ""], JSON.stringify(name));
+    await lost.$("lost-code").fire("click");
+    assert.equal(lost.body.dataset.account, "made", JSON.stringify(name) + " opens no form");
+  }
+  await lost.type("lost-name", " Ada.L-1_x ");
+  assert.deepEqual([lost.$("lost-step").hidden, lost.$("lost-line").textContent], [false, serverLine(" Ada.L-1_x")]);
+  await lost.type("lost-name", "ada");
+  await lost.$("lost-code").fire("click");
+  assert.deepEqual([lost.body.dataset.account, lost.$("name").value, lost.$("title").textContent, lost.$("setup-code").focused], ["replace", "ada", "Choose a new password", true]);
+  assert.match(lost.$("setup-intro").textContent, /^The setup code replaces the password and the phone of ada\./);
+  assert.equal(lost.$("setup-code-note").textContent, "In the link, between code= and &name");
+  // A code refused under another name gives the line for that name.
+  for (const [id, value] of Object.entries({ "setup-code": "aaaaaa-bbbbbb-cccccc-dddddd", name: "grace", password: "an account password for testing", confirm: "an account password for testing" })) lost.$(id).value = value;
+  await lost.submit("setup-form");
+  assert.deepEqual([lost.$("setup-line").textContent, lost.$("setup-more").open], [serverLine(" grace"), true]);
+  noSecrets(lost);
+  // Before the first account there is none to have lost.
+  const early = load("setup", none, { hash: "#lost" });
+  await early.settle();
+  assert.equal(Boolean(early.$("lost").open), false);
+}
+
 // ── Setup: the code, then the phone, then the recovery codes ───────────────
 const notSaved = "The code was right, but Rootwell could not save it. The server's disk may be full: make room, then enter the code the phone shows now.";
 {
@@ -463,6 +545,7 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   // and opens it: no command the person cannot run as typed.
   assert.equal(page.$("status").textContent, "That setup code does not work, or it has run out. Make a new link with the line under “No link, or it ran out?”.");
   assert.equal(page.$("setup-more").open, true, "the new-link line is opened");
+  assert.equal(page.$("setup-line").textContent, "", "before the first account the line stays as the page has it, without a name");
   assert.doesNotMatch(page.$("status").textContent, /rootwelld|this name/);
   assert.equal(page.$("phone-step").hidden, true);
   noSecrets(page);

@@ -33,9 +33,10 @@ recovery code, in six boxes that sign in as the sixth digit arrives; when the
 account has a passkey and the browser can use one, it also offers **Use a
 passkey instead**. Setup takes a setup code from the
 server, a name and a password, shows a QR code for an authenticator app, and
-then the ten recovery codes, once. The sign-in page also links Rootwell's
-certificate authority, `/rootwell-ca.pem`, for a browser that warned about
-the page.
+then the ten recovery codes, once. Once there is an account, setup says so and
+leads to signing in; only a setup link for that account shows the form again
+(ADR 0130). Both pages also link Rootwell's certificate authority,
+`/rootwell-ca.pem`, for a browser that warned about the page.
 
 Every page links `/rootwell.css`, loads `/theme.js` for the colour scheme and
 `/page-key.js` for the headers of its requests, and carries no inline style
