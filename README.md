@@ -105,9 +105,9 @@ go run ./cmd/rootwelld serve "$HOME/rootwell-data" "$HOME/rootwell-key/instance.
    phone. A passkey added on the Account page can stand in for the code
    ([recovery](docs/RECOVERY.md#passkeys)).
 
-The menu has eight pages: **Certificates** (the home page), **Website
-check**, **Inspect**, **Convert**, **Request**, **Alerts**, **Account** and
-**Installation**. Inspect, Convert and Request work on files only inside the
+The menu has nine pages: **Certificates** (the home page), **Website
+check**, **Watched sites**, **Inspect**, **Convert**, **Request**, **Alerts**,
+**Account** and **Installation**. Inspect, Convert and Request work on files only inside the
 browser ([the pages](web/workbench/README.md)).
 
 The service speaks only HTTPS, with TLS 1.3, on port 4180 of this host's

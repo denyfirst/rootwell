@@ -79,6 +79,8 @@ Nothing was ever allowed that should not be.
   hold more requests open.
 - **`install.sh` edits `sshd_config`.** A mistake there can lock everyone out of the
   server. ADR 0105 has `install.sh` change no SSH settings, and that stays.
+  (Since [ADR 0126](0126-one-wrong-key-does-not-end-an-install.md) it writes one file
+  of its own after a `yes`; `sshd_config` itself it still never changes.)
 - **`install.sh` reads `authorized_keys`.** It cannot know which of the keys the
   person signed in with, so it would warn about a key that has nothing to do with
   Rootwell, or stay silent about the one that has.

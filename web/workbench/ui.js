@@ -250,7 +250,7 @@
     }
   }
   const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
-  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again. If that does not help, reload this page.";
 
   // Somebody who opens a file field, or drags a file in, needs the engine in
   // a moment: it comes while they choose. If it does not, engine() asks again.

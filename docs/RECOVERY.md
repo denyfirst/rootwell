@@ -93,7 +93,9 @@ server, and your computer does not know Rootwell's certificate authority yet.
 This step tells it. The warning ends, and from then on it means something: that
 something else answers in Rootwell's place. Do it once on each computer you use
 Rootwell from. It is for you alone, not for others who use the computer, and the
-authority is good for Rootwell's own addresses and for no website.
+authority is good for Rootwell's own addresses and for no website. If you trust the
+authorities of two servers with Rootwell, each is good for `localhost`: the browser
+then does not warn when one of them answers in the other's place.
 
 If you open Rootwell over a LAN or VPN address instead of SSH, do this before
 you sign in there: until then nothing tells you that it is your server that
@@ -115,9 +117,9 @@ Warning that can open behind the others: answer **Yes** if it names
 ```powershell
 & {
   $server = (Read-Host 'What do you type after ssh to reach the server') -replace '^\s*ssh\s' -split '\s+' -ne ''
-  $file = "$env:TEMP\rootwell-ca.pem"
+  $file = New-TemporaryFile
   ssh $server cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $file
-  if ($LASTEXITCODE -ne 0) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
+  if ($LASTEXITCODE -ne 0 -or -not (Get-Item $file).Length) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
   Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root
 }
 ```
@@ -159,7 +161,7 @@ gone.
 server? This line, there, writes it:
 
 ```sh
-cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem; sudo docker compose up -d rootwell
+cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem >/dev/null; sudo docker compose up -d rootwell
 ```
 
 ### Without SSH to the server
@@ -178,7 +180,9 @@ about, so it is checked against the fingerprint from the server:
 2. Open `https://localhost:4180/rootwell-ca.pem`, with the name or address you
    use in place of `localhost`. The browser warns that it does not know
    the certificate; this one time, that is expected. Continue, and it downloads
-   the authority. Do not sign in yet.
+   the authority. Do not sign in yet. Is there no way to continue? A browser that
+   opened Rootwell at a name such as `rootwell.lan` before gives none there: use
+   the server's address in place of the name.
 3. Paste the lines for your system below into a terminal on the computer you
    browse from. They ask for the fingerprint, look among your downloads for the
    file that has it, and trust that one alone. `STOP` means that nothing was
@@ -270,8 +274,10 @@ rootwelld serve /private/rootwell-data /private/rootwell-key/instance.key web/wo
 - The new authority signs for exactly those names, never for names below
   them: `rootwell.lan` does not let it sign for `mail.rootwell.lan`.
 - **Every change of names makes a new authority**, since an authority's names
-  are fixed. `serving-names` prints its fingerprint. Trust the new one on
-  every computer, as above, and remove the old one.
+  are fixed. `serving-names` prints its fingerprint. On every computer, remove
+  the old one first, then trust the new one, as above: both have the same name.
+  On a server set up by `install.sh`, first put the new one where the line above
+  takes it from ([container recovery](CONTAINER-RECOVERY.md#reach-rootwell-from-another-machine)).
 - `--listen` takes an IP address of this host that the names cover; repeat it
   for another. Loopback is always there; `0.0.0.0`, `::` and a multicast
   address are refused. An address not covered is not listened on, and
@@ -290,11 +296,15 @@ each computer, and no `serving-names` is needed.
 
 1. Keep the certificate in Rootwell with its key: **Certificates**, **Add
    certificate**. Or make a request on the **Request** page, and add the
-   certificate you get for it.
+   certificate you get for it. Add its issuers' certificates with it, the full
+   chain: Rootwell sends what it has, and some browsers refuse a certificate
+   that comes without them.
 2. On the **Installation** page, under **A certificate of your own**, choose it,
    and the name you will open Rootwell at. Take a name for Rootwell alone, such
    as `rootwell.example.com`: browsers use only HTTPS for it from then on, on
-   every port.
+   every port. A name given with `serving-names` keeps Rootwell's own
+   certificate and is refused here; to use it, run `serving-names` again
+   without it.
 3. Have that name lead to the server: through your DNS, or each computer's
    hosts file.
 4. Start `serve` with `--listen` and the server's address, as above. In
@@ -305,8 +315,17 @@ each computer, and no `serving-names` is needed.
 - `https://localhost:4180` keeps Rootwell's own certificate, through SSH too.
   Should yours end or be the wrong one, open Rootwell there and choose another.
 - When a newer certificate takes its place in Certificates, Rootwell shows that
-  one by itself. It reminds you before it ends, as for every certificate, if
-  alerts are set up.
+  one by itself. That is so for one that **Renew** brought, and for one that you
+  add with its key and with **Take the place of** left ticked. It reminds you
+  before it ends, as for every certificate, if alerts are set up.
+- Where the newer one does not fit, the one in use stays, with its reminders,
+  and the **Installation** page says why: it has no key here, it is not for that
+  name, or it came without its issuers' certificates.
+- Issuers' certificates cannot be added to a certificate that is kept here
+  already. Add the full chain with the next one. If you cannot wait: in
+  Certificates, download it **For nginx and Apache** and unpack the file, choose
+  **Stop using it** on the Installation page, delete it, and add it again: the
+  certificate, its key and its issuers' certificates together.
 - Where you can choose, take a certificate for this one name rather than a
   wildcard: its key stays open in Rootwell's memory while it is used.
 - **Stop using it** goes back to Rootwell's own certificate alone.
@@ -317,7 +336,9 @@ A passkey lets a device, such as the computer you sign in from or a security
 key, stand in for the phone code. The device asks for your fingerprint, your
 face or its PIN, and the passkey cannot be used on a site that only looks
 like Rootwell. It is optional. The phone stays, and it is the way back when
-a passkey is lost.
+a passkey is lost. End the browser's warning first
+([above](#trust-rootwells-certificate-authority)): on a page they warn about,
+browsers may refuse passkeys.
 
 - **Add one** on the **Account** page: type a name you will recognise, such
   as `Work laptop`, choose **Add a passkey** and follow the browser. It asks
@@ -355,7 +376,8 @@ password and the device's fingerprint, face or PIN.
 ## Lost password, or lost phone and recovery codes
 
 Make a setup code for the account, with the service stopped. Give the
-account's name; `ada` is an example:
+account's name; `ada` is an example. Any other name is refused, and the refusal
+says which name the account has:
 
 ```text
 # stop rootwelld serve first
@@ -450,7 +472,11 @@ rootwelld serve /private/rootwell-data-restored /private/rootwell-key/instance.k
   codes**, and **Move to a new phone** if you changed phones since.
 - The certificate authority and its names come back as they were too. If the
   names changed after the backup was made, trust that older authority again,
-  or run `serving-names` to make a new one.
+  or run `serving-names` to make a new one. The lines for a server set up by
+  `install.sh` ([container recovery](CONTAINER-RECOVERY.md#restore-on-a-clean-volume))
+  also put it where the line that ends the browser's warning takes it from.
+- On another server, or without the key file:
+  [Move to another server](CONTAINER-RECOVERY.md#move-to-another-server).
 - An older backup brings back certificates deleted since; Rootwell does not
   detect that.
 
@@ -510,7 +536,11 @@ with new secrets:
 2. Make a new certificate authority: run `serving-names` with the names
    Rootwell answers on now, or with none for this host only
    ([above](#reach-rootwell-from-another-machine)). Every run makes a new
-   one. Trust it on every computer and remove the old one.
+   one. On a server set up by `install.sh`, put it into the file that the line
+   for browsers takes it from
+   ([container recovery](CONTAINER-RECOVERY.md#reach-rootwell-from-another-machine)):
+   until then that line brings the old one, whose key is in the copy. Then, on
+   every computer, remove the old one and trust the new one.
 3. For each certificate whose key Rootwell kept, make a new key and
    certificate, put them on the servers that use them, and have the old
    certificate revoked by whoever issued it.

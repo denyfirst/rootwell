@@ -460,15 +460,10 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 		return err
 	}
 	defer gate.Close()
-	gate.renewOwn(os.Stdout)
-	extra, idle, err := listenAddresses(listen, serving, gate.own.Load() != nil)
+	extra, err := gate.begin(listen, serving, os.Stdout, os.Stderr)
 	if err != nil {
 		return err
 	}
-	for _, address := range idle {
-		fmt.Fprintln(os.Stderr, "Rootwell does not listen on "+address+": none of its names leads there. Choose a certificate of your own on the Installation page, or add the address with rootwelld serving-names; then start Rootwell again.")
-	}
-	gate.listening = extra
 	var current atomic.Pointer[tls.Certificate]
 	current.Store(serving.Certificate)
 	server := newServer(gate, &current, os.Stderr, time.Now)
@@ -498,18 +493,8 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 		fmt.Fprintln(os.Stdout, "No account yet: open the setup link that rootwelld init or rootwelld setup-code printed.")
 	}
 	go func() {
-		// The server certificate lasts 90 days and is replaced a month early.
 		for range time.Tick(6 * time.Hour) {
-			gate.renewOwn(os.Stdout)
-			next, changed, err := servingstore.Renew(v, time.Now())
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "the serving certificate could not be renewed; Rootwell tries again in six hours")
-				continue
-			}
-			if changed {
-				current.Store(next.Certificate)
-				fmt.Fprintln(os.Stdout, "Renewed the serving certificate until "+next.Certificate.Leaf.NotAfter.UTC().Format("2006-01-02")+".")
-			}
+			gate.renewServing(&current, os.Stdout, os.Stderr)
 		}
 	}()
 	go func() {

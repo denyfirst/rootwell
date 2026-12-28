@@ -167,6 +167,9 @@ func TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn(t *testing.T) {
 		return output.String(), err
 	}
 
+	if _, err := setupCode("ada"); err == nil || !strings.Contains(err.Error(), "there is no account yet") {
+		t.Fatalf("a name before the first account: %v", err)
+	}
 	// No account yet: a new code replaces the one init printed.
 	output, err := setupCode()
 	if err != nil {
@@ -197,14 +200,16 @@ func TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn(t *testing.T) {
 	}
 	done()
 
-	// With an account, a code needs the account's name.
-	if _, err := setupCode(); err == nil || !strings.Contains(err.Error(), "<name>") {
+	// With an account, a code needs the account's name. Who forgot it reads it in
+	// the refusal: only here, where the vault and its key are.
+	if _, err := setupCode(); err == nil || !strings.Contains(err.Error(), "with the name ada; ") || !strings.HasSuffix(err.Error(), "<key-file> ada") {
 		t.Fatalf("a first-account code with an account present: %v", err)
 	}
-	for _, name := range []string{"bob", "not a name"} {
-		if _, err := setupCode(name); err == nil {
-			t.Fatalf("a setup code for %q was made", name)
-		}
+	if _, err := setupCode("bob"); err == nil || !strings.HasSuffix(err.Error(), "account has the name ada") {
+		t.Fatalf("a setup code for a name nobody has: %v", err)
+	}
+	if _, err := setupCode("not a name"); err == nil {
+		t.Fatal("a setup code for what is no name was made")
 	}
 	output, err = setupCode("ada")
 	if err != nil {
@@ -330,6 +335,24 @@ func TestLinuxServingNamesMakeANewAuthorityForThoseNames(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), now.Fingerprint()) || !strings.Contains(output.String(), "localhost, 127.0.0.1, ::1, rootwell.lan, 192.0.2.10") {
 		t.Fatalf("serving-names said: %q", output.String())
+	}
+	// The name of the operator's certificate stays that one's.
+	if err := servingstore.SaveOwn(v, servingstore.Own{Name: "keys.example.com", Fingerprint: strings.Repeat("AB:", 31) + "AB"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	err = runOfflineCommand([]string{"serving-names", data, keyFile, "rootwell.lan", "keys.example.com"}, ceremonySecrets(t), &output)
+	if err == nil || output.Len() != 0 || !strings.Contains(err.Error(), "Stop using it on the Installation page") {
+		t.Fatalf("serving-names with the name of the operator's certificate: %v %q", err, output.String())
+	}
+	if v, err = vault.Open(data, key); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := servingstore.Load(v); err != nil || s.Fingerprint() != now.Fingerprint() {
+		t.Fatalf("a refused name changed the authority: %v", err)
 	}
 }
 

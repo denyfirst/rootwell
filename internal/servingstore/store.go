@@ -29,6 +29,8 @@ const kind = "serving"
 var (
 	// ErrRefused says a name was not accepted.
 	ErrRefused = errors.New("serving name refused")
+	// ErrOwnThere says that the operator's certificate is shown at that name.
+	ErrOwnThere = errors.New("the operator's certificate is shown at that name")
 	// ErrUnavailable hides a vault refusal or a damaged record.
 	ErrUnavailable = errors.New("the serving certificate could not be read")
 )
@@ -249,7 +251,9 @@ func Renew(v *vault.Store, now time.Time) (Serving, bool, error) {
 }
 
 // SetNames makes a new authority for these added names, with the loopback
-// names always among them. Browsers must trust the new authority again.
+// names always among them. Browsers must trust the new authority again. The name
+// of the operator's certificate is refused with ErrOwnThere: each name has one
+// certificate alone (ADR 0128).
 func SetNames(v *vault.Store, added []string, now time.Time) (Serving, error) {
 	r, err := fresh(added, now)
 	if err != nil {
@@ -258,6 +262,10 @@ func SetNames(v *vault.Store, added []string, now time.Time) (Serving, error) {
 	out, err := open(r)
 	if err != nil {
 		return Serving{}, err
+	}
+	// A choice that cannot be read is not shown either.
+	if own, chosen, err := LoadOwn(v); err == nil && chosen && slices.Contains(out.Names.DNS, own.Name) {
+		return Serving{}, ErrOwnThere
 	}
 	err = v.Update(func(t *vault.Tx) error { return write(t, v, r) })
 	return out, err

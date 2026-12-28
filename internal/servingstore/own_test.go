@@ -46,6 +46,23 @@ func TestTheChoiceOfACertificateIsKeptApartFromTheAuthority(t *testing.T) {
 	if own, ok, err := LoadOwn(v); err != nil || !ok || own != want {
 		t.Fatalf("after new names: %+v %v %v", own, ok, err)
 	}
+	// Each name has one certificate: that one is refused, however it is written,
+	// and the authority stays as it was.
+	before, err := Load(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{"rootwell.example.com"}, {"rootwell.lan", "Rootwell.Example.com."}} {
+		if _, err := SetNames(v, names, now); !errors.Is(err, ErrOwnThere) {
+			t.Fatalf("%q: %v", names, err)
+		}
+	}
+	if s, err := Load(v); err != nil || s.Fingerprint() != before.Fingerprint() {
+		t.Fatalf("a refused name changed the authority: %v", err)
+	}
+	if _, err := SetNames(v, []string{"rootwell.lan", "other.example.com"}, now); err != nil {
+		t.Fatalf("another name: %v", err)
+	}
 	if err := RemoveOwn(v); err != nil {
 		t.Fatal(err)
 	}

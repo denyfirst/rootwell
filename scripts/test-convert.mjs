@@ -178,7 +178,7 @@ function unzip(bytes) {
 // Opening the page fetches no engine. Choosing or dragging a file does, and
 // says so if it takes long; one that did not come is asked for again.
 const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
-const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again. If that does not help, reload this page.";
 assert.equal(engineCalls.count, 0, "opening the page asks for no engine");
 $("convert-file").listeners.click();
 assert.equal(engineCalls.count, 1, "the engine comes while the person chooses a file");

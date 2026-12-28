@@ -213,6 +213,27 @@ func (s *Store) Exists() (bool, error) {
 	return n > 0, err
 }
 
+// Names lists the accounts' names, for a person on the server who forgot theirs.
+// No page and no answer to a browser says them.
+func (s *Store) Names() ([]string, error) {
+	var names []string
+	err := s.v.View(func(t *vault.Tx) error {
+		ids, err := t.IDs(kindAccount)
+		if err != nil {
+			return ErrUnavailable
+		}
+		for _, id := range ids {
+			r, err := s.readAccountID(t, id)
+			if err != nil {
+				return ErrUnavailable
+			}
+			names = append(names, r.Name)
+		}
+		return nil
+	})
+	return names, err
+}
+
 // Get reads one account.
 func (s *Store) Get(name string) (Account, error) {
 	var out Account

@@ -160,6 +160,7 @@ async function fetch(url, options) {
     case "/api/certificates/key/save": {
       if (api.refuse) return reply(400, "refused", { "X-Rootwell-Refusal": api.refuse });
       assert.equal("password" in body, false, "no Rootwell password is sent");
+      if (url.endsWith("save") && api.holdSave) await api.holdSave;
       const status = Buffer.from(body.private_key, "base64").toString().includes("synthetic-mismatch") ? "mismatch" : "matched";
       if (url.endsWith("save")) { target.has_private_key = true; target.key_status = status; api.generation++; }
       return reply(200, listing([{ ...target, has_private_key: true, key_status: status }]));
@@ -549,11 +550,21 @@ await settle();
 assert.equal(saves(), savesBefore, "no key is saved after the sheet was closed");
 assert.ok(signals.length > keyFrom && signals.slice(keyFrom).every((signal) => signal.aborted), "closing the sheet stopped the key's reading");
 assert.equal(mail.has_private_key, false);
+// A file that notices when it is read.
+const watchedFile = (content, name) => {
+  const file = new File([content], name);
+  file.wasRead = false;
+  for (const way of ["arrayBuffer", "slice", "stream", "text"]) {
+    const real = file[way].bind(file);
+    file[way] = (...args) => { file.wasRead = true; return real(...args); };
+  }
+  return file;
+};
 // The engine is fetched when a key is about to be added, says so if it takes
 // long, and leaves the other sheets alone: one closed meanwhile neither reads
 // its key nor speaks, and holds back no other key's button.
 const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
-const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again. If that does not help, reload this page.";
 {
   await go(mail);
   const asked = engineCalls.count;
@@ -589,6 +600,91 @@ const notReady = "This page could not get ready. Check your connection, and that
   assert.equal($("key-save").disabled, false);
   assert.equal(signals.length, readsBefore);
   lost.over();
+}
+// Leaving the panel ends the wait, whichever way it is left: the key is neither
+// read nor sent, and nothing about it is said on what is open then.
+{
+  const checks = () => api.requests.filter((r) => r.url.startsWith("/api/certificates/key/")).length;
+  const other = api.records.find((r) => r !== mail && !r.has_private_key);
+  const begin = async () => {
+    await go(mail);
+    $("sheet-facts").children[0].children[2].listeners.click();
+    const slow = slowEngine();
+    const chosen = watchedFile("synthetic key", "mail.key");
+    $("key-file").files = [chosen];
+    $("key-password").value = "typed for this key";
+    const adding = $("key-save").listeners.click();
+    await settle();
+    waits.at(-1)();
+    assert.equal(status(), gettingReady);
+    assert.equal(chosen.wasRead, false, "a key is not read before the engine is there");
+    return { slow, chosen, adding };
+  };
+  const before = checks();
+  for (const [leave, end] of [[() => go(other), "arrive"], [() => go(other), "fail"], [() => $("sheet-download").listeners.click(), "arrive"], [() => $("sheet-download").listeners.click(), "fail"]]) {
+    const { slow, chosen, adding } = await begin();
+    await leave();
+    assert.equal(status(), "", "the wait's words go with it");
+    assert.equal($("key-panel").hidden, true);
+    assert.deepEqual([$("key-password").value, $("key-save").disabled], ["", false], "and so does the typed password");
+    slow[end]();
+    await adding;
+    slow.over();
+    assert.equal(chosen.wasRead, false);
+    assert.equal(status(), "");
+    assert.equal($("key-save").disabled, false);
+  }
+  assert.equal(checks(), before, "nothing was sent");
+  $("sheet-close").listeners.click();
+
+  // "Add the key" again starts anew, without the first wait's words.
+  const again = await begin();
+  $("sheet-facts").children[0].children[2].listeners.click();
+  assert.equal(status(), "");
+  again.slow.arrive();
+  await again.adding;
+  again.slow.over();
+  assert.deepEqual([again.chosen.wasRead, checks()], [false, before]);
+
+  // Another file chosen meanwhile takes the first one's place, and the list
+  // read again after another change stops nothing: it is the same certificate.
+  const { slow, chosen, adding } = await begin();
+  $("key-file").files = [new File(["synthetic-mismatch second"], "second.key")];
+  $("sheet-owner").value = "Mail team";
+  await $("sheet-owner-save").listeners.click();
+  await settle();
+  assert.equal(mail.owner, "Mail team");
+  slow.arrive();
+  await adding;
+  slow.over();
+  assert.equal(chosen.wasRead, false, "the first file is not read");
+  assert.equal(Buffer.from(lastRequest("/api/certificates/key/check").body.private_key, "base64").toString(), "synthetic-mismatch second");
+  assert.match(status(), /does not belong to the certificate/, "and the answer is said");
+  assert.equal(mail.has_private_key, false);
+
+  // Left while its key is being saved: it is saved, the list says so, and the
+  // other certificate's sheet does not.
+  const list = api.records;
+  await go(other);
+  $("sheet-facts").children[0].children[2].listeners.click();
+  let release;
+  api.holdSave = new Promise((resolve) => { release = resolve; });
+  $("key-file").files = [new File(["synthetic key"], "other.key")];
+  const saving = $("key-save").listeners.click();
+  await settle();
+  await go(mail);
+  release();
+  api.holdSave = null;
+  await saving;
+  await settle();
+  assert.equal(status(), "", "another certificate's sheet says nothing about it");
+  assert.match($("sheet-facts").text(), /Private key Not saved/);
+  await go(other);
+  assert.match($("sheet-facts").text(), /Private key Saved/);
+  // The rest of this test counts on a certificate without a key.
+  Object.assign(list.find((r) => r === other), { has_private_key: false, key_status: "not-added" });
+  await go(mail);
+  $("sheet-facts").children[0].children[2].listeners.click();
 }
 $("key-file").files = [new File(["synthetic key"], "mail.key")];
 await $("key-save").listeners.click();
@@ -688,8 +784,9 @@ assert.equal(rows().length, 3);
   $("add-start").listeners.click();
   assert.equal(engineCalls.count, asked + 1, "the engine comes while the person chooses the files");
   const slow = slowEngine();
-  const choose = async () => { $("add-file").files = [new File([bytesOf("leaf")], "cert.pem")]; $("add-file").listeners.change(); await settle(); };
-  await choose();
+  const choose = async (file = new File([bytesOf("leaf")], "cert.pem")) => { $("add-file").files = [file]; $("add-file").listeners.change(); await settle(); };
+  const early = watchedFile(bytesOf("combined"), "all.pem");
+  await choose(early);
   assert.equal($("add-status").text(), "");
   waits.at(-1)();
   assert.equal($("add-status").text(), gettingReady);
@@ -701,6 +798,7 @@ assert.equal(rows().length, 3);
   assert.equal($("add-status").text(), "", "a wait that was left says nothing");
   slow.fail();
   await settle();
+  assert.equal(early.wasRead, false, "nothing is read before the engine is there");
   assert.equal($("add-status").text(), "");
   await choose();
   assert.equal($("add-status").text(), notReady);

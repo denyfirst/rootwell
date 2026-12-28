@@ -18,6 +18,9 @@ for (const [name, source] of Object.entries(scripts)) {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|sendBeacon|eval\(|new Function/, name);
 }
 
+// What is hidden stays hidden whatever else its class says.
+assert.match(read("../web/workbench/rootwell.css"), /\n\[hidden\] \{ display: none !important; \}\n/);
+
 const secrets = /an account password for testing|aaaaaa-bbbbbb|123456|abcd-efgh/;
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const empty = (status) => new Response(null, { status });
@@ -296,7 +299,7 @@ for (const [left, says, tone, next] of [
   [9, "9 recovery codes are left.", "notice info", /Each one works once\. Make new codes before they run out\. .*Move to a new phone/],
   [2, "2 recovery codes are left.", "notice weak", /Each one works once/],
   [1, "1 recovery code is left.", "notice weak", /Each one works once/],
-  [0, "No recovery code is left.", "notice bad", /^Make new codes now\. .*needs a setup code from the server\.$/],
+  [0, "No recovery code is left.", "notice bad", /^Make new codes now\. .*needs a setup link from the server\.$/],
 ]) {
   const page = load("login", (url, method) => {
     if (url === "/api/session" && method === "GET") return json(200, { stage: "code" });
@@ -574,7 +577,8 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   const page = load("setup", (url) => {
     if (url === "/api/session") return json(200, { stage: "none" });
     if (url === "/api/setup") return setupAnswer;
-    if (url === "/api/setup/confirm") return confirmAnswer;
+    if (url === "/api/setup/confirm") { assert.equal(page.$("phone-code").value, "", "the code leaves its field before it is sent"); return confirmAnswer; }
+    if (url === "/setup") return text(200, '<body data-mode="setup">');
     throw new Error("unexpected " + url);
   });
   await page.settle();
@@ -601,7 +605,7 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.match(page.$("status").textContent, /differ/);
   fill();
   await page.submit("setup-form");
-  assert.deepEqual(page.requests.at(-1).body, { code: "aaaaaa-bbbbbb-cccccc-dddddd", name: "ada", password: "an account password for testing" });
+  assert.deepEqual(page.requests.find((r) => r.url === "/api/setup").body, { code: "aaaaaa-bbbbbb-cccccc-dddddd", name: "ada", password: "an account password for testing" });
   // A refused code points at the line that makes a new link, on this page,
   // and opens it: no command the person cannot run as typed.
   assert.equal(page.$("status").textContent, "That setup code does not work, or it has run out. Make a new link with the line under “No link, or it ran out?”.");
@@ -631,7 +635,7 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.match(qr.children[0].attributes.d, /^(M\d+ \d+h\d+v1h-\d+z)+$/);
   page.$("phone-code").value = "12345";
   await page.submit("phone-form");
-  assert.equal(page.requests.length, 2, "a code that is not six digits is not sent");
+  assert.deepEqual(page.requests.map((r) => r.url), ["/api/setup", "/setup", "/api/setup"], "a code that is not six digits is not sent");
   assert.equal(page.$("phone-code").value, "12345", "the digits stay to be finished");
   page.$("phone-code").value = "123456";
   await page.submit("phone-form");
@@ -652,13 +656,17 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   await page.type("phone-code", "12345");
   assert.deepEqual([going, page.requests.length], [null, before], "five digits stay");
   await page.type("phone-code", "123456");
+  // Return pressed on top of it sends nothing more.
+  await page.submit("phone-form");
   await going;
+  assert.equal(page.$("status").textContent, "", "nor does it say anything");
   assert.deepEqual([page.requests.length, page.requests.at(-1).url, page.requests.at(-1).body], [before + 1, "/api/setup/confirm", { code: "123456" }], "the sixth digit confirms the phone");
   assert.equal(page.$("phone-step").hidden, true);
   assert.equal(page.$("codes-step").hidden, false);
   assert.deepEqual(page.$("codes").children.map((li) => li.textContent), codes);
   await page.$("codes-copy").onclick();
   assert.match(page.context.copied, /^Rootwell recovery codes for ada\n/);
+  assert.deepEqual(page.context.copied.split("\n").filter((line) => /^[a-z2-7]{4}(-[a-z2-7]{4}){3}$/.test(line)), codes, "every code is copied");
   // Leaving forgets the phone key, its QR code and the recovery codes.
   page.pageHandlers.pagehide();
   assert.equal(page.$("phone-key").textContent, "", "the phone key is forgotten on leaving");
@@ -675,6 +683,7 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   const page = load("setup", (url) => {
     if (url === "/api/setup") return page.$("password").value === "first try for the reset" ? text(401, "no") : json(200, { name: "ada", key, qr: rows });
     if (url === "/api/setup/confirm") return confirmAnswer;
+    if (url === "/setup") return text(200, '<body data-mode="setup">');
     throw new Error("unexpected " + url);
   }, { hash: "#code=aaaaaa-bbbbbb-cccccc-dddddd&name=ada" });
   page.$("password").value = page.$("confirm").value = "first try for the reset";
@@ -691,6 +700,107 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.equal(page.$("status").textContent, "That setup code no longer works. Make a new link with the line under “No link, or it ran out?”.");
   assert.equal(page.$("setup-more").open, true);
   assert.equal(page.$("setup-step").hidden, false);
+}
+{
+  // Leaving empties what was typed, and a page the browser brings back from its
+  // cache asks the server again.
+  const page = load("setup", () => json(200, { stage: "none" }));
+  const typed = ["setup-code", "password", "confirm", "phone-code"];
+  for (const id of typed) page.$(id).value = "typed";
+  page.pageHandlers.pagehide();
+  assert.deepEqual(typed.map((id) => page.$(id).value), ["", "", "", ""]);
+  page.pageHandlers.pageshow({ persisted: false });
+  assert.deepEqual(page.redirects, []);
+  page.pageHandlers.pageshow({ persisted: true });
+  assert.deepEqual(page.redirects, ["reload"]);
+}
+{
+  // An account that came to be meanwhile, here or in another browser: the page
+  // loads again and leads to signing in, where the line it would show is one the
+  // server refuses. Whether there is one, only the server knows.
+  const link = "#code=aaaaaa-bbbbbb-cccccc-dddddd";
+  const begin = async (hash = link, account) => {
+    const state = { made: false, setup: json(200, { name: "ada", key, qr: rows }), confirm: () => { throw new Error("no answer"); } };
+    const page = load("setup", (url) => {
+      if (url === "/api/setup") return state.setup;
+      if (url === "/api/setup/confirm") return state.confirm();
+      if (url === "/setup") return text(200, state.made ? '<body data-mode="setup" data-account="made">' : '<body data-mode="setup">');
+      return json(200, { stage: "none" });
+    }, { hash, account });
+    const start = async () => {
+      page.$("name").value = "ada";
+      page.$("password").value = page.$("confirm").value = "an account password for testing";
+      await page.submit("setup-form");
+    };
+    const confirm = async () => { page.$("phone-code").value = "123456"; await page.submit("phone-form"); };
+    page.$("password").focused = false;
+    return { page, state, start, confirm };
+  };
+  {
+    const { page, state, start } = await begin();
+    state.setup = text(401, "no");
+    state.made = true;
+    await start();
+    assert.deepEqual([page.redirects, page.$("status").textContent, Boolean(page.$("setup-more").open)], [["reload"], "", false]);
+  }
+  {
+    // A form on its way goes once, however often it is sent.
+    const { page, state, start } = await begin();
+    let release;
+    state.setup = new Promise((resolve) => { release = resolve; });
+    const twice = [start(), page.submit("setup-form")];
+    release(json(200, { name: "ada", key, qr: rows }));
+    await Promise.all(twice);
+    assert.deepEqual([page.requests.map((r) => r.url), page.$("phone-step").hidden], [["/api/setup"], false]);
+  }
+  {
+    // The last step made the account and its answer was lost on the way.
+    const { page, state, start, confirm } = await begin();
+    await start();
+    await confirm();
+    assert.match(page.$("status").textContent, /did not go through/);
+    assert.deepEqual(page.redirects, []);
+    state.made = true;
+    state.confirm = () => text(401, "Start the setup again.");
+    await confirm();
+    assert.deepEqual(page.redirects, ["/login#done=account"], "signing in says that the recovery codes were not shown");
+  }
+  {
+    // The answer was lost and nothing was made: the setup begins again, with the
+    // code it was begun with, which still works.
+    const { page, state, start, confirm } = await begin();
+    await start();
+    await confirm();
+    state.confirm = () => text(401, "Too many wrong codes. Start the setup again.");
+    await confirm();
+    assert.deepEqual([page.redirects, page.$("setup-step").hidden, page.$("phone-step").hidden], [[], false, true]);
+    assert.equal(page.$("status").textContent, "Too many wrong codes, or the time ran out. Choose the password again.");
+    assert.deepEqual([page.$("setup-code").value, page.$("setup-code-note").textContent, page.$("password").value, page.$("password").focused], ["aaaaaa-bbbbbb-cccccc-dddddd", "Filled in from your link", "", true]);
+    // Five wrong codes alone ask nothing about an account.
+    const plain = await begin();
+    await plain.start();
+    plain.state.confirm = () => text(401, "Too many wrong codes. Start the setup again.");
+    await plain.confirm();
+    assert.deepEqual(plain.page.requests.map((r) => r.url), ["/api/setup", "/api/setup/confirm"]);
+    assert.equal(plain.page.$("password").focused, true);
+    // A code that was spent leaves its field empty, and nothing says it came
+    // from the link.
+    const spent = await begin();
+    await spent.start();
+    spent.state.confirm = () => text(409, "spent");
+    await spent.confirm();
+    assert.deepEqual([spent.page.$("setup-code").value, spent.page.$("setup-code-note").textContent, spent.page.$("setup-code").focused], ["", "", true]);
+    assert.match(spent.page.$("status").textContent, /^That setup code no longer works\./);
+  }
+  {
+    // With an account from the start the page knows it, and asks nothing.
+    const { page, state, start } = await begin(link + "&name=ada", "made");
+    state.setup = text(401, "no");
+    state.made = true;
+    await start();
+    assert.deepEqual([page.redirects, page.requests.map((r) => r.url)], [[], ["/api/setup"]]);
+    assert.equal(page.$("setup-line").textContent, serverLine(" ada"));
+  }
 }
 {
   // The account was saved, but this browser's session is gone: sign in.
@@ -763,8 +873,14 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.equal(page.$("codes-left").textContent, "10 are left.");
   await page.$("phone-start").fire("click");
   assert.equal(page.$("phone-step").hidden, false);
-  page.$("phone-code").value = "123456";
-  await page.submit("phone-form");
+  // The sixth digit sends the new phone's first code too.
+  let going = null;
+  page.$("phone-code").form = { requestSubmit: () => { going = page.submit("phone-form"); } };
+  await page.type("phone-code", "12345");
+  assert.equal(going, null);
+  await page.type("phone-code", "123456");
+  assert.notEqual(going, null, "the sixth digit sends the new phone's code");
+  await going;
   assert.match(page.$("status").textContent, /new phone/);
   page.$("password").value = "an account password for testing";
   page.$("next").value = page.$("confirm").value = "a different long test password";
@@ -1245,6 +1361,7 @@ const buffer = (...b) => new Uint8Array(b).buffer;
   for (const [answer, says] of [
     [refused(400, "own-name"), "Enter a DNS name, such as rootwell.example.com."],
     [refused(409, "own-not-covered"), "This certificate is not for that name."],
+    [refused(409, "own-covered"), "At this name Rootwell shows its own certificate already. Choose another name, or run serving-names on the server again without this one."],
     [refused(409, "own-not-usable"), "Browsers would not take this certificate from a website. Choose another."],
     [refused(409, "own-here"), "You are at this name now. Open Rootwell at https://localhost:4180 to change it."],
     [text(404, "gone"), "That certificate is not kept here any more. Reload this page."],
@@ -1272,8 +1389,23 @@ const buffer = (...b) => new Uint8Array(b).buffer;
       ["own-used", pill, "pill pill-bad", false, true, true]);
     assert.match(bad.$("own-notice").textContent, notice);
     await bad.$("own-change").fire("click");
-    assert.equal(shown(bad), "own-none");
+    assert.equal(shown(bad), "own-used,own-none", "with nothing else to choose, Stop using it stays");
   }
+
+  // Where a newer one took its place and does not fit, the page says why, and no
+  // longer that such a one is shown by itself. Every word the server has for it
+  // is known here, and no other says anything.
+  const words = [...read("../cmd/rootwelld/own_certificate.go").match(/\/\/ shown: ([^]*?)\.\n/)[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(words, ["key", "name", "kind", "dates", "issuers", "unreadable"]);
+  for (const newer of [...words, undefined, "", "constructor", "other"]) {
+    const page = await open({ own: { ...used, newer }, own_choices: choices });
+    const known = words.includes(newer);
+    assert.deepEqual([page.$("own-newer").hidden, page.$("own-next").hidden, page.$("own-alone").hidden], [!known, known, true], String(newer));
+    if (known) assert.match(page.$("own-newer").textContent, /^The newer certificate that took its place in Certificates is not shown here: \S.+\.$/);
+    else assert.equal(page.$("own-newer").textContent, "");
+  }
+  assert.equal((await open({ own: { ...used, alone: true }, own_choices: choices })).$("own-alone").hidden, false, "one without its issuers says so");
+  assert.equal((await open({ own: { ...used, state: "ended", alone: true }, own_choices: choices })).$("own-alone").hidden, true);
 
   // Listening beyond this server, there is nothing to say about it.
   answers = [refused(409, "own-here"), json(200, { ...facts, own: null, own_choices: choices })];

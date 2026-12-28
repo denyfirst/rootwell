@@ -16,11 +16,13 @@ nothing, and runs only with the service stopped. `install.sh` never asks whoever
 Rootwell's port for it. It puts it into `/etc/rootwell/rootwell-ca.pem`, root's and readable
 by every account, only as one whole certificate, at every install, upgrade and way back.
 Otherwise it leaves no file, not the one from before either, and prints no line that takes it.
+`serving-names` and `restore` change the authority, and the guide writes the file anew in its
+next line (ADR 0132).
 
 The lines that end the browser's warning, those `install.sh` prints and those of
 `docs/RECOVERY.md` for people with SSH, trust what SSH brought at that moment and for that
 person alone. When SSH fails, at once or half way, they trust nothing, and not what lay there
-from before. No page of Rootwell tells anybody to go past the warning.
+from before: each time they use a file of their own. No page of Rootwell tells anybody to go past the warning.
 
 Colours never reach a file, a pipe or a log, and mark nothing that the words do not say.
 
@@ -57,9 +59,11 @@ the page gets that one engine. One that did not come is fetched anew at the next
 engine is held to C16's rule for a page's copy: one that offers a function only a worker may
 hold is refused, at every try.
 
-Until the engine is there no key file is read and no password leaves its field. Files chosen
-meanwhile take the first ones' place, which are not read. A panel or page that was left while
-it waited reads nothing, saves nothing and says nothing afterwards.
+Until the engine is there no key file is read and no password leaves its field. What counts is
+what the page shows then: files chosen meanwhile take the first ones' place, which are not
+read, and Request takes the names, the key file and the kind of key of that moment (ADR 0132).
+A panel or page that was left while it waited reads nothing, saves nothing and says nothing
+afterwards, except that Inspect says its files were not opened.
 
 Guarded by `scripts/test-engine-loader.mjs`, `scripts/test-certificates.mjs`,
 `scripts/test-convert.mjs`, `scripts/test-inspect.mjs` and
@@ -70,7 +74,9 @@ Guarded by `scripts/test-engine-loader.mjs`, `scripts/test-certificates.mjs`,
 Rootwell's own pages may be shown with a certificate kept in it, at one DNS name that it
 covers. Only a client that asks for exactly that name gets it. Every other, `localhost`, the
 addresses and a client that names nobody included, gets the certificate of Rootwell's
-authority (C112), whatever became of the chosen one: ended, deleted or unreadable.
+authority (C112), whatever became of the chosen one: ended, deleted or unreadable. A name that
+`serving-names` gave Rootwell is refused here, and `serving-names` refuses this one: each name
+has one certificate alone (ADR 0132).
 
 Choosing one and going back need a signed-in session, the page's own request and a fresh code
 (C111), since Rootwell answers to one more name from then on: that name with `:4180`, in
@@ -81,9 +87,12 @@ name it would take away.
 The server checks the certificate, never the page alone: it has its matching key, covers the
 name, is valid now, is not an authority's, may identify a server, and has an RSA, P-256 or
 P-384 key. A newer one that takes its place in Certificates is held to the same before it is
-shown. What is kept is a name and a fingerprint, in a sealed record of its own; what cannot be
+shown. While the one in use is valid, one saved without its issuers' certificates does not
+follow one that has them, and where the newest cannot be opened, the one before it stays. The
+page says why, and the one in use is reminded of like any other. What is kept is a name and a fingerprint, in a sealed record of its own; what cannot be
 opened is not kept. No answer holds the key. The key of the certificate in use stays open in
-the server's memory while it is used, unlike every other, which is lent for one task.
+the server's memory while it is used, and after that until the memory is used again, unlike
+every other, which is lent for one task.
 
 The certificate in use cannot be deleted. The server sends it with its issuers, without the
 root.
@@ -92,6 +101,11 @@ Guarded by `TestLinuxACertificateOfTheOperatorsIsShownAtItsNameAlone`,
 `TestLinuxACertificateThatDoesNotFitIsNotChosen`,
 `TestLinuxANewerCertificateTakesTheShownOnesPlaceByItself`,
 `TestLinuxAnEndedMissingOrUnreadableChoiceShutsNobodyOut`,
+`TestLinuxARenewalWithoutItsIssuersWaits`,
+`TestLinuxADamagedNewerCertificateLeavesTheOneBefore`,
+`TestLinuxTheStartAndTheRegularLookFindTheOwnCertificate`,
+`TestLinuxANameOfRootwellsKeepsItsOwnCertificate`,
+`TestLinuxTheNewestThatFitsIsShown`,
 `TestANameOfTheOperatorsIsADNSNameBrowsersCanOpen`,
 `TestOnlyACertificateBrowsersTakeFromAWebsiteIsShown` and
 `TestTheChoiceOfACertificateIsKeptApartFromTheAuthority`.
@@ -104,8 +118,8 @@ they are the same still (`no-cache`), by the SHA-256 of what they hold. A file t
 session needs it for that answer too. Every page and every answer of the API is `no-store`:
 after a sign-out, nothing of the person's comes back from the browser's store.
 
-Only these files are sent compressed. None holds a secret or anything that came with a
-request, so the size of an answer tells nothing. The engine and a backup, which go only to
+Only these files and the pages themselves are sent compressed. None holds a secret, anything
+of a person's or anything that came with a request, so the size of an answer tells nothing. The engine and a backup, which go only to
 somebody signed in, have five minutes to arrive; every other answer has seconds.
 
 Guarded by `TestABrowserKeepsThePagesFilesThoughAnImageRecordsNoTimes`,
@@ -500,10 +514,11 @@ they hold for connections from this address to this address and port, which is w
 SSH was asked about, and change nothing for any other. Where a block goes by a
 routing domain, by a name that SSH looks up, or in words `install.sh` does not know,
 there are none (ADR 0125). It changes SSH only
-after the person types `yes` on a terminal, with those lines in a new file of its own,
-which it shows first. It never writes over a file. `sshd -t` checks it before SSH is
-told to read it, and where SSH does not take it, the file goes again. On any other
-answer and without a terminal, the lines are printed and nothing changes (ADR 0126).
+after the person types `yes` or `y` on a terminal, with those lines in a new file of its
+own, which it shows first. It never writes over a file. `sshd -t` checks it before SSH is
+told to read it, and where SSH does not take it or the run is interrupted, the file goes
+again. After `no`, without an answer and without a terminal, the lines are printed and
+nothing changes; anything else is asked about again (ADR 0126, ADR 0132).
 Where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes
@@ -936,8 +951,8 @@ listens on port 4180 of `127.0.0.1` and `[::1]` (C33), and on each
 loopback, unspecified (`0.0.0.0`, `::`) or multicast address, or a name,
 refuses the start. Rootwell listens there only if its certificate covers the
 address, or if it shows a certificate of the operator's (C125), whose name may
-lead to it; otherwise it says that it does not, and starts without it. It
-never listens on every address.
+lead to it; otherwise it says that it does not, and starts without it. That is
+decided at each start. It never listens on every address.
 
 The covered names are `localhost`, `127.0.0.1` and `::1`, always, and the
 names added with `rootwelld serving-names`: IP addresses, or DNS names of at
