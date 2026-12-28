@@ -421,6 +421,7 @@ jobs:
           node --check scripts/test-session.mjs
           node --check scripts/test-rootwelld-auth.mjs
           node --check scripts/test-browser-wasm.mjs
+          node --check scripts/test-engine-loader.mjs
           node --check scripts/test-browser-pfx.mjs
           node --check scripts/test-browser-csr.mjs
           node --check scripts/test-workbench-private-worker.mjs
@@ -442,6 +443,7 @@ jobs:
           wasm="${RUNNER_TEMP}/rootwell.wasm"
           runtime="$(go env GOROOT)/lib/wasm/wasm_exec.js"
           node scripts/test-browser-wasm.mjs "${wasm}" "${runtime}"
+          node scripts/test-engine-loader.mjs "${wasm}" "${runtime}"
           node scripts/test-browser-pfx.mjs "${wasm}" "${runtime}"
           node scripts/test-browser-csr.mjs "${wasm}" "${runtime}"
           node scripts/test-workbench-private-worker.mjs

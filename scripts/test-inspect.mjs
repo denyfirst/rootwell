@@ -56,8 +56,17 @@ const bytesOf = (name) => Uint8Array.from(Buffer.from(fixture[name], "base64"));
 const copy = (bytes) => bytes.slice();
 const matches = [];
 const requests = [];
+const engineCalls = { count: 0, answer: () => Promise.resolve(engine) };
+const slowEngine = () => {
+  const slow = {};
+  const coming = new Promise((resolve, reject) => { slow.arrive = () => resolve(engine); slow.fail = () => reject(new Error("no engine")); });
+  engineCalls.answer = () => coming;
+  slow.over = () => { engineCalls.answer = () => Promise.resolve(engine); };
+  return slow;
+};
 const win = {
-  rootwellWorkbenchReady: Promise.resolve(engine),
+  // The engine as wasm-loader.js hands it out: asked for, never just there.
+  rootwellEngine: () => { engineCalls.count++; return engineCalls.answer(); },
   // The file worker client, as direct engine calls on copies, the way the
   // worker receives them. Every read must be cancellable.
   rootwellFileWorker: {
@@ -112,7 +121,9 @@ const $ = (id) => (ids[id] ??= new Node(inputs.has(id) ? "input" : "div"));
 const docListeners = {};
 const document = { getElementById: $, createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag),
   body: new Node("body"), hidden: false, addEventListener(name, fn) { docListeners[name] = fn; } };
-const load = (src, filename) => vm.runInThisContext("(function (globalThis, document) {" + src + "\n})", { filename })(win, document);
+const load = (src, filename) => vm.runInThisContext("(function (globalThis, document, setTimeout, clearTimeout) {" + src + "\n})", { filename })(win, document,
+  (fn, ms) => { if (ms !== 300) return setTimeout(fn, ms); waits.push(fn); return 0; }, clearTimeout);
+const waits = [];
 load(uiSource, "ui.js");
 load(source, "inspect.js");
 
@@ -137,6 +148,50 @@ const checkKey = async (key, password = "") => {
   return $("key-status");
 };
 const shown = () => $("inspect-result").hidden === false && $("key-card").hidden === false;
+
+// Opening the page fetches no engine: choosing a file does, and says so if it
+// takes long; one that did not come is asked for again.
+const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+assert.equal(engineCalls.count, 0, "opening the page asks for no engine");
+$("inspect-file").listeners.click();
+assert.equal(engineCalls.count, 1, "the engine comes while the person chooses a file");
+{
+  const slow = slowEngine();
+  await drop(file("shop.test.crt", "leaf"));
+  assert.equal($("inspect-wait").text(), "", "an engine that is there at once shows no wait");
+  waits.at(-1)();
+  assert.equal($("inspect-wait").text(), gettingReady);
+  // Too many files end a wait that was for others.
+  await drop(...Array.from({ length: 12 }, () => file("shop.test.crt", "leaf")));
+  assert.match($("inspect-error").textContent, /^Choose up to /);
+  assert.equal($("inspect-wait").text(), "");
+  await drop(file("shop.test.pem", "leaf"));
+  waits.at(-2)();
+  assert.equal($("inspect-wait").text(), "", "a wait that was left says nothing");
+  waits.at(-1)();
+  assert.equal($("inspect-wait").text(), gettingReady);
+  slow.fail();
+  await settle();
+  assert.equal($("inspect-wait").text(), "");
+  assert.equal($("inspect-error").textContent, notReady);
+  assert.equal($("inspect-error").hidden, false);
+  slow.over();
+  await drop(file("shop.test.crt", "leaf"));
+  assert.equal($("inspect-chip-name").textContent, "shop.test.crt", "the next try opens it");
+  assert.equal($("inspect-error").hidden, true);
+  again();
+  // One that fails after others were opened says nothing over them.
+  const lost = slowEngine();
+  await drop(file("shop.test.pem", "leaf"));
+  lost.over();
+  await drop(file("shop.test.crt", "leaf"));
+  lost.fail();
+  await settle();
+  assert.equal($("inspect-chip-name").textContent, "shop.test.crt");
+  assert.equal($("inspect-error").hidden, true, "a failure that was left says nothing");
+  again();
+}
 
 // A chain dropped as three files, root first: the website certificate leads,
 // and the chain is complete with all three links.
@@ -413,7 +468,9 @@ assert.equal($("inspect-result").hidden, true);
   const drop = html.indexOf('class="drop"');
   const intro = html.indexOf('<section class="intro" id="inspect-intro" aria-labelledby="inspect-intro-title">');
   assert.ok(drop > 0 && intro > drop, "the tiles follow the drop zone");
-  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*$/, "nothing between the drop zone and the tiles");
+  // What went wrong stands right under the drop zone, above the tiles: below
+  // them it would be out of sight.
+  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*<p class="notice bad" id="inspect-error" role="alert" hidden><\/p>\s*$/, "only the error between the drop zone and the tiles");
   assert.match(html, /<h2 class="intro-title" id="inspect-intro-title">What Inspect shows<\/h2>/);
   assert.deepEqual([...html.matchAll(/<div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">[^]*?<\/svg><\/span><div><strong>([^<]+)<\/strong><small>[^<]+<\/small><\/div><\/div>/g)].map((m) => m[1]), ["Names and dates","Issuer and chain","Key and fingerprint","A key that matches"]);
 }

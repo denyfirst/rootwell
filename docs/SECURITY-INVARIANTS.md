@@ -8,6 +8,22 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C126 — A page fetches the engine once it is needed, and takes nothing private before (ADR 0129)
+
+Opening a page fetches no engine. The page asks for it when a person opens a file field, drags
+a file in, opens Add or "Add the key", or chooses their own key on Request, and everybody on
+the page gets that one engine. One that did not come is fetched anew at the next try. Every
+engine is held to C16's rule for a page's copy: one that offers a function only a worker may
+hold is refused, at every try.
+
+Until the engine is there no key file is read and no password leaves its field. Files chosen
+meanwhile take the first ones' place, which are not read. A panel or page that was left while
+it waited reads nothing, saves nothing and says nothing afterwards.
+
+Guarded by `scripts/test-engine-loader.mjs`, `scripts/test-certificates.mjs`,
+`scripts/test-convert.mjs`, `scripts/test-inspect.mjs` and
+`scripts/test-request.mjs`.
+
 ## C125 — A certificate of the operator's is shown at its one name, and never shuts anybody out (ADR 0128)
 
 Rootwell's own pages may be shown with a certificate kept in it, at one DNS name that it

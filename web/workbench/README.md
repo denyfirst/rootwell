@@ -93,8 +93,10 @@ The hidden Renewals page and its older stylesheet were removed on
   the person, and returns the answer as the fields the server reads. It
   asks for no attestation and keeps nothing. Sign-in, Certificates, Account
   and Installation load it.
-- `wasm-loader.js` — fetches `rootwell.wasm` from this server, without
-  credentials or redirects, and hands the engine to the page.
+- `wasm-loader.js` — offers `rootwellEngine()`, which fetches `rootwell.wasm`
+  from this server at its first call, with the session and without redirects,
+  and hands the engine to the page. Opening a page fetches nothing
+  (ADR 0129).
 - `private-worker-client.js` and `private-key-worker.js`,
   `pfx-worker-client.js` and `pfx-worker.js`, `csr-worker-client.js` and
   `csr-worker.js`, `file-worker-client.js` and `file-worker.js` — one-shot
@@ -189,6 +191,7 @@ sample file ships with the pages.
 ```sh
 wasm=path/to/rootwell.wasm
 runtime="$(go env GOROOT)/lib/wasm/wasm_exec.js"
+node scripts/test-engine-loader.mjs "$wasm" "$runtime"
 node scripts/test-certificates.mjs "$wasm" "$runtime"
 node scripts/test-inspect.mjs "$wasm" "$runtime"
 node scripts/test-convert.mjs "$wasm" "$runtime"

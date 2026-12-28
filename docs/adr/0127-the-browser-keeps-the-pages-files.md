@@ -65,7 +65,9 @@ was tried with this server: after a click through the warning it asked for the 2
 anew on every page, and with the certificate trusted it got 304. Chromium holds nothing on
 disk that came over a connection it could not check, so that what somebody else put there
 once does not stay. That is right, and it is left as it is. Every page then takes what the
-first one does. The guide says so where it has people trust the authority.
+first one does. The guide says so where it has people trust the authority. (Since
+[ADR 0129](0129-the-engine-comes-when-it-is-needed.md) a page takes the engine only once it is
+needed.)
 
 ## Alternatives rejected
 

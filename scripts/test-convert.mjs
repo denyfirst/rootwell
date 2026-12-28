@@ -56,8 +56,17 @@ const certificates = (bytes) => JSON.parse(engine.explore(bytes)).result.certifi
 // The worker clients, as direct engine calls on copies, the way the workers
 // receive them.
 const copy = (bytes) => bytes.slice();
+const engineCalls = { count: 0, answer: () => Promise.resolve(engine) };
+const slowEngine = () => {
+  const slow = {};
+  const coming = new Promise((resolve, reject) => { slow.arrive = () => resolve(engine); slow.fail = () => reject(new Error("no engine")); });
+  engineCalls.answer = () => coming;
+  slow.over = () => { engineCalls.answer = () => Promise.resolve(engine); };
+  return slow;
+};
 const win = {
-  rootwellWorkbenchReady: Promise.resolve(engine),
+  // The engine as wasm-loader.js hands it out: asked for, never just there.
+  rootwellEngine: () => { engineCalls.count++; return engineCalls.answer(); },
   // The file worker client, as direct engine calls on copies, the way the
   // worker receives them. Every read must be cancellable.
   rootwellFileWorker: {
@@ -117,11 +126,12 @@ const downloads = [];
 let lastBlob = null;
 const URL_ = { createObjectURL(blob) { lastBlob = blob; return "blob:test"; }, revokeObjectURL() {} };
 const timers = [];
-const fakeSetTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+const fakeSetTimeout = (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; };
+const fakeClearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; };
 const clipboard = [];
 const navigator_ = { clipboard: { writeText: async (value) => { clipboard.push(value); } } };
 const load = (src, filename) => vm.runInThisContext("(function (globalThis, document, setTimeout, clearTimeout, navigator, URL) {" + src + "\n})", { filename })(
-  win, document, fakeSetTimeout, () => {}, navigator_, URL_);
+  win, document, fakeSetTimeout, fakeClearTimeout, navigator_, URL_);
 load(uiSource, "ui.js");
 load(source, "convert.js");
 
@@ -163,6 +173,75 @@ function unzip(bytes) {
     at += 46 + nameLength;
   }
   return files;
+}
+
+// Opening the page fetches no engine. Choosing or dragging a file does, and
+// says so if it takes long; one that did not come is asked for again.
+const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+assert.equal(engineCalls.count, 0, "opening the page asks for no engine");
+$("convert-file").listeners.click();
+assert.equal(engineCalls.count, 1, "the engine comes while the person chooses a file");
+$("convert-drop").listeners.dragenter();
+assert.equal(engineCalls.count, 2, "or while they drag one in");
+{
+  const slow = slowEngine();
+  const first = file("shop.test.pfx", "pfx");
+  let read = false;
+  for (const name of ["arrayBuffer", "slice", "stream", "text"]) first[name] = () => { read = true; throw new Error("read"); };
+  await drop(first);
+  const waiting = timers.at(-1);
+  assert.equal(waiting.ms, 300);
+  assert.equal($("convert-wait").text(), "", "an engine that is there at once shows no wait");
+  waiting.fn();
+  assert.equal($("convert-wait").text(), gettingReady);
+  // Other files chosen meanwhile take the first ones' place.
+  await drop(file("shop.test.crt", "leaf"));
+  slow.arrive();
+  await settle();
+  assert.equal($("convert-wait").text(), "", "the wait is over");
+  assert.ok(waiting.cleared, "and is not shown afterwards");
+  assert.equal($("convert-chip-name").textContent, "shop.test");
+  assert.match($("convert-chip-info").textContent, /^shop\.test\.crt/, "the files chosen last are opened");
+  assert.equal($("convert-unlock").hidden, true, "the PFX chosen before them is not");
+  assert.equal(read, false, "nor even read");
+  again();
+}
+{
+  // Too many files end a wait that was for others.
+  const slow = slowEngine();
+  await drop(file("shop.test.pfx", "pfx"));
+  timers.at(-1).fn();
+  await drop(...Array.from({ length: 12 }, () => file("shop.test.crt", "leaf")));
+  assert.match($("convert-error").textContent, /^Choose up to /);
+  assert.equal($("convert-wait").text(), "");
+  slow.arrive();
+  await settle();
+  assert.match($("convert-error").textContent, /^Choose up to /);
+  assert.equal($("convert-unlock").hidden, true);
+}
+{
+  const slow = slowEngine();
+  await drop(file("shop.test.pfx", "pfx"));
+  timers.at(-1).fn();
+  slow.fail();
+  await settle();
+  assert.equal($("convert-wait").text(), "");
+  assert.equal($("convert-error").textContent, notReady);
+  assert.equal($("convert-error").hidden, false);
+  // Leaving the page while it waits leaves nothing behind.
+  const left = slowEngine();
+  await drop(file("shop.test.pfx", "pfx"));
+  const late = timers.at(-1);
+  late.fn();
+  win.listeners.pagehide();
+  assert.equal($("convert-wait").text(), "");
+  late.fn();
+  assert.equal($("convert-wait").text(), "", "a wait that ended says nothing");
+  left.fail();
+  await settle();
+  assert.equal($("convert-error").hidden, true, "nor does its end");
+  left.over();
 }
 
 // A PFX: locked until its password opens it, then every format.
@@ -596,7 +675,9 @@ assert.equal($("convert-choices").children.length, 0);
   const drop = html.indexOf('class="drop"');
   const intro = html.indexOf('<section class="intro" id="convert-intro" aria-labelledby="convert-intro-title">');
   assert.ok(drop > 0 && intro > drop, "the tiles follow the drop zone");
-  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*$/, "nothing between the drop zone and the tiles");
+  // What went wrong stands right under the drop zone, above the tiles: below
+  // them it would be out of sight.
+  assert.match(html.slice(drop, intro), /^class="drop"[^]*<\/label>\s*<p class="notice bad" id="convert-error" role="alert" hidden><\/p>\s*$/, "only the error between the drop zone and the tiles");
   assert.match(html, /<h2 class="intro-title" id="convert-intro-title">What Convert makes<\/h2>/);
   assert.deepEqual([...html.matchAll(/<div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">[^]*?<\/svg><\/span><div><strong>([^<]+)<\/strong><small>[^<]+<\/small><\/div><\/div>/g)].map((m) => m[1]), ["PFX for Windows and IIS","PEM files for nginx and Apache","DER for Java and older systems","A key with a new password"]);
 }
