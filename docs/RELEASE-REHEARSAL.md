@@ -37,8 +37,8 @@ Cloudflare test, or an independent audit.
 
 [`STATUS.md`](STATUS.md) records each one. In short:
 
-- **Ten dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
-  `v0.1.0-rc10`, which are not releases. Each time the workflow built the
+- **Fourteen dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
+  `v0.1.0-rc14`, which are not releases. Each time the workflow built the
   files and pushed the image, which read back anonymously from `ghcr.io` by
   its digest; the maintainer's rebuild on Windows made the same files, and
   only then was `SHA256SUMS` signed. The draft was deleted; the tag stays.
@@ -46,7 +46,9 @@ Cloudflare test, or an independent audit.
   16 December added, `v0.1.0-rc7` the first with the signing script and the
   installer as that review left them, `v0.1.0-rc8` the first with the signing
   and build scripts as ADR 0122 left them, and `v0.1.0-rc9` and `v0.1.0-rc10` the
-  first with the signing script as ADR 0124 and ADR 0125 left it.
+  first with the signing script as ADR 0124 and ADR 0125 left it. No release
+  script has changed since; `v0.1.0-rc11` to `v0.1.0-rc14` were made for the
+  owner's test on a rented server.
 - **Install, upgrade, going back and removal**, on a new Ubuntu machine on
   30 November 2026, from release builds signed with a throwaway key: the
   upgrade kept everything, going back restored the copy it made, Rootwell
@@ -59,6 +61,11 @@ Cloudflare test, or an independent audit.
   goes back on a real Docker with every change (ADR 0122).
 - **The owner's own tests**, from zero on a clean machine, on `v0.1.0-rc2`
   to `v0.1.0-rc5`, using the pages as a new user would.
+- **The owner's test on a rented server** with Debian 13 and its own Docker, on 27
+  and 28 December, from `v0.1.0-rc10` to `v0.1.0-rc14`, with the guide's lines: the
+  install, four upgrades, going back and up again, a reboot, removal, and a second
+  install from nothing. The account and the certificate authority stayed the same
+  through every upgrade, the way back and the reboot.
 
 None of these is a backup restored after a real failure, or an upgrade
 between two releases years apart.

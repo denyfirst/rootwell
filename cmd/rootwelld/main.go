@@ -35,7 +35,7 @@ import (
 
 const localHost = "localhost:4180"
 
-const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
+const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld authority <private-data-dir> <instance-key-file> | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
 
 var errLinuxOnly = errors.New("rootwelld keeps keys only on Linux; run it there, or in its container")
 
@@ -93,6 +93,27 @@ func versionLine(args []string) (string, bool) {
 
 func terminal(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
+}
+
+// inks are the colours that mark, on a terminal, what a person has to keep and
+// what they have to open among everything an install prints (ADR 0131). They only
+// help: the words around say the same without them.
+type inks struct{ keep, open, code, plain string }
+
+// inksFor gives the colours for out: none where it is not a terminal, so that no
+// file or pipe gets them, none on a terminal without colours, and none for a
+// person who asks for none (NO_COLOR). What is to be kept stands on a ground of
+// its own, which can be read on a dark terminal and on a light one.
+func inksFor(out io.Writer) inks {
+	f, ok := out.(*os.File)
+	return inksOn(ok && terminal(f), os.Getenv)
+}
+
+func inksOn(atTerminal bool, getenv func(string) string) inks {
+	if kind := getenv("TERM"); !atTerminal || kind == "" || kind == "dumb" || getenv("NO_COLOR") != "" {
+		return inks{}
+	}
+	return inks{keep: "\x1b[30;43m", open: "\x1b[32m", code: "\x1b[1m", plain: "\x1b[0m"}
 }
 
 // keyOutsideData refuses an instance key file inside the data directory: a
@@ -211,6 +232,27 @@ func initialize(dir, keyFile string, input io.Reader, output io.Writer) error {
 	return initializeWith(dir, keyFile, input, output, true)
 }
 
+// recoveryCodeText shows the instance key's recovery code, between lines that
+// set it apart from what a terminal holds before it. It says that this is not
+// the setup code before it shows the code: an install shows both.
+const recoveryCodeText = `
+────────────────────────────────────────────────────────────────────────
+  RECOVERY CODE: write it down now, and keep it
+────────────────────────────────────────────────────────────────────────
+
+  It is shown only here, once. It is not the setup code and never goes in
+  a browser.
+
+      %s
+
+  If the key file %s is ever lost, only this code
+  rebuilds it. Without both, every saved certificate and key is lost. Keep
+  the code apart from this server and from the backups.
+
+────────────────────────────────────────────────────────────────────────
+
+`
+
 // initializeWith is initialize; without withCode it makes no setup code, for
 // an installer that makes one itself with setup-code and shows it last.
 func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, withCode bool) error {
@@ -252,13 +294,18 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 	if err != nil {
 		return errors.New("an instance key could not be made")
 	}
-	message := fmt.Sprintf("Instance key recovery code (shown only here). It is not the setup code and never goes in a browser: it rebuilds the key file %s if that file is lost; without both, every saved certificate and key is lost. Keep it apart from this host and from backups:\n\n  %s\n\nType SAVED and press Enter once it is written down: ", keyFile, recovery)
-	if _, err := io.WriteString(output, message); err != nil {
+	ink := inksFor(output)
+	if _, err := fmt.Fprintf(output, recoveryCodeText, ink.keep+recovery+ink.plain, keyFile); err != nil {
 		return errors.New("the recovery code could not be shown; nothing was created")
 	}
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil || strings.TrimSpace(line) != "SAVED" {
-		return errors.New("nothing was created, because saving the recovery code was not confirmed")
+	answers := bufio.NewReader(input)
+	if !confirmSaved(func(prompt string) (string, error) {
+		if _, err := io.WriteString(output, prompt); err != nil {
+			return "", err
+		}
+		return answers.ReadString('\n')
+	}) {
+		return errors.New("nothing was created, because saving the recovery code was not confirmed: the code shown above opens nothing")
 	}
 	if err := vault.WriteKeyFile(keyFile, key); err != nil {
 		return errors.New("the instance key file could not be written; its directory must be private (0700) and owned by this user")
@@ -291,20 +338,25 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 
 // showSetupCode prints a setup code as a link that fills it in, and what to do
 // with it. The code rides in the link's fragment, which browsers never send,
-// so it reaches no request line or log. The link is the last line, under the
-// one thing to do with it: the bare code above it is only for /setup at
-// another address, and says so, so that nobody types one code for another.
+// so it reaches no request line or log. The link is the last line, and the only
+// place the code is in: a code on its own was taken for the recovery code, and
+// at another address the same link works with that address in it (ADR 0126).
 func showSetupCode(out io.Writer, code string, until time.Time, name string) error {
-	with, fragment := "a name and a password", "code="+code
-	if name != "" {
-		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
-	}
-	_, err := fmt.Fprintf(out, "Setup code (works once, until %s UTC). The link below fills it in, so there is nothing to type. Type it only on /setup at another address of Rootwell:\n\n  %s\n\nIf the time runs out, the setup page shows how to make a new one, under “No link, or it ran out?”.\n\nOpen this link in your browser once Rootwell runs, and choose %s:\n\n  https://%s/setup#%s\n",
-		until.UTC().Format("2006-01-02 15:04"), code, with, localHost, fragment)
-	if err != nil {
+	if _, err := io.WriteString(out, setupCodeText(inksFor(out), code, until, name)); err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")
 	}
 	return nil
+}
+
+// setupCodeText marks the link, and in it the code once more: a person who
+// opens Rootwell without the link is asked for the code, and sees it there.
+func setupCodeText(ink inks, code string, until time.Time, name string) string {
+	with, fragment := "a name and a password", "code="+ink.code+code+ink.plain
+	if name != "" {
+		with, fragment = "a new password for "+name+", and add your phone again", fragment+ink.open+"&name="+name+ink.plain
+	}
+	return fmt.Sprintf("The link below holds the setup code: there is nothing to type. It works once,\nuntil %s UTC. If that passes, the setup page shows how to make a\nnew one, under “No link, or it ran out?”. If you open Rootwell at another\naddress, put that in place of %s.\n\nOpen it in your browser once Rootwell runs, and choose %s:\n\n  %shttps://%s/setup#%s\n",
+		until.UTC().Format("2006-01-02 15:04"), localHost, with, ink.open, localHost, fragment)
 }
 
 // listenFlags reads "--listen <address>" pairs.
@@ -320,11 +372,19 @@ func listenFlags(rest []string) ([]string, bool) {
 	return listen, true
 }
 
-// tlsConfig serves the current certificate with TLS 1.3 only. Go's defaults
-// choose the key exchange, hybrid post-quantum first.
-func tlsConfig(current *atomic.Pointer[tls.Certificate]) *tls.Config {
+// tlsConfig serves the current certificate with TLS 1.3 only, and the
+// operator's at the name it was chosen for. Go's defaults choose the key
+// exchange, hybrid post-quantum first.
+func tlsConfig(current *atomic.Pointer[tls.Certificate], own func(*tls.ClientHelloInfo) *tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return current.Load(), nil }}
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if own != nil {
+				if c := own(hello); c != nil {
+					return c, nil
+				}
+			}
+			return current.Load(), nil
+		}}
 }
 
 // serverMessagesPerMinute bounds the HTTPS server's own messages. It writes
@@ -348,13 +408,14 @@ const maxStreams = 30
 // headers, and its own messages bounded on their way to messages.
 func newServer(handler http.Handler, current *atomic.Pointer[tls.Certificate], messages io.Writer, now func() time.Time) *http.Server {
 	server := &http.Server{
-		Handler: handler, TLSConfig: tlsConfig(current),
+		Handler: handler, TLSConfig: tlsConfig(current, nil),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: maxHeaderBytes, HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxStreams},
 		ErrorLog: log.New(loglimit.New(messages, serverMessagesPerMinute, now), "", 0),
 	}
 	if g, ok := handler.(*gate); ok {
+		server.TLSConfig = tlsConfig(current, g.certificateFor)
 		server.RegisterOnShutdown(g.stop)
 	}
 	return server
@@ -394,15 +455,20 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	if err != nil {
 		return errors.New("the serving certificate could not be read or made")
 	}
-	extra, err := listenAddresses(listen, serving)
-	if err != nil {
-		return err
-	}
 	gate, err := newGate(v, assetsDir, serving)
 	if err != nil {
 		return err
 	}
 	defer gate.Close()
+	gate.renewOwn(os.Stdout)
+	extra, idle, err := listenAddresses(listen, serving, gate.own.Load() != nil)
+	if err != nil {
+		return err
+	}
+	for _, address := range idle {
+		fmt.Fprintln(os.Stderr, "Rootwell does not listen on "+address+": none of its names leads there. Choose a certificate of your own on the Installation page, or add the address with rootwelld serving-names; then start Rootwell again.")
+	}
+	gate.listening = extra
 	var current atomic.Pointer[tls.Certificate]
 	current.Store(serving.Certificate)
 	server := newServer(gate, &current, os.Stderr, time.Now)
@@ -434,6 +500,7 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 	go func() {
 		// The server certificate lasts 90 days and is replaced a month early.
 		for range time.Tick(6 * time.Hour) {
+			gate.renewOwn(os.Stdout)
 			next, changed, err := servingstore.Renew(v, time.Now())
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "the serving certificate could not be renewed; Rootwell tries again in six hours")
@@ -522,24 +589,26 @@ func serveUntil(server *http.Server, listeners []net.Listener, stop <-chan os.Si
 }
 
 // listenAddresses checks each --listen address: a LAN or VPN address that is
-// already among the names the serving certificate covers.
-func listenAddresses(listen []string, serving servingstore.Serving) ([]string, error) {
+// already among the names the serving certificate covers, or, once the operator
+// shows a certificate of their own, one their name may lead to. An address no
+// name leads to is idle: Rootwell does not listen there, and starts without it.
+func listenAddresses(listen []string, serving servingstore.Serving, own bool) (out, idle []string, err error) {
 	covered := map[string]bool{}
 	for _, ip := range serving.Names.IPs {
 		covered[ip.String()] = true
 	}
-	var out []string
 	for _, value := range listen {
 		ip := net.ParseIP(value)
 		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
-			return nil, errors.New("--listen takes one address of this host, such as 192.168.1.5; Rootwell always listens on loopback, and never on every address")
+			return nil, nil, errors.New("--listen takes one address of this host, such as 192.168.1.5; Rootwell always listens on loopback, and never on every address")
 		}
-		if !covered[ip.String()] {
-			return nil, errors.New("the serving certificate does not cover " + ip.String() + "; add it with rootwelld serving-names first")
+		if covered[ip.String()] || own {
+			out = append(out, ip.String())
+		} else {
+			idle = append(idle, ip.String())
 		}
-		out = append(out, ip.String())
 	}
-	return out, nil
+	return out, idle, nil
 }
 
 // listenLoopback opens the port on both loopback addresses. Browsers often try

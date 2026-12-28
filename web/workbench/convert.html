@@ -32,7 +32,7 @@
   <div class="rail-foot">
     <button class="nav-item" id="theme-toggle" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg><span class="label-text">Theme</span></button>
     <button class="nav-item" id="rail-sign-out" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 4.5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/></svg><span class="label-text">Sign out</span></button>
-    <p class="credit">rootwell, by denyfirst<span class="credit-stop">.</span></p>
+    <p class="credit">by <span class="org"><span class="org-deny">deny</span>first<span class="credit-stop">.</span></span></p>
   </div>
 </aside>
 <main class="page"><div class="page-inner">
@@ -43,7 +43,9 @@
     <strong>Drop a certificate, key or PFX</strong>
     <span>or click to choose · drop a certificate and its key together to make a PFX</span>
     <input class="file-input" id="convert-file" type="file" multiple accept=".pem,.crt,.cer,.der,.key,.pfx,.p12,.p7b,.p7c,.txt,.ca-bundle">
+    <span id="convert-wait" role="status" aria-live="polite"></span>
   </label>
+  <p class="notice bad" id="convert-error" role="alert" hidden></p>
   <section class="intro" id="convert-intro" aria-labelledby="convert-intro-title">
     <h2 class="intro-title" id="convert-intro-title">What Convert makes</h2>
     <div class="intro-grid">
@@ -53,7 +55,6 @@
       <div class="intro-tile"><span class="cert-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="soft-fill" x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span><div><strong>A key with a new password</strong><small>Lock a key with a password you choose, or open a locked one.</small></div></div>
     </div>
   </section>
-  <p class="notice bad" id="convert-error" role="alert" hidden></p>
   <section class="card" id="convert-card" hidden>
     <div class="card-body stack">
       <div class="file-chip" id="convert-chip" hidden>

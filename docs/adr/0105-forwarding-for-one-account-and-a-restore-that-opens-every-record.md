@@ -12,7 +12,9 @@ and restore of [ADR 0088](0088-keybash-foundation.md).
 
 **Note, 27 December 2026.** [ADR 0125](0125-what-the-second-read-before-the-release-found.md):
 where one of SSH's rules may go by where a connection comes from, the lines hold for that
-connection alone.
+connection alone. [ADR 0126](0126-one-wrong-key-does-not-end-an-install.md): `install.sh`
+writes the file itself after the person types `yes`, and takes it back if SSH does not
+take it.
 
 ## Context
 

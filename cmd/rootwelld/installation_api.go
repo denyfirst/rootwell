@@ -25,6 +25,10 @@ func (g *gate) installationEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	g.writeInstallation(w)
+}
+
+func (g *gate) writeInstallation(w http.ResponseWriter) {
 	s, err := servingstore.Load(g.vault)
 	if err != nil {
 		http.Error(w, "the serving certificate could not be read", http.StatusServiceUnavailable)
@@ -40,7 +44,8 @@ func (g *gate) installationEndpoint(w http.ResponseWriter, r *http.Request) {
 		names = append(names, ip.String())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"names": names, "fingerprint": s.Fingerprint(),
-		"serving_until": s.Certificate.Leaf.NotAfter.UTC().Format(time.RFC3339), "certificates": len(records)})
+		"serving_until": s.Certificate.Leaf.NotAfter.UTC().Format(time.RFC3339), "certificates": len(records),
+		"listening": append([]string{}, g.listening...), "own": g.ownOutput(), "own_choices": ownChoices(records, g.now())})
 }
 
 // backupEndpoint hands out a consistent copy of the whole vault, made while
@@ -82,6 +87,7 @@ func (g *gate) backupEndpoint(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(copy.Len()))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTime))
 	_, _ = w.Write(copy.Bytes())
 }
 

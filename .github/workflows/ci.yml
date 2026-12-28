@@ -58,6 +58,13 @@ jobs:
           $csrRuntime = Join-Path (go env GOROOT) 'lib/wasm/wasm_exec.js'
           node scripts/test-browser-csr.mjs $csrWasm $csrRuntime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The lines of docs/RECOVERY.md that make Windows trust Rootwell's
+      # authority, with a stand-in for the command that does it.
+      - name: The trust lines of the guide trust only the right file
+        shell: pwsh
+        run: |
+          node scripts/test-trust-lines.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   container-volume:
     name: Linux container volume recovery
@@ -421,6 +428,8 @@ jobs:
           node --check scripts/test-session.mjs
           node --check scripts/test-rootwelld-auth.mjs
           node --check scripts/test-browser-wasm.mjs
+          node --check scripts/test-engine-loader.mjs
+          node --check scripts/test-trust-lines.mjs
           node --check scripts/test-browser-pfx.mjs
           node --check scripts/test-browser-csr.mjs
           node --check scripts/test-workbench-private-worker.mjs
@@ -442,6 +451,7 @@ jobs:
           wasm="${RUNNER_TEMP}/rootwell.wasm"
           runtime="$(go env GOROOT)/lib/wasm/wasm_exec.js"
           node scripts/test-browser-wasm.mjs "${wasm}" "${runtime}"
+          node scripts/test-engine-loader.mjs "${wasm}" "${runtime}"
           node scripts/test-browser-pfx.mjs "${wasm}" "${runtime}"
           node scripts/test-browser-csr.mjs "${wasm}" "${runtime}"
           node scripts/test-workbench-private-worker.mjs
@@ -459,6 +469,7 @@ jobs:
           node scripts/test-request.mjs "${wasm}" "${runtime}"
           node scripts/test-alerts.mjs
           node scripts/test-motion.mjs
+          node scripts/test-trust-lines.mjs
 
       - name: Smoke test PFX preparation and certificate custody in the vault
         run: go test -race -run '^TestPreparePreservesPublicCollectionAndOnlyEncryptsMatchingKey$|^TestPrepareRefusesWrongPasswordTamperAndUnrelatedWithoutPartialMaterial$|^TestPrepareOpensLegacyWindowsAndPasswordlessPFX$|^TestLinuxCertificatesLiveInTheVaultAndSurviveARestart$|^TestPFXImportPreparationHasNoNetworkOrCustodyAuthority$' -count=1 -timeout=8m ./internal/browserpfximport ./cmd/rootwelld ./internal/architecture

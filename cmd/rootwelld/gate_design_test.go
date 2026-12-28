@@ -9,8 +9,8 @@ import (
 )
 
 // The typeface is public and served before sign-in, so the sign-in page is
-// drawn like every other page; the engine is public code the browser may keep
-// and revalidate (audit RW-21); everything else stays no-store.
+// drawn like every other page; the pages' files are public code the browser may
+// keep and revalidate (audit RW-21, ADR 0127); the pages stay no-store.
 func TestTheTypefaceIsPublicAndTheEngineRevalidates(t *testing.T) {
 	e := newTestEnv(t).withAccount(t)
 	g := e.g
@@ -36,7 +36,8 @@ func TestTheTypefaceIsPublicAndTheEngineRevalidates(t *testing.T) {
 	ready := e.signIn(t)
 	for route, cache := range map[string]string{
 		"/rootwell.wasm": "no-cache", "/wasm_exec.js": "no-cache",
-		"/certificates": "no-store", "/certificates.js": "no-store", "/session.js": "no-store", "/theme.js": "no-store",
+		"/certificates.js": "no-cache", "/session.js": "no-cache", "/theme.js": "no-cache", "/auth.js": "no-cache",
+		"/certificates": "no-store", "/account": "no-store", "/login": "no-store", "/api/session": "no-store",
 	} {
 		w := call(g, "GET", route, "", ready)
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != cache {

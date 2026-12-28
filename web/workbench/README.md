@@ -33,9 +33,12 @@ recovery code, in six boxes that sign in as the sixth digit arrives; when the
 account has a passkey and the browser can use one, it also offers **Use a
 passkey instead**. Setup takes a setup code from the
 server, a name and a password, shows a QR code for an authenticator app, and
-then the ten recovery codes, once. The sign-in page also links Rootwell's
-certificate authority, `/rootwell-ca.pem`, for a browser that warned about
-the page.
+then the ten recovery codes, once. Once there is an account, setup says so and
+leads to signing in; only a setup link for that account shows the form again
+(ADR 0130). The link works in a page that is open already, and the field takes the
+whole link as well as its code (ADR 0131). Both pages also link Rootwell's
+certificate authority, `/rootwell-ca.pem`, for a browser that warned about the
+page, and name the installer's step that ends the warning.
 
 Every page links `/rootwell.css`, loads `/theme.js` for the colour scheme and
 `/page-key.js` for the headers of its requests, and carries no inline style
@@ -83,18 +86,20 @@ The hidden Renewals page and its older stylesheet were removed on
 - `codes.js`, from `cmd/rootwelld/auth` — puts a code from the phone in six
   boxes. It stays one real field, its digits spaced to sit in the boxes
   drawn behind it, so typing, pasting, one-time-code autofill and screen
-  readers work as with any field. On sign-in and in the dialog, the sixth
-  digit sends the form; a letter, or **Use a recovery code** under the
-  boxes, turns them into one plain field for a recovery code. Setting up a
-  phone keeps its **Confirm** button. It sends and keeps nothing itself.
+  readers work as with any field. The sixth digit sends the form. On sign-in
+  and in the dialog, a letter, or **Use a recovery code** under the boxes,
+  turns them into one plain field for a recovery code. It sends and keeps
+  nothing itself.
   Every page with a code field or `fresh.js` loads it first.
 - `passkey.js`, from `cmd/rootwelld/auth` — turns Rootwell's passkey options
   into the browser's WebAuthn request, always asking the device to verify
   the person, and returns the answer as the fields the server reads. It
   asks for no attestation and keeps nothing. Sign-in, Certificates, Account
   and Installation load it.
-- `wasm-loader.js` — fetches `rootwell.wasm` from this server, without
-  credentials or redirects, and hands the engine to the page.
+- `wasm-loader.js` — offers `rootwellEngine()`, which fetches `rootwell.wasm`
+  from this server at its first call, with the session and without redirects,
+  and hands the engine to the page. Opening a page fetches nothing
+  (ADR 0129).
 - `private-worker-client.js` and `private-key-worker.js`,
   `pfx-worker-client.js` and `pfx-worker.js`, `csr-worker-client.js` and
   `csr-worker.js`, `file-worker-client.js` and `file-worker.js` — one-shot
@@ -189,6 +194,7 @@ sample file ships with the pages.
 ```sh
 wasm=path/to/rootwell.wasm
 runtime="$(go env GOROOT)/lib/wasm/wasm_exec.js"
+node scripts/test-engine-loader.mjs "$wasm" "$runtime"
 node scripts/test-certificates.mjs "$wasm" "$runtime"
 node scripts/test-inspect.mjs "$wasm" "$runtime"
 node scripts/test-convert.mjs "$wasm" "$runtime"

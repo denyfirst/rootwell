@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -40,22 +41,17 @@ func ceremonySecrets(t *testing.T, secrets ...string) secretReader {
 	}
 }
 
-// A setup code is four groups of six base32 letters.
-var setupCodeLine = regexp.MustCompile(`^[a-z2-7]{6}(-[a-z2-7]{6}){3}$`)
+// A setup code is four groups of six base32 letters, shown in its link alone.
+var setupLinkLine = regexp.MustCompile(`(?m)^  https://localhost:4180/setup#code=([a-z2-7]{6}(?:-[a-z2-7]{6}){3})(?:&name=[a-z]+)?$`)
 
 // printedSetupCode finds the one setup code a command printed.
 func printedSetupCode(t *testing.T, output string) string {
 	t.Helper()
-	var found []string
-	for _, line := range strings.Split(output, "\n") {
-		if candidate := strings.TrimSpace(line); setupCodeLine.MatchString(candidate) {
-			found = append(found, candidate)
-		}
+	found := setupLinkLine.FindAllStringSubmatch(output, -1)
+	if len(found) != 1 || strings.Count(output, found[0][1]) != 1 {
+		t.Fatalf("want one setup code printed, in one link, found %d", len(found))
 	}
-	if len(found) != 1 {
-		t.Fatalf("want one setup code printed, found %d", len(found))
-	}
-	return found[0]
+	return found[0][1]
 }
 
 // installed runs init, as an operator does, and returns the data directory,
@@ -93,7 +89,7 @@ func TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode(t *testing.T) {
 	data := filepath.Join(ceremonyPrivateDir(t), "data")
 	keyFile := filepath.Join(ceremonyPrivateDir(t), "instance.key")
 	// Without SAVED, init shows the key's recovery code and writes nothing.
-	for _, answer := range []string{"", "\n", "saved\n", "no\n"} {
+	for _, answer := range []string{"", "\n", "SAVED", "no\n", "no\nyes\n\n"} {
 		var output bytes.Buffer
 		if err := initialize(data, keyFile, strings.NewReader(answer), &output); err == nil || !strings.Contains(output.String(), "RW1-") {
 			t.Fatalf("init went on after %q: %v", answer, err)
@@ -105,9 +101,13 @@ func TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode(t *testing.T) {
 			t.Fatalf("init wrote in the data directory after %q: %v", answer, err)
 		}
 	}
+	// One wrong answer is asked about again, with the same code.
 	var output bytes.Buffer
-	if err := initialize(data, keyFile, strings.NewReader("SAVED\n"), &output); err != nil {
+	if err := initialize(data, keyFile, strings.NewReader("\nsaved\n"), &output); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Count(output.String(), "type SAVED") != 1 || strings.Count(output.String(), "Type SAVED") != 1 {
+		t.Fatalf("init did not ask again: %q", output.String())
 	}
 	key, err := vault.ReadKeyFile(keyFile)
 	if err != nil {
@@ -119,7 +119,8 @@ func TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode(t *testing.T) {
 	}
 	// Two codes show at the end of an install: the recovery code says it is
 	// not the setup code, before it is shown.
-	if label := strings.Index(output.String(), "not the setup code and never goes in a browser"); label < 0 || label > strings.Index(output.String(), recovery) {
+	before, _, _ := strings.Cut(output.String(), recovery)
+	if before = strings.Join(strings.Fields(before), " "); !strings.Contains(before, "It is not the setup code and never goes in a browser") || !strings.Contains(before, "RECOVERY CODE: write it down now, and keep it") {
 		t.Fatalf("the recovery code is not told apart from the setup code: %q", output.String())
 	}
 	code := printedSetupCode(t, output.String())
@@ -332,6 +333,60 @@ func TestLinuxServingNamesMakeANewAuthorityForThoseNames(t *testing.T) {
 	}
 }
 
+// authority writes the certificate the running service shows, and nothing else;
+// it makes none, changes nothing, and does not run beside the service.
+func TestAuthorityIsWrittenAsTheServiceShowsIt(t *testing.T) {
+	data, keyFile := ceremonyPrivateDir(t), filepath.Join(ceremonyPrivateDir(t), "instance.key")
+	if err := initializeWith(data, keyFile, strings.NewReader("SAVED\n"), &bytes.Buffer{}, false); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	ask := func(args ...string) error {
+		output.Reset()
+		return runOfflineCommand(append([]string{"authority"}, args...), ceremonySecrets(t), &output)
+	}
+	if err := ask(data, keyFile); err == nil || output.Len() != 0 || !strings.Contains(err.Error(), "when it first starts") {
+		t.Fatalf("before the first start: %v %q", err, output.String())
+	}
+	key, err := vault.ReadKeyFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := vault.Open(data, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serving, made, err := servingstore.Ensure(v, time.Now())
+	if err != nil || !made {
+		t.Fatalf("authority made something: %v %v", made, err)
+	}
+	g, err := newGate(v, testWorkbenchAssets(t), serving)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(data, keyFile); err == nil || output.Len() != 0 {
+		t.Fatalf("authority ran beside a running rootwelld: %v %q", err, output.String())
+	}
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(data, keyFile); err != nil || !bytes.Equal(output.Bytes(), g.authority) {
+		t.Fatalf("authority wrote another certificate than /rootwell-ca.pem: %v %q", err, output.String())
+	}
+	if block, rest := pem.Decode(output.Bytes()); block == nil || len(rest) != 0 || !bytes.Equal(block.Bytes, serving.Authority.Raw) {
+		t.Fatalf("not one certificate alone: %q", output.String())
+	}
+	other := filepath.Join(ceremonyPrivateDir(t), "other.key")
+	if err := vault.WriteKeyFile(other, bytes.Repeat([]byte{7}, len(key))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{}, {data}, {data, keyFile, "more"}, {data, keyFile + ".gone"}, {data, other}, {data, filepath.Join(data, "instance.key")}} {
+		if err := ask(args...); err == nil || output.Len() != 0 {
+			t.Errorf("authority %q: %v %q", args, err, output.String())
+		}
+	}
+}
+
 // An installer that shows the setup link last asks init for none: init then
 // makes the vault and no code, and setup-code makes the first one.
 func TestInitWithoutASetupCode(t *testing.T) {
@@ -340,10 +395,8 @@ func TestInitWithoutASetupCode(t *testing.T) {
 	if err := initializeWith(data, keyFile, strings.NewReader("SAVED\n"), &output, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range strings.Split(output.String(), "\n") {
-		if setupCodeLine.MatchString(strings.TrimSpace(line)) || strings.Contains(line, "#code=") {
-			t.Fatalf("init printed a setup code it was told not to make: %q", output.String())
-		}
+	if strings.Contains(output.String(), "#code=") {
+		t.Fatalf("init printed a setup code it was told not to make: %q", output.String())
 	}
 	if !strings.Contains(output.String(), "Installation created. Its setup link comes once Rootwell runs.") {
 		t.Fatalf("init output: %q", output.String())

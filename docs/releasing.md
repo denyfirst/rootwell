@@ -17,7 +17,7 @@ Every step below is in Porch's procedure because skipping it has already gone
 wrong once there.
 
 **The first release is `v0.1.0`.** The install on a clean host (Phase 3e) and the
-review (Phase 4) came before it, and the dry run on `v0.1.0-rc10` passed with the
+review (Phase 4) came before it, and the dry run on `v0.1.0-rc14` passed with the
 scripts as they are.
 
 ---
@@ -161,7 +161,7 @@ Set-Location ..\rootwell-release
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Tag v0.1.0-rc1
 ```
 
-The tags `v0.1.0-rc1` to `v0.1.0-rc10` are used; the next dry run takes the
+The tags `v0.1.0-rc1` to `v0.1.0-rc14` are used; the next dry run takes the
 next free number in every line above. After a `STOP`, end the wait for a build
 with Ctrl+C: there will be none. A dry run's tag waits for CI and not for the
 scheduled checks, which a release's does.

@@ -8,6 +8,110 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C128 — What a computer comes to trust is the vault's own authority, taken over SSH (ADR 0131)
+
+`rootwelld authority` writes the certificate of the authority in the vault, the one that
+`/rootwell-ca.pem` gives, and nothing else. It holds no secret, makes nothing, changes
+nothing, and runs only with the service stopped. `install.sh` never asks whoever answers on
+Rootwell's port for it. It puts it into `/etc/rootwell/rootwell-ca.pem`, root's and readable
+by every account, only as one whole certificate, at every install, upgrade and way back.
+Otherwise it leaves no file, not the one from before either, and prints no line that takes it.
+
+The lines that end the browser's warning, those `install.sh` prints and those of
+`docs/RECOVERY.md` for people with SSH, trust what SSH brought at that moment and for that
+person alone. When SSH fails, at once or half way, they trust nothing, and not what lay there
+from before. No page of Rootwell tells anybody to go past the warning.
+
+Colours never reach a file, a pipe or a log, and mark nothing that the words do not say.
+
+Guarded by `TestAuthorityIsWrittenAsTheServiceShowsIt`,
+`TestColoursOnlyMarkWhatStandsThereAnyway`, `scripts/test-trust-lines.mjs`,
+`scripts/test-install-script.sh`, `scripts/test-install-on-docker.sh` and
+`scripts/test-rootwelld-auth.mjs`.
+
+## C127 — Nobody is asked for a second account, and only the file with the server's fingerprint is trusted (ADR 0130)
+
+Once there is an account, `/setup` says so and leads to signing in, also where the vault
+cannot say whether there is one. It shows its form again only for a setup link that names the
+account, or to somebody who typed the name and asks to type the code. What a code may do is
+decided by the server alone. The line for the server holds nothing typed that is not an
+account's name: letters, digits, dots, dashes and underscores, beginning with a letter or a
+digit. A setup link opened in an open page loads it again, so the server decides anew; it
+never takes the phone's key or the recovery codes off the screen (ADR 0131).
+
+The lines in `docs/RECOVERY.md` that trust Rootwell's certificate authority without SSH ask
+for its SHA-256 fingerprint, which the person has from the server. They trust a file only if its
+fingerprint is that one, whole, for that person and not for every account of the computer.
+With another, a part, a pattern or nothing typed they trust nothing and say so. No page shows
+the lines or a fingerprint to compare with before sign-in: it would come over the connection
+that is in question.
+
+Guarded by `TestTheSetupPageSaysThatThereIsAnAccount`,
+`scripts/test-rootwelld-auth.mjs` and `scripts/test-trust-lines.mjs`.
+
+## C126 — A page fetches the engine once it is needed, and takes nothing private before (ADR 0129)
+
+Opening a page fetches no engine. The page asks for it when a person opens a file field, drags
+a file in, opens Add or "Add the key", or chooses their own key on Request, and everybody on
+the page gets that one engine. One that did not come is fetched anew at the next try. Every
+engine is held to C16's rule for a page's copy: one that offers a function only a worker may
+hold is refused, at every try.
+
+Until the engine is there no key file is read and no password leaves its field. Files chosen
+meanwhile take the first ones' place, which are not read. A panel or page that was left while
+it waited reads nothing, saves nothing and says nothing afterwards.
+
+Guarded by `scripts/test-engine-loader.mjs`, `scripts/test-certificates.mjs`,
+`scripts/test-convert.mjs`, `scripts/test-inspect.mjs` and
+`scripts/test-request.mjs`.
+
+## C125 — A certificate of the operator's is shown at its one name, and never shuts anybody out (ADR 0128)
+
+Rootwell's own pages may be shown with a certificate kept in it, at one DNS name that it
+covers. Only a client that asks for exactly that name gets it. Every other, `localhost`, the
+addresses and a client that names nobody included, gets the certificate of Rootwell's
+authority (C112), whatever became of the chosen one: ended, deleted or unreadable.
+
+Choosing one and going back need a signed-in session, the page's own request and a fresh code
+(C111), since Rootwell answers to one more name from then on: that name with `:4180`, in
+lower case, and nothing else. A name is a DNS name of at least two labels; `localhost`, a name
+below it, an address and a wildcard are refused. So is either change when it comes from the
+name it would take away.
+
+The server checks the certificate, never the page alone: it has its matching key, covers the
+name, is valid now, is not an authority's, may identify a server, and has an RSA, P-256 or
+P-384 key. A newer one that takes its place in Certificates is held to the same before it is
+shown. What is kept is a name and a fingerprint, in a sealed record of its own; what cannot be
+opened is not kept. No answer holds the key. The key of the certificate in use stays open in
+the server's memory while it is used, unlike every other, which is lent for one task.
+
+The certificate in use cannot be deleted. The server sends it with its issuers, without the
+root.
+
+Guarded by `TestLinuxACertificateOfTheOperatorsIsShownAtItsNameAlone`,
+`TestLinuxACertificateThatDoesNotFitIsNotChosen`,
+`TestLinuxANewerCertificateTakesTheShownOnesPlaceByItself`,
+`TestLinuxAnEndedMissingOrUnreadableChoiceShutsNobodyOut`,
+`TestANameOfTheOperatorsIsADNSNameBrowsersCanOpen`,
+`TestOnlyACertificateBrowsersTakeFromAWebsiteIsShown` and
+`TestTheChoiceOfACertificateIsKeptApartFromTheAuthority`.
+
+## C124 — A browser keeps public code, and no page or answer (ADR 0127)
+
+The files the pages are made of, scripts, styles, icon, typeface and engine, are public
+code and the same for everybody. A browser may keep them, and asks at every use whether
+they are the same still (`no-cache`), by the SHA-256 of what they hold. A file that needs a
+session needs it for that answer too. Every page and every answer of the API is `no-store`:
+after a sign-out, nothing of the person's comes back from the browser's store.
+
+Only these files are sent compressed. None holds a secret or anything that came with a
+request, so the size of an answer tells nothing. The engine and a backup, which go only to
+somebody signed in, have five minutes to arrive; every other answer has seconds.
+
+Guarded by `TestABrowserKeepsThePagesFilesThoughAnImageRecordsNoTimes`,
+`TestAFileIsSentAsItIsCompressedOrNot`, `TestTheEngineAndABackupHaveTimeToArrive` and
+`TestTheTypefaceIsPublicAndTheEngineRevalidates`.
+
 ## C123 — The session cookie alone opens nothing (ADR 0119, ADR 0124, ADR 0125)
 
 Browsers do not keep cookies apart by port, so another program that a person
@@ -367,7 +471,9 @@ copy that cannot be made, a copy that cannot be restored or a full
 again; after an upgrade only its own copy and the compose file it kept stay
 of those named for a release, and only images with Rootwell's label that no
 container uses go; run again with the release a server runs, it gives the
-setup link, on a terminal while no account is made. The three directories in
+setup link, on a terminal while no account is made. What a person has to do next
+stands under a heading, in numbered steps that say where each is done, with the port
+their SSH session reached the server at where it is not 22 (ADR 0126). The three directories in
 `/etc/rootwell/.env` count only in the one form that `install.sh` and
 Docker Compose read the same, each once, in its shortest form, with nothing
 after it; any other form is refused, and so is a compose file that Compose
@@ -393,8 +499,12 @@ alone, in words `install.sh` knows. Where one may go by where a connection comes
 they hold for connections from this address to this address and port, which is what
 SSH was asked about, and change nothing for any other. Where a block goes by a
 routing domain, by a name that SSH looks up, or in words `install.sh` does not know,
-there are none (ADR 0125). It changes no SSH
-setting itself: where SSH takes no files of their own for them, it says where
+there are none (ADR 0125). It changes SSH only
+after the person types `yes` on a terminal, with those lines in a new file of its own,
+which it shows first. It never writes over a file. `sshd -t` checks it before SSH is
+told to read it, and where SSH does not take it, the file goes again. On any other
+answer and without a terminal, the lines are printed and nothing changes (ADR 0126).
+Where SSH takes no files of their own for them, it says where
 in `sshd_config` they go, and where SSH does not answer, it says so and gives
 no line to run (ADR 0120). It takes
 only a release, `vX.Y.Z`, or a candidate for one, `vX.Y.Z-rcN`, and places
@@ -700,7 +810,7 @@ the key file from it only after the restored vault opens with it.
 
 `rootwelld key-rotate <data-dir> <key-file>` checks the key's directory, then
 shows the new key's recovery code and changes nothing until the person types
-`SAVED`. It writes the new key beside the old one as `<key-file>.new`. Then,
+`SAVED`, asked for as `init` does (C107). It writes the new key beside the old one as `<key-file>.new`. Then,
 in one transaction, it seals every record again under a new data key wrapped
 by the new key, and seals the index and one-time-code keys in the meta record
 under it, so record IDs and the digests of setup and recovery codes stay as
@@ -822,9 +932,11 @@ Guarded by `TestEachAlgorithmRegistersAndSignsIn`,
 the key exchange, the hybrid post-quantum X25519MLKEM768 first. A TLS 1.2
 client is refused, and plain HTTP to the port gets nothing usable. The server
 listens on port 4180 of `127.0.0.1` and `[::1]` (C33), and on each
-`--listen <address>` as well. A `--listen` address must be an IP address the
-certificate covers: a loopback, unspecified (`0.0.0.0`, `::`) or multicast
-address, a name, or an address it does not cover refuses the start. Rootwell
+`--listen <address>` as well. A `--listen` address must be an IP address: a
+loopback, unspecified (`0.0.0.0`, `::`) or multicast address, or a name,
+refuses the start. Rootwell listens there only if its certificate covers the
+address, or if it shows a certificate of the operator's (C125), whose name may
+lead to it; otherwise it says that it does not, and starts without it. It
 never listens on every address.
 
 The covered names are `localhost`, `127.0.0.1` and `::1`, always, and the
@@ -832,7 +944,7 @@ names added with `rootwelld serving-names`: IP addresses, or DNS names of at
 least two labels, such as `rootwell.lan`; no wildcards, and no one-word name
 but `localhost`, since a limit for `lan` or `com` would cover every name below
 it. At most 16 names in all. Every request must come over TLS and carry
-one of them with `:4180` as its Host; any other name, port or spelling gets
+one of them, or the name of the operator's certificate (C125), with `:4180` as its Host; any other name, port or spelling gets
 400, so a rebound DNS name or another port reaches nothing (audit RW-02).
 Every change must carry an Origin of exactly `https://` and that same Host, so
 a page on one name cannot act on another. A name that is not loopback gets
@@ -1123,10 +1235,10 @@ once one exists. With an account's name it works only for that name,
 replaces the account's password and phone, and removes its passkeys, since
 the device that holds them may be lost. The code is printed as a link,
 `https://localhost:4180/setup#code=...` (with `&name=` for an account's
-reset), and on its own. The link is the last line, under the one thing to
-do with it; the code on its own comes before it and says it is typed only at
-another address, and the instance key's recovery code says it is not the
-setup code and never goes in a browser. The code rides in the fragment,
+reset), and nowhere else. The link is the last line; at another address the same
+link works with that address in it. The instance key's recovery code stands under
+a heading of its own and says it is not the setup code and never goes in a browser
+(ADR 0126). The setup code rides in the fragment,
 which browsers never send, so it reaches no request line or log; the setup
 page moves it into the
 form and removes the fragment from the address bar and the history. Before
@@ -1151,6 +1263,7 @@ Guarded by `TestASetupCodeMakesTheFirstAccountOnce`,
 `TestNewSeedsDrawAsAuthenticatorQRCodes`,
 `TestSetupSavesTheAccountOnlyOnceThePhoneIsConfirmed`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn` and
 `scripts/test-rootwelld-auth.mjs`.
 
@@ -1182,7 +1295,9 @@ link or a container's bind mount, is refused too, as is a data directory of
 more than 1,000 entries (ADR 0104). Another key cannot open the vault. `rootwelld
 init` never replaces a key file or a vault. It shows the key's recovery code
 (`RW1-` and grouped base32 with a check) once, and makes the key file and the
-vault only after the person types `SAVED`; then it prints a setup code for the
+vault only after the person types `SAVED`, in capitals or not. Any other answer is
+asked about again, and no answer, as after a lost connection, makes nothing
+(ADR 0126); then it prints a setup code for the
 first account (C108). `rootwelld key-restore <data-dir> <key-file>` reads the
 key's recovery code from the terminal and rebuilds a lost key file only after
 the code opens the vault in that data directory. It writes nothing for a code from another
@@ -1217,6 +1332,7 @@ Guarded by `TestRecordsRoundTripWithRevisionsAndGenerations`,
 `TestLinuxCertificatesNeedAReadySessionAndThePageHeader`,
 `TestLinuxCertificatesLiveInTheVaultAndSurviveARestart`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestNonLinuxInitCreatesNothing`, `TestNonLinuxOfflineCeremonyFailsClosed`,
 `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
 `TestTheKeyStaysOutOfTheDataHoweverItIsReached`,
@@ -1864,6 +1980,7 @@ nothing (C112).
 Guarded by `TestOfflineCommandClassificationAndNoSecretArgv`,
 `TestSetupCodeDisplayFailureDoesNotReturnTheCode`,
 `TestLinuxInitNeedsSAVEDAndLeavesAWorkingSetupCode`,
+`TestSavedIsAskedForUntilItIsTyped`,
 `TestLinuxSetupCodeMakesTheFirstAccountOrReplacesItsSignIn`,
 `TestKeyRestoreRebuildsTheKeyFileAndNeverReplacesOne`,
 `TestLinuxServingNamesMakeANewAuthorityForThoseNames`,

@@ -53,7 +53,7 @@ docker compose run --rm maintenance init /data /key/instance.key
    read-only. Its first start makes Rootwell's own certificate authority, and
    `docker compose logs rootwell` shows the authority's SHA-256 fingerprint.
 4. Trust that authority in your browser, checking the fingerprint, as in
-   [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority).
+   [`RECOVERY.md`](RECOVERY.md#without-ssh-to-the-server).
 5. Open the setup link on the same host; it fills in the code. Choose a name
    and a password of at least 15 characters. Add Rootwell to an
    authenticator app on your phone and enter the code it shows, then save the
@@ -98,8 +98,11 @@ docker compose up -d rootwell
 - Every change of names makes a **new certificate authority**, and
   `serving-names` prints its fingerprint. Trust the new one on every
   computer, and remove the old one.
-- `--listen` takes only an address the names cover; otherwise the service
-  does not start, and `docker compose logs rootwell` says why.
+- Rootwell listens only on an address the names cover. It starts without any
+  other, and `docker compose logs rootwell` says so.
+- With [a certificate of your own](RECOVERY.md#with-a-certificate-of-your-own),
+  chosen on the Installation page, leave `serving-names` out: the override file
+  and `docker compose up -d rootwell` are enough.
 - Then open `https://192.168.1.5:4180` from the other machine.
 - `serving-names` with no names goes back to the host only; remove the
   override file too. The rules for names are in

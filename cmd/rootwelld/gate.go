@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/pem"
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/accountstore"
@@ -67,6 +70,12 @@ type gate struct {
 	// notify tells a watched change through the alert channels: the alert
 	// service's Notify, which tests replace.
 	notify func(ctx context.Context, subject, text string) (told bool, err error)
+	static staticFiles
+	// own is the operator's certificate, nil without one; ownMu orders its
+	// changes. listening are the addresses besides loopback.
+	own       atomic.Pointer[ownServing]
+	ownMu     sync.Mutex
+	listening []string
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS
@@ -100,9 +109,9 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 	g.vault = v
 	g.backups = make(chan struct{}, 1)
 	g.alertStore = alerts.NewStore(v)
-	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, alertLink(linkHost(g.hosts, g.loopback)))
+	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, func(fingerprint string) string { return alertLink(g.linkHost())(fingerprint) })
 	g.watches = watchstore.New(v)
-	g.alertSite = siteLink(linkHost(g.hosts, g.loopback))
+	g.alertSite = func(target string) string { return siteLink(g.linkHost())(target) }
 	g.notify = g.alerts.Notify
 	return g, nil
 }
@@ -143,7 +152,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// HTTPS only, and only for the names this installation answers to: a
 	// rebound DNS name or another port reaches nothing (audit RW-02).
-	if r.TLS == nil || !g.hosts[r.Host] || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost && r.Method != http.MethodDelete) {
+	if r.TLS == nil || !g.answersTo(r.Host) || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost && r.Method != http.MethodDelete) {
 		http.Error(w, "request refused", http.StatusBadRequest)
 		return
 	}
@@ -206,12 +215,17 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/installation":
 		g.installationEndpoint(w, r)
 		return
+	case "/api/installation/certificate":
+		g.ownCertificateEndpoint(w, r)
+		return
+	case "/api/installation/certificate/remove":
+		g.ownCertificateRemoveEndpoint(w, r)
+		return
 	case "/api/backup":
 		g.backupEndpoint(w, r)
 		return
 	// Public: the look every page shares, so sign-in and setup wear it too.
 	case "/schibsted-grotesk.woff2":
-		w.Header().Set("Cache-Control", "no-cache")
 		g.authAsset(w, r, "auth/schibsted-grotesk.woff2", "font/woff2")
 		return
 	case "/rootwell.css", "/theme.js", "/favicon.svg":
@@ -254,16 +268,22 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Someone signed in is sent on by the page itself: it can ask with
 		// its page key. The cookie alone says too little, and a redirect on it
 		// would go round in circles in a browser that lost the key.
-		page := "auth/login.html"
+		//
+		// Where it cannot be read whether there is an account, one counts as
+		// made: nobody is invited to begin anew over one that is there.
+		exists, err := g.accounts.Exists()
+		made := exists || err != nil
 		if r.URL.Path == "/setup" {
-			page = "auth/setup.html"
-		} else if exists, err := g.accounts.Exists(); err == nil && !exists {
+			g.setupPage(w, r, made)
+			return
+		}
+		if !made {
 			// Before the first account there is no one to sign in: the
 			// first visit goes where the account is made.
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
 			return
 		}
-		g.authAsset(w, r, page, "text/html; charset=utf-8")
+		g.authAsset(w, r, "auth/login.html", "text/html; charset=utf-8")
 		return
 	case "/api/website-check":
 		g.websiteCheckEndpoint(w, r, s, signedIn)
@@ -398,11 +418,34 @@ func (g *gate) authAsset(w http.ResponseWriter, r *http.Request, name, contentTy
 		http.Error(w, "asset unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	if r.Method == http.MethodGet {
-		_, _ = w.Write(body)
+	g.sendStatic(w, r, name, contentType, int64(len(body)), time.Time{}, bytes.NewReader(body))
+}
+
+// The body's tag of the setup page before the first account, and once there is
+// one. The page's style sheet and auth.js show what fits.
+const (
+	setupBody     = `<body data-mode="setup">`
+	setupBodyMade = `<body data-mode="setup" data-account="made">`
+)
+
+// setupPage serves the setup page, which says whether there is an account.
+// Rootwell has one: a browser that opens this address again, from its history
+// say, is led to signing in, not asked to make another (ADR 0130). A setup
+// link's code stands in the fragment, which no server is sent, so the page
+// itself finds out whether a link opened it.
+func (g *gate) setupPage(w http.ResponseWriter, r *http.Request, made bool) {
+	if !made {
+		g.authAsset(w, r, "auth/setup.html", "text/html; charset=utf-8")
+		return
 	}
+	body, err := authAssets.ReadFile("auth/setup.html")
+	if err != nil || bytes.Count(body, []byte(setupBody)) != 1 {
+		http.Error(w, "asset unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	body = bytes.Replace(body, []byte(setupBody), []byte(setupBodyMade), 1)
+	// A name of its own: the server keeps each page packed under its name.
+	g.sendStatic(w, r, "auth/setup-made.html", "text/html; charset=utf-8", int64(len(body)), time.Time{}, bytes.NewReader(body))
 }
 
 var workbenchFiles = map[string]string{
@@ -437,16 +480,13 @@ func (g *gate) workbenchAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if strings.HasSuffix(name, ".wasm") {
-		w.Header().Set("Content-Type", "application/wasm")
-	}
-	// The engine is public code of several megabytes: the browser keeps it and
-	// asks again with If-Modified-Since, instead of downloading it on every page
-	// (audit RW-21). Everything else stays no-store.
-	if name == "rootwell.wasm" || name == "wasm_exec.js" {
-		w.Header().Set("Cache-Control", "no-cache")
-	}
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	g.sendStatic(w, r, name, staticTypes[path.Ext(name)], info.Size(), info.ModTime(), f)
+}
+
+// staticTypes are the types of the files in the workbench folder.
+var staticTypes = map[string]string{
+	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+	".svg": "image/svg+xml", ".wasm": "application/wasm",
 }
 
 func methodNotAllowed(w http.ResponseWriter) {

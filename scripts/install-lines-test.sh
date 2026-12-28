@@ -127,7 +127,7 @@ if [ "${install}" = yes ]; then
 	sign
 	mkdir "${tmp}/home"
 	# Not through a pipe: making the vault needs the terminal.
-	(cd "${tmp}/home" && sh "${tmp}/${kind}.sh")
+	(cd "${tmp}/home" && HOME="${tmp}/home" sh "${tmp}/${kind}.sh")
 	exit 0
 fi
 
@@ -162,11 +162,15 @@ exit 35
 EOF
 chmod 755 "${tmp}/flaky/curl"
 front=''
-lines() { # $1 block, [$2 the shell that runs it, with its options]
-	rm -rf "${tmp:?}/home" "${tmp:?}/stub"
-	mkdir "${tmp}/home" "${tmp}/stub"
+lines() { # $1 block, [$2 the shell that runs it, with its options, $3 the folder it is pasted in]
+	if [ -z "${3:-}" ]; then
+		rm -rf "${tmp:?}/home"
+		mkdir "${tmp}/home"
+	fi
+	rm -rf "${tmp:?}/stub"
+	mkdir "${tmp}/stub"
 	# shellcheck disable=SC2086 # the shell's name and its options, split
-	(cd "${tmp}/home" && PATH="${front}${tmp}/bin:${PATH}" STUB="${tmp}/stub" ${2:-sh} "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
+	(cd "${tmp}/home${3:+/$3}" && HOME="${tmp}/home" PATH="${front}${tmp}/bin:${PATH}" STUB="${tmp}/stub" ${2:-sh} "${tmp}/$1.sh") >"${tmp}/out" 2>&1 || true
 }
 handed() { (cd "${tmp}/stub/files" 2>/dev/null && ls -A | LC_ALL=C sort | tr '\n' ' '); }
 same() { # the files root was handed are the build's
@@ -194,6 +198,16 @@ elif [ "$(cat "${tmp}/stub/command")" != "sh install.sh --version=${version}" ] 
 	wrong "a good release did not hand root its two checked files: $(handed)"
 else
 	echo 'ok    a good release reaches the install with its checked files'
+fi
+# Pasted again where the first paste left the person, as after an install that
+# stopped: the same folder, not one inside it (ADR 0126).
+lines online sh "rootwell-${version}"
+if ! verified || ! same install.sh docker-compose.yml; then
+	wrong 'the lines pasted again in their folder did not reach the install'
+elif [ "$(cd "${tmp}/home" && find . -type d | LC_ALL=C sort | tr '\n' ' ')" != ". ./rootwell-${version} " ]; then
+	wrong 'the lines pasted again made a folder inside the first one'
+else
+	echo 'ok    the lines pasted again in their folder start over in the same one'
 fi
 
 lines offline

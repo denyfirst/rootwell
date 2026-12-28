@@ -66,7 +66,7 @@ on_terminal() { # $1 the folder, then install.sh's options; types SAVED once it 
     until [ -e "${tmp}/done" ]; do sleep 0.2; done
   } | {
     cd "${folder}"
-    timeout 300 script -qfec "sh install.sh $*" "${tmp}/out" >/dev/null 2>&1 || status=$?
+    timeout 300 env TERM=xterm script -qfec "sh install.sh $*" "${tmp}/out" >/dev/null 2>&1 || status=$?
     echo "${status}" >"${tmp}/status"
     : >"${tmp}/done"
   }
@@ -88,6 +88,12 @@ authority() {
     grep -q '<title>.* Rootwell</title>' "${tmp}/page" &&
     sha256sum <"${tmp}/ca.pem" | cut -c1-64
 }
+# The file the browser's warning ends with is what Rootwell shows, and every
+# account can read it, as the one that comes over SSH has to (ADR 0131).
+kept() {
+  cmp -s "${etc}/rootwell-ca.pem" "${tmp}/ca.pem" || wrong "after $1, ${etc}/rootwell-ca.pem is not the authority Rootwell shows"
+  [ "$(stat -c '%U %a' "${etc}/rootwell-ca.pem")" = 'root 644' ] || wrong "after $1, ${etc}/rootwell-ca.pem is not a file of root's that all can read"
+}
 runs() { # $1 a release: it is the one installed, and the one Docker runs
   id=$(cd "${etc}" && docker compose ps -q --status running rootwell) && [ -n "${id}" ] &&
     [ "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${id}")" = "$1" ] &&
@@ -99,6 +105,7 @@ state() { # $1 what was done, $2 the release that must run, $3 the authority it 
   runs "$2" || wrong "after $1, $2 does not run"
   [ "$(authority)" = "$3" ] || wrong "after $1, another vault answers"
   [ "$(data)" = "$4" ] || wrong "after $1, the vault is in $(data), not in $4"
+  kept "$1"
   echo "ok    $1"
 }
 
@@ -108,6 +115,20 @@ on_terminal "${old}" --version=v0.0.0-rc1 "--image=rootwell-image_v0.0.0-rc1.tar
 first=$(authority) || wrong 'after the first install, no sign-in page answers'
 state 'a first install, on a terminal' v0.0.0-rc1 "${first}" "${srv}/data"
 grep -q '/setup#code=' "${tmp}/out" || wrong 'the first install gave no setup link'
+# On a real terminal of Docker's, rootwelld marks the recovery code and the link.
+grep -qF "$(printf '\033[30;43mRW1-')" "${tmp}/out" || wrong 'the recovery code does not stand out'
+grep -qF "$(printf '\033[32mhttps://localhost:4180/setup#code=\033[1m')" "${tmp}/out" || wrong 'the setup link does not stand out'
+
+# A browser keeps the pages' files (ADR 0127). An image records no file times, so
+# only a release that is installed shows whether it can: asked again with what the
+# first answer named, the second one is 304 and holds nothing.
+file=https://localhost:4180/rootwell.css
+etag=$(curl -4 -sS --fail --cacert "${tmp}/ca.pem" -D - -o /dev/null "${file}" | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
+again=$(curl -4 -sS --cacert "${tmp}/ca.pem" -H "If-None-Match: ${etag}" -o "${tmp}/again" -w '%{http_code} %{size_download}' "${file}")
+if [ -z "${etag}" ] || [ "${again}" != '304 0' ]; then
+  wrong "a browser gets the pages' files again on every page: ${again}, ETag '${etag}'"
+fi
+echo "ok    a browser keeps the pages' files"
 
 on_terminal "${new}" --version=v0.0.0-rc2 "--image=rootwell-image_v0.0.0-rc2.tar"
 state 'an upgrade, on a terminal' v0.0.0-rc2 "${first}" "${srv}/data"
@@ -117,9 +138,11 @@ state 'an upgrade, on a terminal' v0.0.0-rc2 "${first}" "${srv}/data"
 changed() {
   (cd "${etc}" && docker compose stop rootwell &&
     docker compose run --rm -T maintenance serving-names /data /key/instance.key 192.0.2.7 &&
+    docker compose run --rm -T maintenance authority /data /key/instance.key | tee rootwell-ca.pem &&
     docker compose up -d rootwell) </dev/null >"${tmp}/out" 2>&1 || wrong 'the vault could not be changed under the newer release'
   second=$(authority) || wrong 'the newer release does not answer after its vault changed'
   [ "${second}" != "${first}" ] || wrong 'the change to the vault does not show'
+  kept 'new names'
 }
 changed
 

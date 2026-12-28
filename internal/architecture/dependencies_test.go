@@ -62,13 +62,16 @@ func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
 					(filepath.ToSlash(relative) == "cmd/rootwelld/inventory_lifecycle.go" && importPath == "net/http")
 				allowedLoopbackServer = allowedLoopbackServer || (filepath.ToSlash(relative) == "cmd/rootwelld/history_archive_api.go" && importPath == "net/http")
 				// Sign-in: its endpoints, its known browsers, and the request's address,
-				// parsed for the per-source failure count; no sockets.
+				// parsed for the per-source failure count; and the pages' own files, as
+				// they are sent. No sockets.
 				allowedLoopbackServer = allowedLoopbackServer || (filepath.ToSlash(relative) == "cmd/rootwelld/account_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/passkey_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/installation_api.go" && importPath == "net/http") ||
+					(filepath.ToSlash(relative) == "cmd/rootwelld/own_certificate.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/request_api.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/device.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/page_key.go" && importPath == "net/http") ||
+					(filepath.ToSlash(relative) == "cmd/rootwelld/static.go" && importPath == "net/http") ||
 					(filepath.ToSlash(relative) == "cmd/rootwelld/session.go" && (importPath == "net" || importPath == "net/http" || importPath == "net/netip"))
 				// netip only parses immutable address values; it has no DNS/socket API.
 				allowedAddressParser := (filepath.ToSlash(relative) == "internal/csrworkbench/request.go" || filepath.ToSlash(relative) == "internal/netpolicy/policy.go") && importPath == "net/netip"

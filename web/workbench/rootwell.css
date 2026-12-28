@@ -195,7 +195,9 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .rail-foot { display: grid; gap: 2px; margin-top: auto; }
 .rail-foot .nav-item { font-size: var(--fs-14); min-height: 40px; }
 .credit { margin: var(--sp-3) var(--sp-3) 0; color: var(--ink-faint); font-size: var(--fs-12); }
-.credit-stop { color: var(--brand); }
+/* The organisation's name, drawn as across the family: deny and the stop in its red. */
+.org { font-weight: 700; letter-spacing: -0.02em; color: var(--ink); font-size: var(--fs-14); }
+.org-deny, .credit-stop { color: var(--brand); }
 
 .page { min-width: 0; padding: var(--sp-7) var(--sp-7) var(--sp-8); }
 .page-inner { max-width: var(--content); margin: 0 auto; }
@@ -229,6 +231,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--rule); }
 .card-head h3 { font-size: var(--fs-16); }
 .stack > * + * { margin-top: var(--sp-4); }
+.stack > .error-text:empty { margin-top: 0; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-5); }
 
 /* ── Status pills: the one place verdict colours appear ─────────────────── */
@@ -293,6 +296,11 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .drop .icon-xl { color: var(--tool); }
 .drop strong { font-size: var(--fs-18); }
 .drop span { color: var(--ink-faint); font-size: var(--fs-14); }
+/* While the engine comes, the wait stands where the hint was. */
+.drop > [role="status"]:empty { position: absolute; }
+.drop .busy { display: block; }
+.drop .busy::before { display: inline-block; margin-right: var(--sp-2); vertical-align: -0.1em; }
+.drop:has(> [role="status"]:not(:empty)) > span:not([role]) { display: none; }
 .drop-sm { padding: var(--sp-5); }
 .file-chip {
   display: flex; align-items: center; gap: var(--sp-3);
@@ -453,14 +461,17 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .session-ended a { color: inherit; }
 
 /* ── Sign-in ────────────────────────────────────────────────────────────── */
-.signin { display: grid; place-items: center; min-height: 100vh; padding: var(--sp-5); }
+.signin { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: var(--sp-5); }
 .signin-box { width: min(420px, 100%); }
 .signin-box .wordmark { display: block; margin: 0 0 var(--sp-5); text-align: center; font-size: 2.25rem; }
 .signin-box .card-body > * + * { margin-top: var(--sp-4); }
 /* The phone key's QR: dark modules on white in either theme, as cameras expect. */
 .qr { display: block; width: 216px; height: 216px; background: #fff; border: 1px solid var(--rule); border-radius: var(--r); }
 .qr path { fill: #000; }
-.code-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-5); margin: 0; padding-left: var(--sp-5); font-size: var(--fs-16); }
+/* Recovery codes: each stays whole on its line, in two columns where two fit. */
+.code-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: var(--sp-2) var(--sp-5); max-width: 36rem; margin: var(--sp-4) 0 0; padding: var(--sp-4) var(--sp-4) var(--sp-4) calc(var(--sp-4) + 2em); border: 1px solid var(--rule); border-radius: var(--r); font-size: var(--fs-16); }
+.code-list > li { white-space: nowrap; overflow-wrap: normal; }
+.code-list > li::marker { color: var(--ink-soft); }
 
 /* ── The code from the phone, in six boxes (codes.js) ───────────────────── */
 /* One field over six boxes: its digits are spaced to sit in the boxes, so
@@ -642,7 +653,12 @@ button.stat:hover { border-color: var(--rule-strong); }
 }
 .center { text-align: center; }
 .narrow-page { max-width: 640px; }
+.nowrap { white-space: nowrap; }
+.own-link { font-size: var(--fs-18); font-weight: 600; overflow-wrap: anywhere; }
 .signin-box > * + * { margin-top: var(--sp-4); }
+/* The setup page: to make the account, or once the server says that there is one, to sign in (gate.go, setupPage); a link that replaces its sign-in shows the form again. */
+body:not([data-account="made"]) .once-made, body[data-account="made"] .until-made, body:not([data-account="replace"]) .on-replace { display: none; }
+.signin-box .card-body > .until-made { margin-top: 0; }
 
 /* ── Tool pages: what each one shows, and the sites you already have ────── */
 /* Under the field or the drop zone until there is a result: four tiles that
@@ -675,7 +691,7 @@ button.stat:hover { border-color: var(--rule-strong); }
 /* Wide enough, the cards sit on the left and the summary stays in sight on
    the right; narrower, the summary comes first, as it does in the page. */
 .account { container-type: inline-size; }
-.account-grid { display: grid; gap: var(--sp-4); align-items: start; }
+.account-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 @container (min-width: 860px) {
   .account-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: var(--sp-5); }
   .account-main { grid-column: 1; grid-row: 1; }

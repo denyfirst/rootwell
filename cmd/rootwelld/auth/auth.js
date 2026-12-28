@@ -13,7 +13,7 @@
 
   // send posts body and returns the status and, for JSON answers, the value.
   // One deadline covers the whole exchange.
-  async function send(path, body, method = "POST") {
+  async function send(path, body, method = "POST", most = 16384) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
@@ -23,19 +23,19 @@
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const text = await response.text();
-      if (text.length > 16384) throw new Error("large answer");
+      if (text.length > most) throw new Error("large answer");
       let value = null;
       if (response.ok && (response.headers.get("content-type") || "").split(";")[0].trim() === "application/json") value = JSON.parse(text);
-      return { status: response.status, ok: response.ok, text, value };
+      return { status: response.status, ok: response.ok, text, value, refusal: response.headers.get("X-Rootwell-Refusal") || "" };
     } finally {
       clearTimeout(timer);
     }
   }
 
   // A change that needs a fresh phone code asks for one once, then repeats.
-  async function sendFresh(path, body) {
-    let answer = await send(path, body);
-    if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body);
+  async function sendFresh(path, body, most) {
+    let answer = await send(path, body, "POST", most);
+    if (answer.status === 428 && globalThis.rootwellFresh && await globalThis.rootwellFresh()) answer = await send(path, body, "POST", most);
     if (signedOut(answer)) toSignIn(answer);
     return answer;
   }
@@ -57,6 +57,13 @@
     window.location.assign("/login");
   }
 
+  // The server's line that makes a setup link: for the first account, or, with
+  // its name, one that replaces how that account signs in. A name is letters,
+  // digits, dots, dashes and underscores only (NAME), so it is safe in a line
+  // to paste.
+  const setupLine = (account) => "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key" +
+    (account ? " " + account : "") + "; sudo docker compose up -d rootwell";
+
   const tooMany = "Too many tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
   // The phone's code was right; what it was for could not be written.
@@ -76,9 +83,9 @@
     if (globalThis.rootwellCodes) return globalThis.rootwellCodes.attach(input, $(holder), options);
     return { clear() { input.value = ""; }, reset() { input.value = ""; }, mode: "plain" };
   }
-  // Setting up a phone, here or on the Account page, keeps its own button:
-  // the boxes do not send the code by themselves.
-  const phoneCode = mode === "setup" || mode === "account" ? codeBoxes("phone-code", "phone-boxes", {}) : null;
+  // Setting up a phone, here or on the Account page, sends the code as its
+  // sixth digit arrives, as signing in does. No recovery code is taken there.
+  const phoneCode = mode === "setup" || mode === "account" ? codeBoxes("phone-code", "phone-boxes", { auto: true }) : null;
 
   function showPhone(value) {
     if (!value || typeof value.key !== "string" || !/^[A-Z2-7]{32}$/.test(value.key) || !globalThis.rootwellQR($("phone-qr"), value.qr)) return false;
@@ -282,36 +289,93 @@
     // sign-in that account's name, in the fragment: browsers never send it.
     // Both are filled in, then the fragment leaves the address bar and the
     // history.
-    const linked = new URLSearchParams((window.location.hash || "").slice(1));
-    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
-    const linkedCode = linked.get("code") || "";
-    const linkedName = linked.get("name") || "";
-    const byLink = /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode);
+    const fragment = window.location.hash || "";
+    const inLink = (text) => {
+      const held = new URLSearchParams(text);
+      const code = held.get("code") || "";
+      return { code, name: held.get("name") || "", whole: /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(code) };
+    };
+    let link = inLink(fragment.slice(1));
+    const dropFragment = () => window.history.replaceState(null, "", window.location.pathname);
+    if (window.location.hash) dropFragment();
+    // A link opened where this page is open already changes only the fragment:
+    // the browser loads nothing, and its code stayed out (ADR 0131). The page then
+    // loads again, so that the server also says again whether there is an account.
+    // Not once an account is on its way: the phone's key and the recovery codes
+    // show only once, so there the link just leaves the address.
+    window.addEventListener("hashchange", () => {
+      const opened = window.location.hash;
+      if (!opened) return;
+      if ((inLink(opened.slice(1)).whole || opened === "#lost") && !$("setup-step").hidden && !$("setup-form").dataset.busy) window.location.reload();
+      else dropFragment();
+    });
+    // The server says in the page whether there is an account (gate.go,
+    // setupPage). Then only a link that names it is of use, and without one
+    // the page leads to signing in: the first account's link, opened again,
+    // or the address from the browser's history, makes no second one.
+    const made = document.body.dataset.account === "made";
+    const usable = link.whole && (!made || NAME.test(link.name));
+    function replaceSignIn(account, what) {
+      if (made) document.body.dataset.account = "replace";
+      $("name").value = account;
+      $("title").textContent = "Choose a new password";
+      $("setup-intro").textContent = what + " replaces the password and the phone of " + account + ". Choose a new password; your phone comes next.";
+      $("setup-line").textContent = setupLine(account);
+    }
     // Someone signed in has no use for this page, unless a setup link brought
     // them here.
-    if (!byLink) {
+    if (!usable) {
       void send("/api/session", undefined, "GET").then((answer) => {
         if (answer.ok && answer.value && answer.value.stage === "ready") window.location.assign("/certificates");
       }).catch(() => {});
     }
-    if (byLink) {
-      $("setup-code").value = linkedCode;
+    function fillIn() {
+      $("setup-code").value = link.code;
       $("setup-code-note").textContent = "Filled in from your link";
-      if (NAME.test(linkedName)) {
-        $("name").value = linkedName;
-        $("title").textContent = "Choose a new password";
-        $("setup-intro").textContent = "This link replaces the password and the phone of " + linkedName + ". Choose a new password; your phone comes next.";
+      if (NAME.test(link.name)) {
+        replaceSignIn(link.name, "This link");
         $("password").focus();
       } else {
         $("name").focus();
       }
+    }
+    if (usable) fillIn();
+    // The whole link does as well as its code: it is what the server prints, and
+    // what a person copies. The code stays in the field, and the rest of the link
+    // does what opening it does.
+    $("setup-code").addEventListener("input", () => {
+      const typed = $("setup-code").value;
+      const from = typed.indexOf("code=");
+      const pasted = inLink(from < 0 ? "" : typed.slice(from).trim());
+      if (!pasted.whole) return;
+      link = pasted;
+      fillIn();
+    });
+    // The line on the server needs the account's name, so it shows once a name
+    // is typed. Someone who cannot open the link here types its code.
+    const lostName = () => $("lost-name").value.trim();
+    $("lost-name").addEventListener("input", () => {
+      const known = NAME.test(lostName());
+      $("lost-step").hidden = !known;
+      $("lost-line").textContent = known ? setupLine(lostName()) : "";
+    });
+    $("lost-code").addEventListener("click", () => {
+      if (!NAME.test(lostName())) return;
+      replaceSignIn(lostName(), "The setup code");
+      $("setup-code-note").textContent = "Or only its code, between code= and &name";
+      $("setup-code").focus();
+    });
+    if (made && fragment === "#lost") {
+      $("lost").open = true;
+      $("lost-name").focus();
     }
     guard($("setup-form"), async () => {
       const code = $("setup-code").value.trim();
       name = $("name").value.trim();
       const password = $("password").value;
       const again = $("confirm").value;
-      if (!code) return say("Enter the setup code from the server.");
+      if (!code) return say("Enter the setup link, or its code.");
+      if (code.length > 64) return say("That is not a setup link or its code. Copy the last line the installer printed.");
       if (!NAME.test(name)) return say("Choose a name of letters and digits; dots, dashes and underscores may follow.");
       if ([...password].length < 15) return say("Choose a password of at least 15 characters.");
       if (password !== again) return say("The two passwords differ.");
@@ -328,11 +392,13 @@
       }
       // A code that does not work needs a new link: the line that makes one
       // is on this page, so it opens rather than naming a command.
-      if (answer.status === 401) return codeRefused("That setup code does not work" + (linkedName && name === linkedName ? " for " + linkedName : "") + ", or it has run out.");
+      if (answer.status === 401) return codeRefused("That setup code does not work" + (link.name && name === link.name ? " for " + link.name : "") + ", or it has run out.");
       say(answer.status === 429 ? tooMany :
         answer.status === 400 ? "Choose a password of at least 15 characters that is not a common one." : failed);
     });
     function codeRefused(text) {
+      // With an account made, a line without its name is refused.
+      if (made) $("setup-line").textContent = setupLine(name);
       $("setup-more").open = true;
       say(text + " Make a new link with the line under “No link, or it ran out?”.");
     }
@@ -409,9 +475,8 @@
       if (!answer.ok || !answer.value || answer.value.stage !== "ready") return window.location.assign("/login");
       name = String(answer.value.name || "");
       $("account-name").textContent = name;
-      // The server line that makes a setup link for this account, ready to
-      // paste: a name is letters, digits, dots, dashes and underscores only.
-      if (NAME.test(name)) $("lost-line").textContent = "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key " + name + "; sudo docker compose up -d rootwell";
+      // The server's line for this account, ready to paste.
+      if (NAME.test(name)) $("lost-line").textContent = setupLine(name);
       left(Number(answer.value.recovery_left) || 0);
     }).catch(() => {});
     guard($("password-form"), async () => {
@@ -515,14 +580,110 @@
   }
   // ── Installation ────────────────────────────────────────────────────────
   if (mode === "installation") {
-    void send("/api/installation", undefined, "GET").then((answer) => {
+    // A list of certificates comes with it, each with its names.
+    const mostInstallation = 262144;
+    void send("/api/installation", undefined, "GET", mostInstallation).then((answer) => {
       if (!answer.ok || !answer.value) return say(failed);
       const v = answer.value;
       $("names").textContent = (Array.isArray(v.names) ? v.names : []).join(", ");
       $("fingerprint").textContent = String(v.fingerprint || "");
       $("serving").textContent = "The server certificate renews itself; this one lasts until " + String(v.serving_until || "").slice(0, 10) + ".";
       $("contents").textContent = Number(v.certificates) === 1 ? "1 certificate is saved." : Number(v.certificates) + " certificates are saved.";
+      drawOwn(v);
     }).catch(() => say(failed));
+
+    // A certificate of the operator's own (ADR 0128): which one browsers get
+    // at which name. The server decides whether it fits.
+    let own = null, choices = [];
+    const day = (value) => String(value || "").slice(0, 10);
+    const sayOwn = (text) => { $("own-status").textContent = text || ""; };
+    // The name offered for a certificate: its first, or one below a wildcard.
+    // The name a wildcard stands on is most often a website's already.
+    const firstName = (choice) => {
+      const names = choice ? choice.names : [];
+      const wildcard = names.find((n) => n.startsWith("*."));
+      return names.find((n) => !n.startsWith("*.") && !names.includes("*." + n)) || (wildcard ? "rootwell" + wildcard.slice(1) : names[0] || "");
+    };
+    const label = (choice) => choice.names[0] + (choice.names.length > 1 ? " and " + (choice.names.length - 1) + " more" : "") +
+      " · " + choice.issuer + " · ends " + day(choice.not_after);
+    function openOwnForm(cancel) {
+      $("own-used").hidden = true;
+      $("own-none").hidden = choices.length > 0;
+      $("own-form").hidden = choices.length === 0;
+      $("own-cancel").hidden = !cancel;
+      const list = $("own-certificate");
+      list.replaceChildren(...choices.map((choice) => {
+        const option = document.createElement("option");
+        option.value = choice.fingerprint;
+        option.textContent = label(choice);
+        return option;
+      }));
+      const now = own && choices.find((choice) => choice.fingerprint === own.fingerprint);
+      if (choices.length) list.value = (now || choices[0]).fingerprint;
+      $("own-name").value = own ? own.name : firstName(choices[0]);
+    }
+    function drawOwn(v) {
+      choices = (Array.isArray(v.own_choices) ? v.own_choices : []).filter((c) => c && Array.isArray(c.names) && c.names.length);
+      own = v.own && typeof v.own.name === "string" ? v.own : null;
+      const pill = $("own-pill");
+      pill.hidden = !own;
+      if (!own) return openOwnForm(false);
+      const good = own.state === "used";
+      pill.className = "pill pill-" + (good ? "good" : "bad");
+      pill.textContent = good ? "In use" : own.state === "ended" ? "Ended" : "Not found";
+      $("own-form").hidden = true;
+      $("own-none").hidden = true;
+      $("own-used").hidden = false;
+      $("own-link").href = "https://" + own.name + ":4180/";
+      $("own-link").textContent = "https://" + own.name + ":4180";
+      $("own-issuer").textContent = own.issuer || "Unknown";
+      $("own-ends").textContent = day(own.not_after) || "Unknown";
+      $("own-notice").className = "notice bad";
+      $("own-notice").textContent = own.state === "ended" ? "It has ended, so browsers refuse this name. Add a newer one in Certificates, or choose another." :
+        "It is not among the certificates kept here any more, or has no key. Browsers refuse this name until you choose another.";
+      $("own-notice").hidden = good;
+      $("own-next").hidden = !good;
+      $("own-listening").hidden = !good || (Array.isArray(v.listening) && v.listening.length > 0);
+    }
+    // What a refused choice means, by the server's own word for it.
+    const ownRefusals = {
+      "own-name": "Enter a DNS name, such as rootwell.example.com.",
+      "own-not-covered": "This certificate is not for that name.",
+      "own-not-usable": "Browsers would not take this certificate from a website. Choose another.",
+      "own-here": "You are at this name now. Open Rootwell at https://localhost:4180 to change it.",
+    };
+    const sayRefused = (answer) => sayOwn(ownRefusals[answer.refusal] || (answer.status === 428 ? "Nothing changed. That needs a code from your phone." :
+      answer.status === 404 ? "That certificate is not kept here any more. Reload this page." : failed));
+    $("own-certificate").addEventListener("change", () => {
+      sayOwn("");
+      $("own-name").value = firstName(choices.find((choice) => choice.fingerprint === $("own-certificate").value));
+    });
+    $("own-name").addEventListener("input", () => sayOwn(""));
+    $("own-change").addEventListener("click", () => { sayOwn(""); openOwnForm(true); $("own-certificate").focus(); });
+    $("own-cancel").addEventListener("click", () => { sayOwn(""); $("own-form").hidden = true; $("own-none").hidden = true; $("own-used").hidden = false; });
+    guard($("own-form"), async () => {
+      sayOwn("");
+      const answer = await sendFresh("/api/installation/certificate", { name: $("own-name").value.trim(), fingerprint: $("own-certificate").value }, mostInstallation);
+      if (answer.status !== 200 || !answer.value) return sayRefused(answer);
+      drawOwn(answer.value);
+      say("Browsers get your certificate at " + own.name + ". You sign in there anew.");
+    });
+    $("own-remove").addEventListener("click", async () => {
+      const button = $("own-remove");
+      if (button.disabled) return;
+      button.disabled = true;
+      sayOwn("");
+      try {
+        const answer = await sendFresh("/api/installation/certificate/remove", {}, mostInstallation);
+        if (answer.status !== 200 || !answer.value) return sayRefused(answer);
+        drawOwn(answer.value);
+        say("Rootwell shows only its own certificate again. Yours stays in Certificates.");
+      } catch {
+        sayOwn(failed);
+      } finally {
+        button.disabled = false;
+      }
+    });
     // The backup is a file, not JSON: it is fetched and handed to the browser
     // as a download, after a fresh code when Rootwell asks for one.
     const fetchBackup = () => fetch("/api/backup", {

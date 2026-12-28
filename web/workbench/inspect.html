@@ -30,7 +30,7 @@
   <div class="rail-foot">
     <button class="nav-item" id="theme-toggle" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="soft-fill" d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg><span class="label-text">Theme</span></button>
     <button class="nav-item" id="rail-sign-out" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 4.5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/></svg><span class="label-text">Sign out</span></button>
-    <p class="credit">rootwell, by denyfirst<span class="credit-stop">.</span></p>
+    <p class="credit">by <span class="org"><span class="org-deny">deny</span>first<span class="credit-stop">.</span></span></p>
   </div>
 </aside>
 <main class="page"><div class="page-inner">
@@ -41,7 +41,9 @@
     <strong>Drop a certificate file</strong>
     <span>or click to choose · PEM, CRT, CER, DER or P7B, up to 8 files</span>
     <input class="file-input" id="inspect-file" type="file" multiple accept=".pem,.crt,.cer,.der,.p7b,.p7c,.txt,.ca-bundle">
+    <span id="inspect-wait" role="status" aria-live="polite"></span>
   </label>
+  <p class="notice bad" id="inspect-error" role="alert" hidden></p>
   <section class="intro" id="inspect-intro" aria-labelledby="inspect-intro-title">
     <h2 class="intro-title" id="inspect-intro-title">What Inspect shows</h2>
     <div class="intro-grid">
@@ -56,7 +58,6 @@
     <div><strong id="inspect-chip-name"></strong><small id="inspect-chip-info"></small></div>
     <button class="btn btn-secondary btn-sm" id="inspect-again" type="button">Choose another file</button>
   </div>
-  <p class="notice bad" id="inspect-error" role="alert" hidden></p>
   <div class="stack" id="inspect-result" hidden></div>
   <section class="card" id="key-card" hidden>
     <div class="card-head"><h3>Check a private key</h3></div>

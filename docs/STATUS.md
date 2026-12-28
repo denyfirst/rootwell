@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-26 December 2026. The first release is `v0.1.0`. No person has audited Rootwell:
+28 December 2026. The first release is `v0.1.0`. No person has audited Rootwell:
 until a specialist has read how it keeps keys, give it only certificates and
 keys you can replace. The plan is [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the
 review behind it is [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -53,6 +53,21 @@ high severity, one point of medium, in the guide, and fifteen smaller ones, clos
 same day. One more read what closed those, and found six small points, closed too
 (ADR 0125). The dry run with the signing script as they left it, on `v0.1.0-rc10`, passed
 the same day.
+
+The first install on a rented server, by the owner as a new user, worked, and showed
+where a person is left alone: one wrong key ended it, the `ssh` line had no port, SSH had
+to be opened by hand, and what to do next was hard to find. All of it is changed since 27
+December (ADR 0126). Through SSH the pages were hardly usable: a released image had the
+browser download the whole engine, 9.8 MB, on every page. It keeps it now, and going from
+one page to the next takes some kilobytes (ADR 0127).
+
+The owner went on with it there until 28 December, from `v0.1.0-rc10` to `v0.1.0-rc14`:
+upgrades, going back, a reboot, removal and a second install from nothing all worked.
+What was hard on the way is changed. The engine comes only when a page needs it (ADR
+0129). The setup page says when there is an account already (ADR 0130). A setup link works
+in a page that is open already, and one line over SSH ends the browser's warning (ADR
+0131). Rootwell can also show a certificate of the operator's own (ADR 0128); that was not
+tried there.
 
 Renewal through ACME and delivery to servers come after the first release.
 
@@ -204,12 +219,18 @@ Renewal through ACME and delivery to servers come after the first release.
 - Its first start makes Rootwell's own certificate authority, kept in the
   vault. It signs a 90-day server certificate, which the running server
   replaces 30 days before it ends.
-- A browser trusts the authority once: download `/rootwell-ca.pem`, linked
-  from the sign-in page, and check that its fingerprint matches the one
-  `rootwelld` prints at every start.
+- A browser trusts the authority once, and until then it warns, although the
+  connection is encrypted. `install.sh` prints one line for Windows and one for
+  macOS that take the authority from the server over SSH and trust it (ADR 0131,
+  C128). Without SSH, the guide's lines trust the download of `/rootwell-ca.pem`
+  only if its fingerprint is the one `rootwelld` prints at every start (ADR
+  0130, C127).
 - It answers on this host's own names: `localhost`, `127.0.0.1` and `::1`.
   `rootwelld serving-names` adds LAN or VPN names and makes a new authority
   for them; `serve --listen <address>` then answers on such an address too.
+- At one more DNS name it can show a certificate of the operator's own, chosen
+  on the Installation page among those kept in Rootwell. It follows a renewal by
+  itself; `localhost` keeps Rootwell's own certificate (ADR 0128, C125).
 
 **Installation and backups (Linux only)**
 - The Installation page shows the names Rootwell answers to on port 4180,
@@ -245,10 +266,9 @@ Renewal through ACME and delivery to servers come after the first release.
 - The six-digit code goes in six boxes, on sign-in, in the fresh-code dialog
   and when a phone is set up. They are one real field, so pasting, the
   browser's one-time-code autofill and screen readers work as in any field.
-  On sign-in and in the dialog the sixth digit sends the code; a letter, or
+  The sixth digit sends the code. On sign-in and in the dialog a letter, or
   **Use a recovery code** under the boxes, turns them into one plain field.
-  Setting up a phone keeps its button. A code short of six digits is not
-  sent, so it spends no try.
+  A code short of six digits is not sent, so it spends no try.
 - **Passkeys**, optional: a passkey added on the Account page signs in in
   place of the phone code, with the device's fingerprint, face or PIN, and
   answers the fresh-code dialog too. It works only on the name it was added
@@ -407,7 +427,13 @@ Renewal through ACME and delivery to servers come after the first release.
     pushes a tag asks for open pull requests by itself since then;
   - one the same day on `v0.1.0-rc10`, because `release.ps1` had changed again
     (ADR 0125): the same 15 files in all three builds, and the signature good for
-    Rootwell alone. The draft was deleted; the tag stays.
+    Rootwell alone. The draft was deleted; the tag stays;
+  - four more on 27 and 28 December, on `v0.1.0-rc11` to `v0.1.0-rc14`, with the
+    same signing and build scripts, for the owner's test on a rented server: each
+    time the same 15 files in all three builds, the signature good for Rootwell
+    alone, and the image read back anonymously. Each one's signed files then went
+    over the one before on a real Docker, by the guide's own lines, back again,
+    over it once more, and were removed. The drafts were deleted; the tags stay.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if

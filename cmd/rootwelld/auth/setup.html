@@ -18,13 +18,30 @@
 <body data-mode="setup">
 <main class="signin"><div class="signin-box">
   <p class="wordmark">rootwell<span class="wordmark-stop">.</span></p>
-  <section class="card" aria-labelledby="title"><div class="card-body">
-    <div id="setup-step">
+  <section class="card"><div class="card-body">
+    <div class="stack once-made" id="account-step">
+      <h1>Already set up</h1>
+      <p class="soft">This Rootwell has its account. Sign in with your name, your password and your phone.</p>
+      <a class="btn btn-block" href="/login">Sign in</a>
+      <details class="more" id="lost">
+        <summary>Can't sign in?</summary>
+        <div class="stack">
+          <p class="meta">Without your phone, sign in with one of your recovery codes. If you lost those too, or your password, a setup link from the server lets you in again. It sets a new password, a new phone and new recovery codes, and removes every passkey. Your certificates stay.</p>
+          <div class="field"><label for="lost-name">Your account's name</label><input class="input" id="lost-name" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64"></div>
+          <div class="stack" id="lost-step" hidden>
+            <p class="meta">On the server, this line makes the link and prints it. Open the link in this browser.</p>
+            <p class="meta mono" id="lost-line"></p>
+            <button class="btn btn-ghost btn-block" id="lost-code" type="button">Copy the link in here instead</button>
+          </div>
+        </div>
+      </details>
+    </div>
+    <div class="until-made" id="setup-step">
       <p class="meta">Step 1 of 3</p>
       <h1 id="title">Create your account</h1>
       <form class="stack" id="setup-form" method="post" action="/api/setup">
-        <p class="soft" id="setup-intro">Open the setup link the installer printed at its end: it fills in the code. Then choose the name and the password you sign in with.</p>
-        <div class="field"><label for="setup-code">Setup code<span class="muted" id="setup-code-note"></span></label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus></div>
+        <p class="soft" id="setup-intro">Open the setup link, the last line the installer printed: it fills in the code. Or copy that line into the first field. Then choose the name and the password you sign in with.</p>
+        <div class="field"><label for="setup-code">Setup link<span class="muted" id="setup-code-note">Or only its code, after code=</span></label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required autofocus></div>
         <div class="field"><label for="name">Name<span class="muted">Letters and digits; you sign in with it</span></label><input class="input" id="name" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></div>
         <div class="field"><label for="password">Password<span class="muted">At least 15 characters</span></label><input class="input" id="password" type="password" autocomplete="new-password" minlength="15" required></div>
         <div class="field"><label for="confirm">Password again</label><input class="input" id="confirm" type="password" autocomplete="new-password" minlength="15" required></div>
@@ -33,7 +50,7 @@
       <details class="more" id="setup-more">
         <summary>No link, or it ran out?</summary>
         <p class="meta">On the server, this line makes a new link and prints it:</p>
-        <p class="meta mono">cd /etc/rootwell &amp;&amp; sudo docker compose stop rootwell &amp;&amp; sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell</p>
+        <p class="meta mono" id="setup-line">cd /etc/rootwell &amp;&amp; sudo docker compose stop rootwell &amp;&amp; sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell</p>
       </details>
     </div>
     <div class="stack" id="phone-step" hidden>
@@ -57,8 +74,9 @@
     </div>
     <p class="error-text" id="status" role="alert" aria-live="polite"></p>
   </div></section>
-  <p class="meta center"><a href="/login">Sign in instead</a></p>
-  <p class="credit center">rootwell, by denyfirst<span class="credit-stop">.</span></p>
+  <p class="meta center on-replace"><a href="/login">Sign in instead</a></p>
+  <p class="meta center">Did the browser warn about this page? It does not know <a href="/rootwell-ca.pem">Rootwell's own certificate authority</a> yet. The installer's step “end the browser's warning” has one line for that.</p>
+  <p class="credit center">by <span class="org"><span class="org-deny">deny</span>first<span class="credit-stop">.</span></span></p>
 </div></main>
 </body>
 </html>

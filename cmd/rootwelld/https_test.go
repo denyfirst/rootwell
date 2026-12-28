@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -207,20 +208,30 @@ func TestListenTakesOnlyCoveredHostAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := servingstore.Serving{Names: names}
-	if got, err := listenAddresses([]string{"192.0.2.10", "2001:db8::10"}, s); err != nil || len(got) != 2 {
-		t.Fatalf("covered addresses: %v %v", got, err)
-	}
-	for _, bad := range []string{"0.0.0.0", "::", "127.0.0.1", "::1", "192.0.2.11", "rootwell.lan", "224.0.0.1", ""} {
-		if _, err := listenAddresses([]string{bad}, s); err == nil {
-			t.Fatalf("--listen %q was accepted", bad)
+	for _, own := range []bool{false, true} {
+		if got, idle, err := listenAddresses([]string{"192.0.2.10", "2001:db8::10"}, s, own); err != nil || len(got) != 2 || len(idle) != 0 {
+			t.Fatalf("covered addresses: %v %v %v", got, idle, err)
 		}
+		for _, bad := range []string{"0.0.0.0", "::", "127.0.0.1", "::1", "rootwell.lan", "224.0.0.1", ""} {
+			if _, _, err := listenAddresses([]string{bad}, s, own); err == nil {
+				t.Fatalf("--listen %q was accepted", bad)
+			}
+		}
+	}
+	// An address no name leads to is not listened on, and does not keep
+	// Rootwell from starting; a name of the operator's may lead anywhere.
+	if got, idle, err := listenAddresses([]string{"192.0.2.11", "192.0.2.10"}, s, false); err != nil || !slices.Equal(got, []string{"192.0.2.10"}) || !slices.Equal(idle, []string{"192.0.2.11"}) {
+		t.Fatalf("an uncovered address: %v %v %v", got, idle, err)
+	}
+	if got, idle, err := listenAddresses([]string{"192.0.2.11"}, s, true); err != nil || !slices.Equal(got, []string{"192.0.2.11"}) || len(idle) != 0 {
+		t.Fatalf("an address for a name of the operator's: %v %v %v", got, idle, err)
 	}
 	// Every address, loopback and multicast stay refused even if a damaged
 	// record listed them as covered.
 	damaged := servingstore.Serving{Names: servecert.Names{IPs: []netip.Addr{netip.IPv4Unspecified(), netip.IPv6Unspecified(),
 		netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("224.0.0.1")}}}
 	for _, bad := range []string{"0.0.0.0", "::", "127.0.0.1", "224.0.0.1"} {
-		if _, err := listenAddresses([]string{bad}, damaged); err == nil {
+		if _, _, err := listenAddresses([]string{bad}, damaged, true); err == nil {
 			t.Fatalf("--listen %q was accepted from a damaged record", bad)
 		}
 	}

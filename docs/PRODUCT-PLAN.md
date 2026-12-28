@@ -400,6 +400,10 @@ since 24 December was then read once more, and the dry run after those fixes, on
 `v0.1.0-rc9`, passed on 27 December (ADR 0124). Those fixes were read too, and the dry
 run with what came of it, on `v0.1.0-rc10`, passed the same day (ADR 0125).
 
+The owner then used Rootwell on a rented server, as a new user would, from
+`v0.1.0-rc10` to `v0.1.0-rc14`. What was hard there is changed (ADR 0126, 0127 and
+0129 to 0131). The test ended on 28 December.
+
 **Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
 
 **Later:**

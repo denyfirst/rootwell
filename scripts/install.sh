@@ -22,9 +22,12 @@
 #   - makes the vault, the key and the backup directories, private to the
 #     user the container runs as;
 #   - makes the vault, showing its recovery code once (you type SAVED);
-#   - starts Rootwell, and prints how to open it: the SSH line with this
-#     server's address, its authority's fingerprint and, last, the setup
-#     link for the first account.
+#   - starts Rootwell;
+#   - where this server's SSH does not let you through to it, asks whether to
+#     allow your account that one port, and changes nothing without a yes;
+#   - prints how to open it: the SSH line with this server's address and port,
+#     its authority's fingerprint and, last, the setup link for the first
+#     account.
 # An upgrade copies the vault into the backup directory first, then starts
 # the new release on it; only the last upgrade's copy is kept (ADR 0104).
 # Going back restores that copy into a new data directory and starts the
@@ -53,7 +56,27 @@ unset COMPOSE_PROJECT_NAME COMPOSE_PROFILES
 
 refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 stopped() { printf 'install stopped: %s\n' "$1" >&2; exit 1; }
-say() { printf '==> %s\n' "$1"; }
+say() { printf '%s==>%s %s\n' "${strong}" "${plain}" "$1"; }
+
+# What a person has to do stands apart from what the installation says on its
+# way: a heading between two lines, then numbered steps that begin with where
+# each is done. The lines and the numbers do that alone; colour only helps, on a
+# terminal that has it, unless NO_COLOR asks for none: green is what a person
+# runs or opens, bold what they compare. rootwelld marks the recovery code and the
+# setup link the same way, and is told where there is to be no colour.
+strong='' run='' exact='' plain='' unmarked='-e NO_COLOR=1'
+if test -t 1 && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  strong=$(printf '\033[1;36m') run=$(printf '\033[32m') exact=$(printf '\033[1m') plain=$(printf '\033[0m') unmarked=''
+fi
+heading() {
+  bar='────────────────────────────────────────────────────────────────────────'
+  printf '\n%s%s\n  %s\n%s%s\n' "${strong}" "${bar}" "$1" "${bar}" "${plain}"
+}
+number=0
+step() { # $1 where it is done, $2 what is done there
+  number=$((number + 1))
+  printf '\n%s%s. %s: %s%s\n\n' "${strong}" "${number}" "$1" "$2" "${plain}"
+}
 
 # A release: vX.Y.Z, or a candidate for it, vX.Y.Z-rcN. Its characters are
 # checked first: grep matches line by line, so a second line could otherwise
@@ -220,7 +243,7 @@ swap() {
 settle() { sync "$1" 2>/dev/null || sync; }
 # The new files a stopped run left beside those they were to replace.
 drop_new() {
-  rm -f -- "${etc}/.env.new" "${etc}/release.new" "${etc}/last-step.new" \
+  rm -f -- "${etc}/.env.new" "${etc}/release.new" "${etc}/last-step.new" "${etc}/rootwell-ca.pem.new" \
     "${etc}/docker-compose.yml.new" "${etc}"/docker-compose-v*.yml.new
 }
 
@@ -493,56 +516,110 @@ started() {
 }
 no_account() { since_start | grep -q '^No account yet'; }
 
+# Rootwell's certificate authority, which is public, in a file of root's that
+# every account here can read: the line that ends the browser's warning takes it
+# from there over SSH (ADR 0131). It comes out of the vault, so Rootwell is
+# stopped for it. Where it cannot be had, as from a release that does not know the
+# command, no file is left that names another one, and nothing else stops for it.
+keep_authority() {
+  if authority=$(compose run --rm -T maintenance authority /data /key/instance.key </dev/null 2>/dev/null) &&
+    printf '%s\n' "${authority}" | beside rootwell-ca.pem && one_certificate "${etc}/rootwell-ca.pem.new" &&
+    mv -- "${etc}/rootwell-ca.pem.new" "${etc}/rootwell-ca.pem"; then
+    settle "${etc}"
+  else
+    rm -f -- "${etc}/rootwell-ca.pem.new" "${etc}/rootwell-ca.pem"
+  fi
+}
+one_certificate() {
+  awk 'NR == 1 { good = $0 == "-----BEGIN CERTIFICATE-----"; next }
+    ended { good = 0 }
+    $0 == "-----END CERTIFICATE-----" { ended = 1; next }
+    $0 !~ /^[A-Za-z0-9+\/=]+$/ { good = 0 }
+    END { exit !(good && ended && NR > 2) }' "$1"
+}
+guide="https://github.com/denyfirst/rootwell/blob/${version}/docs/RECOVERY.md#trust-rootwells-certificate-authority"
+
 # What the person needs, in order, with the setup link last, where it is
-# easy to find: the address they reach this server at, and the fingerprint
-# of the authority Rootwell made on its first start. The link goes to a
-# terminal only; elsewhere the line that makes one is printed instead.
+# easy to find: the lines for SSH, if it lets nothing through yet, the address
+# and the port they reach this server at, and the fingerprint of the authority
+# Rootwell made on its first start. The link goes to a terminal only; elsewhere
+# the line that makes one is printed instead.
 finish() {
   fingerprint=$(since_start | grep -A1 'fingerprint is' | tail -n 1 | tr -d ' \r')
   address=$(reached)
   [ -n "${address}" ] || address=$(hostname)
-  account=$(person)
+  let_ssh_through
   login=${account:+${account}@}${address}
-  newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
-  cat <<END
-
-Rootwell ${version} runs, on port 4180 of this server's loopback only.
-Its settings are in ${etc}, and its commands run there:
-  cd ${etc} && sudo docker compose ...
-END
-  forwarding
-  cat <<END
-
-To start, on your own computer:
-
-1. Open a terminal and connect with this line. Keep that window open while
-   you use Rootwell:
-
-     ssh -L 4180:127.0.0.1:4180 ${login}
-
-2. Browsers warn about Rootwell's pages until they trust its own
-   certificate authority. Download https://localhost:4180/rootwell-ca.pem,
-   check that its fingerprint is this one (compare it; nothing to type)
-
-     ${fingerprint}
-
-   and trust it (docs/RECOVERY.md).
-
-3. Open the setup link, the last line below, in your browser and choose a
-   name and a password. No link, or it ran out? This line, on this server,
-   makes a new one:
-
-     ${newlink}
-
-END
-  if ! test -t 1; then
-    printf 'The setup link is shown on a terminal only: run the line in step 3 there.\n'
-    return
-  fi
-  # The link is made last: the vault is closed to it while Rootwell runs.
+  connect="ssh $(ssh_port)"
+  # The authority and the setup link come out of the vault, which Rootwell holds
+  # while it runs.
   compose stop rootwell >/dev/null 2>&1 || true
-  compose run --rm maintenance setup-code /data /key/instance.key \
-    || printf '\nThe setup link was not made. Make one with the line in step 3.\n'
+  keep_authority
+  newlink="cd ${etc} && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key; sudo docker compose up -d rootwell"
+  heading "Rootwell ${version} runs. These steps open it:"
+  case "${ssh_says}" in *'sudo sshd -t'*)
+    step 'ON THIS SERVER' "let SSH through to Rootwell"
+    printf '%s\n' "${ssh_says}" | sed 1d
+    ssh_says='' ;;
+  esac
+  step 'ON YOUR OWN COMPUTER' 'connect'
+  cat <<END
+Open a terminal there and run this line. Keep its window open while you use
+Rootwell:
+
+     ${run}${connect}-L 4180:127.0.0.1:4180 ${login}${plain}
+
+Do you connect with a line of your own, such as a name from ~/.ssh/config?
+Then add the same to that line instead: ssh -L 4180:127.0.0.1:4180 my-server
+END
+  [ -z "${ssh_says}" ] || printf '%s\n' "${ssh_says}"
+  step 'ON YOUR OWN COMPUTER' "end the browser's warning"
+  cat <<END
+What you do in Rootwell is encrypted already, with or without this step. The
+browser warns only because it does not know yet who made the certificate:
+Rootwell did, on this server.
+END
+  if test -f "${etc}/rootwell-ca.pem"; then
+    cat <<END
+
+One line ends the warning, once on each computer. Run it in a second terminal
+window.
+
+On Windows, in PowerShell. Answer Yes to what Windows asks, in a window that can
+open behind the others:
+
+     ${run}${connect}${login} cat ${etc}/rootwell-ca.pem | Out-File -Encoding ascii \$env:TEMP\\rootwell-ca.pem; Import-Certificate \$env:TEMP\\rootwell-ca.pem -CertStoreLocation Cert:\\CurrentUser\\Root${plain}
+
+On macOS, in Terminal. It asks for your password:
+
+     ${run}${connect}${login} cat ${etc}/rootwell-ca.pem >"\$TMPDIR/rootwell-ca.pem" && security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db "\$TMPDIR/rootwell-ca.pem"${plain}
+
+Then close the browser, all its windows, and open it again. With an SSH line of
+your own, put that before the word cat: ssh my-server cat ...
+
+For Linux, and without SSH to this server, this page shows the way. It may ask
+for this fingerprint:
+END
+  else
+    cat <<END
+
+This page shows how to end that, once on each computer. It asks for this
+fingerprint:
+END
+  fi
+  cat <<END
+
+     ${exact}${fingerprint}${plain}
+     ${guide}
+END
+  step 'IN YOUR BROWSER' 'make your account'
+  if test -t 1; then
+    # shellcheck disable=SC2086 # nothing, or an option and its value
+    compose run --rm ${unmarked} maintenance setup-code /data /key/instance.key \
+      || printf '\nThe setup link was not made. This line, on this server, makes one:\n\n     %s\n' "${newlink}"
+  else
+    printf 'The setup link is shown on a terminal only. This line, on this server, makes one:\n\n     %s\n' "${newlink}"
+  fi
   { start >/dev/null 2>&1 && started; } || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
 }
 # The SSH connection this script runs in, as client, its port, server, its
@@ -563,6 +640,13 @@ reached() {
   if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
   ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 }
+# The port their SSH session reached this server at, as an option of ssh, where
+# it is not the one ssh takes by itself (ADR 0126).
+ssh_port() {
+  # shellcheck disable=SC2046 # four fields, split on purpose
+  set -- $(connection)
+  case "${4:-22}" in 22 | *[!0-9]*) ;; *) printf -- '-p %s ' "$4" ;; esac
+}
 # The account the person signs in to this server with: the one sudo was run
 # from, else the terminal's login, else this one. A name goes into the lines
 # to paste only if it is a plain account name.
@@ -579,7 +663,7 @@ unanswered() {
   cat <<END
 
 This server's SSH did not say whether ${account:-your account} may forward to
-Rootwell's port. If the window of step 1 below shows "administratively
+Rootwell's port. If the window with the ssh line shows "administratively
 prohibited", docs/install.md has the lines that allow it.
 END
 }
@@ -621,7 +705,11 @@ go_by() {
 # a connection comes from, those from this place to this address and port.
 # Lines for all of them could open everywhere what only one place may reach, or
 # take from another place what it has (ADR 0125).
+# $fix says whether install.sh could do the same itself, with $lines in the file
+# $rule: SSH takes files of their own, none is there by that name, and its
+# service runs, so that it can be told to read it.
 forwarding() {
+  fix=''
   # shellcheck disable=SC2046 # four fields, split on purpose
   set -- $(connection)
   if ! command -v sshd >/dev/null 2>&1; then
@@ -681,7 +769,7 @@ refuses to forward", says what to do.
 END
       return 0
     fi
-    match="${match} Address $1 LocalAddress $3 LocalPort $4" rule="${rule}+$1+$3+$4" here=yes
+    match="${match} Address $1 LocalAddress $3 LocalPort $4" rule="${rule}+$1+$3+$4" here="from $1 to $3, port $4"
   fi
   rule="${rule}.conf"
   lines="Match ${match}\n\tAllowTcpForwarding ${tcp}\n\tPermitOpen ${open:+${open} }127.0.0.1:4180\n"
@@ -716,6 +804,7 @@ END
   fi
   if takes_files; then
     printf '%s\n' "  printf '${lines}' | sudo tee ${rule}"
+    if ! test -e "${rule}" && ! test -L "${rule}" && systemctl is-active -q "$(ssh_service)" 2>/dev/null; then fix=yes; fi
   else
     # shellcheck disable=SC2059 # as above
     printf "${lines}" | sed 's/^/  /'
@@ -726,6 +815,69 @@ none. Then run this, and stay connected until a new connection works:
 END
   fi
   printf '%s\n' "  sudo sshd -t && sudo systemctl reload $(ssh_service)"
+}
+# Writes the file $rule, as the person said yes to. sshd checks it before SSH
+# reads it, open connections stay open, and where anything of it fails, the
+# file goes again and SSH is as it was: $why says what failed.
+open_ssh() {
+  service=$(ssh_service) why='the file could not be written'
+  # shellcheck disable=SC2059 # the lines are a format, as the person's printf takes them
+  if ! { printf "${lines}" >"${rule}.new" && mv -f -- "${rule}.new" "${rule}"; } 2>/dev/null; then
+    rm -f -- "${rule}.new"
+    return 1
+  fi
+  if why=$(sshd -t 2>&1); then
+    why="the service ${service} did not take it"
+    if systemctl reload "${service}" >/dev/null 2>&1 && sleep 1 && systemctl is-active -q "${service}"; then return 0; fi
+    rm -f -- "${rule}"
+    systemctl reload-or-restart "${service}" >/dev/null 2>&1 || true
+    return 1
+  fi
+  rm -f -- "${rule}"
+  return 1
+}
+# Where SSH does not let the person through to Rootwell's port, and one file
+# changes that, asks them on their terminal and does it on a yes (ADR 0126).
+# What is left to do or to know about SSH stands in $ssh_says.
+let_ssh_through() {
+  account=$(person)
+  forwarding >/dev/null
+  ssh_says=$(forwarding)
+  if [ -z "${fix}" ] || ! test -t 0 || ! test -t 1; then return 0; fi
+  heading 'One question about SSH'
+  cat <<END
+
+You open Rootwell through SSH, and this server's SSH does not let the account
+${account} do that yet. install.sh can allow it now, by writing this file:
+
+  ${rule}
+
+END
+  # shellcheck disable=SC2059 # as above
+  printf "${lines}" | tr '\t' '~' | sed 's/~/    /; s/^/      /'
+  cat <<END
+
+It opens Rootwell's port to that account, and nothing else. How people sign in
+and what other accounts may do stay as they are. SSH checks the file before it
+reads it, and connections that are open stay open.
+END
+  [ -z "${here}" ] || printf 'It holds only for connections like this one, %s.\n' "${here}"
+  printf '\nType yes to allow it, or no to see the lines and run them yourself: '
+  while :; do
+    read -r answer || { echo; return 0; }
+    case "${answer}" in
+      [Yy] | [Yy][Ee][Ss]) break ;;
+      [Nn] | [Nn][Oo]) return 0 ;;
+    esac
+    printf 'Type yes or no: '
+  done
+  if open_ssh; then
+    # Asked of sshd again: a file it reads before this one may still say no.
+    ssh_says=$(forwarding)
+    [ -n "${ssh_says}" ] || say "This server's SSH lets ${account} through to Rootwell now"
+    return 0
+  fi
+  printf '\nThat did not work, and SSH is as it was: %s\n' "${why}"
 }
 
 # The release's image, unless Docker has it already.
@@ -885,6 +1037,7 @@ if [ "${same}" = yes ] && [ "${back}" != yes ]; then
   fi
   which_vault
   compose stop rootwell >/dev/null 2>&1 || true
+  keep_authority
   { start && started; } || stopped "Rootwell ${version} did not start; ${hint}"
   if [ "${way}" = upgrading ]; then
     upgrade_done
@@ -899,6 +1052,10 @@ if [ "${same}" = yes ] && [ "${back}" != yes ]; then
   if no_account; then
     say 'No account was made yet'
     finish
+  else
+    # Somebody else's account, or another place: SSH may not let that through.
+    let_ssh_through
+    [ -z "${ssh_says}" ] || printf '%s\n' "${ssh_says}"
   fi
   exit 0
 fi
@@ -948,6 +1105,7 @@ if [ "${back}" = yes ]; then
   # The older release never opens a vault a newer one has opened.
   swap last-step .env docker-compose.yml release
   way=went-back
+  keep_authority
   say "Starting Rootwell ${version}"
   { start && started; } || stopped "Rootwell ${version} did not start on the restored vault; see: cd ${etc} && sudo docker compose logs rootwell"
   tidy
@@ -984,11 +1142,12 @@ if [ "${upgrade}" = yes ]; then
   { mv -- "${copy}.part" "${copy}" && settle "${backup}"; } || again "${copy} could not be put in place" "See why above"
   swap "docker-compose-${current}.yml" last-step docker-compose.yml release
   way=upgrading lower=${current} upper=${version}
+  keep_authority
   say "Starting Rootwell ${version}"
   { start && started; } || stopped "Rootwell ${version} did not start on the vault. $(to_go_back)"
   upgrade_done
-  since_start | grep -A1 'fingerprint is'
   say "Rootwell ${version} runs. Everyone signs in again: sessions live in memory."
+  say "Does a browser still warn about Rootwell? One line ends that, once on each computer: ${guide}"
   other_vaults ${behind:+"${behind}"}
   the_copy
   exit 0
@@ -1015,9 +1174,15 @@ rm -f -- "${etc}/last-step"
 # file, and this run again would stop at that.
 swap .env docker-compose.yml release
 
-say 'Making the vault. Write its recovery code down, keep it away from this server, then type SAVED.'
-compose run --rm maintenance init /data /key/instance.key --no-setup-code \
-  || stopped 'the vault was not made. Run the same command again to start over'
+say 'Making the vault. Its recovery code comes now: write it down, then type SAVED.'
+line="sudo sh install.sh --version=${version}"
+case "${image}" in '') ;; *[!A-Za-z0-9._/-]*) line="${line} --image=FILE" ;; *) line="${line} --image=${image}" ;; esac
+# shellcheck disable=SC2086 # nothing, or an option and its value
+compose run --rm ${unmarked} maintenance init /data /key/instance.key --no-setup-code \
+  || stopped "the vault was not made, and a recovery code shown above opens nothing: cross it out if you wrote it down. To start over, with a new code, run this line alone, in this folder:
+
+     ${line}
+"
 
 say "Starting Rootwell ${version}"
 { start && started; } || stopped "Rootwell did not start; see: cd ${etc} && sudo docker compose logs rootwell"

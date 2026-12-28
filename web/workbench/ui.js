@@ -238,8 +238,30 @@
     return base || fallback;
   }
 
+  // The engine comes over the network, once the page needs it (ADR 0129). On a
+  // slow line that takes seconds: waiting() is called to say so, unless the
+  // engine is there almost at once.
+  async function engine(waiting) {
+    const timer = setTimeout(waiting, 300);
+    try {
+      return await globalThis.rootwellEngine();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
+  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+
+  // Somebody who opens a file field, or drags a file in, needs the engine in
+  // a moment: it comes while they choose. If it does not, engine() asks again.
+  function engineSoon() {
+    globalThis.rootwellEngine().catch(() => {});
+  }
+
   // A drop zone: click or drop, then onFiles(files).
   function dropZone(zone, input, onFiles) {
+    input.addEventListener("click", engineSoon);
+    zone.addEventListener("dragenter", engineSoon);
     input.addEventListener("change", function () { if (input.files && input.files.length) onFiles(Array.from(input.files)); input.value = ""; });
     zone.addEventListener("dragover", function (event) { event.preventDefault(); zone.classList.add("is-over"); });
     zone.addEventListener("dragleave", function () { zone.classList.remove("is-over"); });
@@ -449,6 +471,7 @@
 
   Object.defineProperty(globalThis, "rootwellUI", {
     value: Object.freeze({ icon, el, lifetime, pill, current, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
+      engine, engineSoon, gettingReady, notReady,
       chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem, chainProblem, keyTooLarge }),
     writable: false, configurable: false, enumerable: false,
   });

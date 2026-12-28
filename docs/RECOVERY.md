@@ -38,12 +38,13 @@ rootwelld init /private/rootwell-data /private/rootwell-key/instance.key
 `init` shows two things:
 
 1. the **instance key's recovery code**: `RW1-` and groups of letters and
-   digits. Type `SAVED` once it is kept. Only then does `init` write the key
+   digits. Type `SAVED`, in capitals or not, once it is kept; anything else is
+   asked about again. Only then does `init` write the key
    file (`0600`) and create the vault. It never replaces an existing key file
    or installation.
 2. a **setup link** for the first account. It works once, for 24 hours.
-   The code in it, after the `#`, is printed on its own as well, for a
-   browser that reaches Rootwell at another address.
+   In a browser that reaches Rootwell at another address, put that address in
+   place of `localhost:4180`.
 
 Keep the recovery code offline, apart from this host and from every backup. It
 is the key file's only backup. **Losing both the key file and the code loses
@@ -61,7 +62,8 @@ fingerprint. An installation from before HTTPS keeps its accounts and
 certificates, and gets its authority at its next start. Trust the authority
 in your browser first ([below](#trust-rootwells-certificate-authority)), then
 open the setup link on the same host. Before the first account, every page
-leads to `/setup`, where the code can be typed too.
+leads to `/setup`, where the code can be typed too. Once there is an account,
+`/setup` says so and leads to signing in.
 
 1. Choose a name, and a password of at least 15 characters, twice. The link
    has filled in the code.
@@ -82,23 +84,167 @@ rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key
 
 ## Trust Rootwell's certificate authority
 
-Rootwell speaks only HTTPS, with TLS 1.3, on port 4180. Its certificate comes
-from its own authority, which no browser knows until you trust it. Do this
-once on each computer you use Rootwell from:
+**What you do in Rootwell is encrypted already, with or without this step.**
+Rootwell speaks only HTTPS, with TLS 1.3, on port 4180, and over SSH it is
+encrypted twice. The browser warns all the same, because of one question it
+cannot answer: who made this certificate? Rootwell did, by itself, on your
+server, and your computer does not know Rootwell's certificate authority yet.
 
-1. Open `https://localhost:4180` (or the name you added). The browser warns
-   that it does not know the certificate; this first time, that is expected.
-   Continue, but do not sign in yet.
-2. Download the authority with the link on the sign-in page,
-   `/rootwell-ca.pem`.
-3. Check that its SHA-256 fingerprint is the one `rootwelld` printed, every
-   pair of characters, for example on the host with
-   `openssl x509 -in rootwell-ca.pem -noout -fingerprint -sha256`. If they
-   differ, stop: something else answered. A file you checked can be copied
-   to your other computers.
-4. Trust the file as an authority that identifies websites, in the browser's
-   certificate settings or in the operating system's trusted root
-   certificates. Reload: the warning is gone.
+This step tells it. The warning ends, and from then on it means something: that
+something else answers in Rootwell's place. Do it once on each computer you use
+Rootwell from. It is for you alone, not for others who use the computer, and the
+authority is good for Rootwell's own addresses and for no website.
+
+If you open Rootwell over a LAN or VPN address instead of SSH, do this before
+you sign in there: until then nothing tells you that it is your server that
+answers.
+
+### With SSH to the server
+
+At its end `install.sh` printed one line for Windows and one for macOS, with your
+server's address in it. They take the authority from a file on the server over
+SSH, so there is nothing to download and nothing to compare. The lines below do
+the same on any other day. They ask what you type after `ssh` to reach the
+server, such as `my-server`, or `-p 2222 ada@192.0.2.10`. Paste them on your own
+computer, in a window that is not connected to the server.
+
+**On Windows**, in PowerShell. Windows then asks, in a window named Security
+Warning that can open behind the others: answer **Yes** if it names
+`Rootwell local authority`.
+
+```powershell
+& {
+  $server = (Read-Host 'What do you type after ssh to reach the server') -replace '^\s*ssh\s' -split '\s+' -ne ''
+  $file = "$env:TEMP\rootwell-ca.pem"
+  ssh $server cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $file
+  if ($LASTEXITCODE -ne 0) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
+  Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root
+}
+```
+
+**On macOS**, in Terminal. macOS asks for your password:
+
+```sh
+sh -c '
+  printf "What do you type after ssh to reach the server? "; read -r server
+  file=${TMPDIR:-$HOME}/rootwell-ca.pem
+  ssh ${server#ssh } cat /etc/rootwell/rootwell-ca.pem >"$file" || { echo "STOP: SSH did not bring the file. Nothing was trusted."; exit; }
+  security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" "$file"
+'
+```
+
+Chrome, Edge and Safari take it from there, and so does Firefox unless you
+switched off its setting to trust what you install in the system.
+
+**On Linux** each browser keeps its own list, so this only brings the file:
+
+```sh
+sh -c '
+  printf "What do you type after ssh to reach the server? "; read -r server
+  ssh ${server#ssh } cat /etc/rootwell/rootwell-ca.pem >"$HOME/rootwell-ca.pem" || { echo "STOP: SSH did not bring the file. Import nothing."; exit; }
+  echo "Import this file: $HOME/rootwell-ca.pem"
+'
+```
+
+- **Firefox:** in Settings, under Privacy & Security, open **View
+  Certificates**, then **Authorities**, then **Import**, and let it identify
+  websites.
+- **Chrome, Chromium and those built on them:** open
+  `chrome://settings/certificates` and import it as a trusted certificate.
+
+Then close the browser, all its windows, and open Rootwell again: the warning is
+gone.
+
+`install.sh` writes that file at every install and upgrade. Is there none on the
+server? This line, there, writes it:
+
+```sh
+cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem; sudo docker compose up -d rootwell
+```
+
+### Without SSH to the server
+
+The browser downloads the authority then, over the very connection it warns
+about, so it is checked against the fingerprint from the server:
+
+1. Have its SHA-256 fingerprint at hand. `install.sh` printed it at its end, and
+   `rootwelld` prints it at every start. This line shows it again, on the server
+   where `install.sh` put Rootwell:
+
+   ```sh
+   cd /etc/rootwell && sudo docker compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is' | tail -n 1
+   ```
+
+2. Open `https://localhost:4180/rootwell-ca.pem`, with the name or address you
+   use in place of `localhost`. The browser warns that it does not know
+   the certificate; this one time, that is expected. Continue, and it downloads
+   the authority. Do not sign in yet.
+3. Paste the lines for your system below into a terminal on the computer you
+   browse from. They ask for the fingerprint, look among your downloads for the
+   file that has it, and trust that one alone. `STOP` means that nothing was
+   trusted: download the file again, and if it says `STOP` once more, something
+   else answered.
+4. Close the browser, all its windows, and open Rootwell again: the warning is
+   gone.
+
+**On Windows**, in PowerShell. Windows then asks once more, in a window named
+Security Warning that can open behind the others: answer **Yes** if it names
+`Rootwell local authority`.
+
+```powershell
+& {
+  $want = (Read-Host 'Paste the fingerprint from the server').Trim()
+  $folder = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path
+  foreach ($file in Get-ChildItem "$folder\rootwell-ca*") {
+    try { $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $file.FullName } catch { continue }
+    $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ca.RawData)).Replace('-', ':')
+    if ($sum -eq $want) { return Import-Certificate -FilePath $file.FullName -CertStoreLocation Cert:\CurrentUser\Root }
+  }
+  "STOP: no rootwell-ca file in $folder has that fingerprint. Nothing was trusted."
+}
+```
+
+**On macOS**, in Terminal. macOS asks for your password:
+
+```sh
+sh -c '
+  printf "Paste the fingerprint from the server: "; read -r want
+  for file in "$HOME"/Downloads/rootwell-ca*; do
+    sum=$(openssl x509 -in "$file" -noout -fingerprint -sha256 2>/dev/null) || continue
+    [ "${sum#*=}" = "$want" ] || continue
+    security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" "$file"
+    exit
+  done
+  echo "STOP: no rootwell-ca file in Downloads has that fingerprint. Nothing was trusted."
+'
+```
+
+**On Linux** these lines only find the right file, to be imported as above:
+
+```sh
+sh -c '
+  printf "Paste the fingerprint from the server: "; read -r want
+  folder=$(xdg-user-dir DOWNLOAD 2>/dev/null) || folder=$HOME/Downloads
+  for file in "$folder"/rootwell-ca*; do
+    sum=$(openssl x509 -in "$file" -noout -fingerprint -sha256 2>/dev/null) || continue
+    [ "${sum#*=}" = "$want" ] || continue
+    echo "This is the one, import it: $file"
+    exit
+  done
+  echo "STOP: no rootwell-ca file in $folder has that fingerprint. Import none of them."
+'
+```
+
+### Afterwards
+
+A file you checked can be copied to your other computers. To stop trusting it,
+delete **Rootwell local authority**: on Windows in `certmgr.msc`, under Trusted
+Root Certification Authorities; on macOS in Keychain Access, under login; on
+Linux where you imported it.
+
+A browser that passes over the warning instead keeps nothing large from
+Rootwell. It then downloads the engine, 2.7 MB, again on every page where you
+open a file, which takes seconds over a slow line.
 
 The authority lasts ten years and can sign only for this installation's
 names. It publishes no revocation list, so on Windows `curl` and other
@@ -127,14 +273,43 @@ rootwelld serve /private/rootwell-data /private/rootwell-key/instance.key web/wo
   are fixed. `serving-names` prints its fingerprint. Trust the new one on
   every computer, as above, and remove the old one.
 - `--listen` takes an IP address of this host that the names cover; repeat it
-  for another. Loopback is always there; `0.0.0.0`, `::`, a multicast
-  address and an address not covered are refused. Rootwell never listens on
-  every address.
+  for another. Loopback is always there; `0.0.0.0`, `::` and a multicast
+  address are refused. An address not covered is not listened on, and
+  Rootwell says so at its start. It never listens on every address.
 - A DNS name must lead to that address: through your DNS, or each computer's
   hosts file.
 - Open `https://192.168.1.5:4180` or `https://rootwell.lan:4180`. On these
   names the browser also remembers to use only HTTPS, for a year.
 - Do not expose Rootwell to the internet.
+
+### With a certificate of your own
+
+If your browsers trust a certificate you have, from your company's authority or
+a public one, Rootwell can be opened with it. Nothing then has to be trusted on
+each computer, and no `serving-names` is needed.
+
+1. Keep the certificate in Rootwell with its key: **Certificates**, **Add
+   certificate**. Or make a request on the **Request** page, and add the
+   certificate you get for it.
+2. On the **Installation** page, under **A certificate of your own**, choose it,
+   and the name you will open Rootwell at. Take a name for Rootwell alone, such
+   as `rootwell.example.com`: browsers use only HTTPS for it from then on, on
+   every port.
+3. Have that name lead to the server: through your DNS, or each computer's
+   hosts file.
+4. Start `serve` with `--listen` and the server's address, as above. In
+   Docker, `compose.override.yaml` does it
+   ([container recovery](CONTAINER-RECOVERY.md#reach-rootwell-from-another-machine)).
+5. Open `https://rootwell.example.com:4180` and sign in there.
+
+- `https://localhost:4180` keeps Rootwell's own certificate, through SSH too.
+  Should yours end or be the wrong one, open Rootwell there and choose another.
+- When a newer certificate takes its place in Certificates, Rootwell shows that
+  one by itself. It reminds you before it ends, as for every certificate, if
+  alerts are set up.
+- Where you can choose, take a certificate for this one name rather than a
+  wildcard: its key stays open in Rootwell's memory while it is used.
+- **Stop using it** goes back to Rootwell's own certificate alone.
 
 ## Passkeys
 
@@ -198,6 +373,9 @@ rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key a
   replaces it.
 - Without a name, `setup-code` makes a code for the first account; once an
   account exists, it refuses.
+
+The setup page shows the line for a server where `install.sh` put Rootwell, with
+your name in it: on the sign-in page, open **A setup link from the server**.
 
 Anyone who can run `rootwelld` as the service user can do this. It is the way
 back from the server itself.

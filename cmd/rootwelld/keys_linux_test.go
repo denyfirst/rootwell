@@ -84,8 +84,15 @@ func TestLinuxKeyRotationNeedsSAVEDAndLeavesOnlyTheNewKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runOfflineCommand([]string{"key-rotate", data, keyFile}, ceremonySecrets(t, "later"), &out); err == nil {
-		t.Fatal("a rotation went ahead without SAVED")
+	asked := 0
+	refusing := func(string) (string, error) {
+		if asked++; asked < 3 {
+			return "later", nil
+		}
+		return "", errors.New("the terminal is gone")
+	}
+	if err := runOfflineCommand([]string{"key-rotate", data, keyFile}, refusing, &out); err == nil || asked != 3 {
+		t.Fatalf("a rotation went ahead without SAVED, or did not ask again: %v after %d", err, asked)
 	}
 	if got, err := readRecord(t, data, oldKey, id); err != nil || got != "still here" {
 		t.Fatalf("a refused rotation changed the vault: %q %v", got, err)
@@ -94,7 +101,7 @@ func TestLinuxKeyRotationNeedsSAVEDAndLeavesOnlyTheNewKey(t *testing.T) {
 		t.Fatal("a refused rotation left a new key file")
 	}
 	out.Reset()
-	if err := runOfflineCommand([]string{"key-rotate", data, keyFile}, ceremonySecrets(t, "SAVED"), &out); err != nil {
+	if err := runOfflineCommand([]string{"key-rotate", data, keyFile}, ceremonySecrets(t, "later", "saved"), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "nothing left in its file opens with the old one") {
@@ -325,6 +332,7 @@ func TestLinuxADamagedVaultIsNamedAndABackupOfItIsNotKept(t *testing.T) {
 				{"key-rotate", data, keyFile},
 				{"setup-code", data, keyFile},
 				{"serving-names", data, keyFile},
+				{"authority", data, keyFile},
 				{"key-restore", data, filepath.Join(ceremonyPrivateDir(t), "lost.key")},
 			} {
 				err := runOfflineCommand(args, ceremonySecrets(t, code), &out)
