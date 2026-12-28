@@ -166,8 +166,12 @@ try {
 
   if (!windows || spawnSync("sh", ["-c", "exit 0"]).status === 0) {
     const program = (name, body) => fs.writeFileSync(path.join(stubs, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
-    const sh = (lines, input, extra = {}) => run("sh", ["-c", lines], { input,
-      env: { ...process.env, HOME: work.replaceAll("\\", "/"), PATH: stubs + path.delimiter + process.env.PATH, TRUSTED: trusted.replaceAll("\\", "/"), ...extra } });
+    // The shell puts the stand-ins first itself: Git's own bin\sh.exe, which GitHub's
+    // Windows machine finds, sets its programs, ssh among them, before any PATH it
+    // is given, and the lines then ran the real one.
+    const first = 'PATH=$(cd "$STUBS" && pwd):$PATH; export PATH\n';
+    const sh = (lines, input, extra = {}) => run("sh", ["-c", first + lines], { input,
+      env: { ...process.env, HOME: work.replaceAll("\\", "/"), STUBS: stubs.replaceAll("\\", "/"), TRUSTED: trusted.replaceAll("\\", "/"), ...extra } });
     // Each argument on a line of its own: a name with a space is one argument. The
     // real one refuses a file without a whole certificate, and so does this.
     program("security", 'for file in "$@"; do :; done; openssl x509 -in "$file" -noout 2>/dev/null || exit 1; for a in "$@"; do printf "%s\\n" "$a"; done >>"$TRUSTED"');
@@ -175,6 +179,7 @@ try {
     // Git's sh writes a Windows path its own way.
     const home = sh('printf "%s" "$HOME"', "").stdout;
     program("ssh", 'printf "%s\\n" "$*" >"$ASKED"; cat "$SENT"; exit "$ENDS"');
+    assert.equal(sh('for name in ssh security; do [ "$(command -v "$name")" = "$(cd "$STUBS" && pwd)/$name" ] || echo "$name"; done', "").stdout, "", "no real program stands before a stand-in");
     const keychain = ["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", home + "/Library/Keychains/login.keychain-db"];
     const there = home + "/a b";
     for (const [what, lines, typed, reached, puts] of [
