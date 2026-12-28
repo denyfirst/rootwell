@@ -1,8 +1,10 @@
-// The lines of docs/RECOVERY.md that people paste to trust Rootwell's
-// certificate authority, run as they stand there (ADR 0130). They change what a
-// computer trusts, so what matters is what they refuse: a file with another
-// fingerprint, no file, a broken one and no answer. Nothing is trusted here:
-// the command that would do it is a stand-in that writes down what it was given.
+// The lines that people paste to trust Rootwell's certificate authority: those of
+// docs/RECOVERY.md (ADR 0130) and the two that install.sh prints (ADR 0131), run
+// as they stand there. They change what a computer trusts, so what matters is
+// what they refuse: a file from before when SSH brings none, a file with another
+// fingerprint, no file, a broken one and no answer. Nothing is trusted here: ssh
+// and the command that would trust are stand-ins that write down what they were
+// given.
 //
 // The Windows lines run in Windows PowerShell, and in PowerShell 7 where it is
 // installed. The others run in sh, which on Windows only Git brings.
@@ -22,10 +24,24 @@ assert.ok(start > 0, "the guide has the section that install.sh links to");
 const section = guide.slice(start + 1, guide.indexOf("\n## ", start + 4));
 const blocks = [...section.matchAll(/^( *)```(sh|powershell)\n([\s\S]*?)^\1```$/gm)].map(([, indent, language, body]) =>
   ({ language, body: body.split("\n").map((line) => line.slice(indent.length)).join("\n") }));
-assert.deepEqual(blocks.map((b) => b.language), ["sh", "powershell", "sh", "sh"], "the server's line, then Windows, macOS and Linux");
-const [server, forWindows, forMac, forLinux] = blocks.map((b) => b.body);
+assert.deepEqual(blocks.map((b) => b.language), ["powershell", "sh", "sh", "sh", "sh", "powershell", "sh", "sh"],
+  "with SSH: Windows, macOS, Linux and the server's; without: the server's, Windows, macOS and Linux");
+const [sshWindows, sshMac, sshLinux, writes, server, forWindows, forMac, forLinux] = blocks.map((b) => b.body);
 // The step of install.sh that sends people here says what the section holds.
-assert.match(read("scripts/install.sh"), /docs\/RECOVERY\.md#trust-rootwells-certificate-authority\n/);
+const installer = read("scripts/install.sh");
+assert.match(installer, /docs\/RECOVERY\.md#trust-rootwells-certificate-authority"\n/);
+// The two lines install.sh prints, as the shell writes them out of its text.
+const printed = installer.split("\n").filter((line) => line.includes("/rootwell-ca.pem") && line.startsWith("     ${run}")).map((line) =>
+  line.trim().replace("${run}", "").replace("${plain}", "").replace("${connect}${login}", "ssh -p 2222 ada@192.0.2.10").replace("${etc}", "/etc/rootwell")
+    .replaceAll("\\$", "$").replaceAll("\\\\", "\\"));
+assert.deepEqual(printed.map((line) => line.replace(/^ssh -p 2222 ada@192\.0\.2\.10 cat \/etc\/rootwell\/rootwell-ca\.pem (\||>).*$/, "$1")), ["|", ">"], "Windows, then macOS");
+const [printedWindows, printedMac] = printed;
+// Before any line comes why: what is done in Rootwell is encrypted already.
+assert.match(section, /^## Trust Rootwell's certificate authority\n\n\*\*What you do in Rootwell is encrypted already, with or without this step\.\*\*\n/);
+assert.ok(installer.indexOf("What you do in Rootwell is encrypted already") < installer.indexOf("One line ends the warning"));
+// The file is written by rootwelld, from the vault, in the same way everywhere.
+const command = "maintenance authority /data /key/instance.key";
+for (const text of [installer, writes, read("docs/install.md")]) assert.ok(text.includes("run --rm -T " + command), "no terminal, which would change the line ends");
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "rootwell-trust-"));
 const downloads = path.join(work, "Downloads");
@@ -76,6 +92,29 @@ try {
   };
   const given = () => (fs.existsSync(trusted) ? fs.readFileSync(trusted, "utf8").trim().split("\n").map((line) => line.trim()) : []);
   const ran = [];
+  // What ssh brings, and what of it is trusted. A file from an older server lies
+  // where the lines write theirs.
+  const brought = [
+    ["Rootwell's authority", mine.pem, 0, true],
+    ["a greeting before it", "Welcome to this server\n" + mine.pem, 0, true],
+    ["ssh that fails", "", 255, false],
+    ["no such file on the server", "", 1, false],
+    ["nothing, though ssh says it went well", "", 0, false],
+    ["ssh that fails after half of it", mine.pem.slice(0, 200), 255, false],
+  ];
+  const place = path.join(work, "a b");
+  const reachedBy = path.join(work, "asked");
+  const sent = path.join(work, "sent");
+  const layPlace = (body) => {
+    fs.rmSync(place, { recursive: true, force: true });
+    fs.mkdirSync(place);
+    fs.writeFileSync(path.join(place, "rootwell-ca.pem"), other.pem);
+    fs.writeFileSync(sent, body);
+    fs.rmSync(trusted, { force: true });
+    fs.rmSync(reachedBy, { force: true });
+  };
+  const line = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "");
+  const takes = "cat /etc/rootwell/rootwell-ca.pem";
 
   if (windows) {
     const asked = "(New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path";
@@ -86,6 +125,28 @@ try {
       if (spawnSync(shell, ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).status !== 0) {
         assert.notEqual(shell, "powershell.exe", "Windows PowerShell runs");
         continue;
+      }
+      // The line install.sh prints, and the guide's, which asks for the server.
+      fs.writeFileSync(path.join(stubs, "ssh.cmd"), '@echo off\r\n>"%ASKED%" echo %*\r\ntype "%SENT%"\r\nexit /b %ENDS%\r\n');
+      for (const [what, lines, typed, reached] of [
+        ["install.sh's line", printedWindows, "", "-p 2222 ada@192.0.2.10"],
+        ["the guide's", sshWindows, "my-server", "my-server"], ["the guide's, with ssh before it", sshWindows, " ssh  -p 2222 ada@192.0.2.10 ", "-p 2222 ada@192.0.2.10"],
+      ]) {
+        for (const [that, body, ends, good] of brought) {
+          layPlace(body);
+          fs.writeFileSync(file, "\ufeff" + [
+            "function Read-Host { param($Prompt) $env:TYPED }",
+            // The real one refuses a file that holds no whole certificate, and so does this.
+            "function Import-Certificate { param($FilePath, $CertStoreLocation) try { $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $FilePath } catch { return 'refused' }; [IO.File]::AppendAllText(" +
+              quoted(trusted) + ", \"$CertStoreLocation|$([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ca.RawData)).Replace('-', ':'))`n\") }",
+            lines,
+          ].join("\n"));
+          const done = run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file],
+            { env: { ...process.env, TYPED: typed, TEMP: place, ASKED: reachedBy, SENT: sent, ENDS: String(ends), Path: stubs + path.delimiter + process.env.PATH, PATH: stubs + path.delimiter + process.env.PATH } });
+          assert.equal(line(reachedBy).replace(/ +/g, " "), reached + " " + takes, `${shell}, ${what}, ${that}: ${done.stdout}${done.stderr}`);
+          assert.deepEqual(given(), good ? ["Cert:\\CurrentUser\\Root|" + mine.fingerprint] : [], `${shell}, ${what}, ${that}: ${done.stdout}${done.stderr}`);
+          if (lines === sshWindows) assert.equal(done.stdout.includes("STOP: SSH did not bring the file. Nothing was trusted."), ends !== 0, `${shell}, ${what}, ${that}: ${done.stdout}`);
+        }
       }
       const script = (typed) => [
         "function Read-Host { param($Prompt) $env:TYPED }",
@@ -105,13 +166,37 @@ try {
 
   if (!windows || spawnSync("sh", ["-c", "exit 0"]).status === 0) {
     const program = (name, body) => fs.writeFileSync(path.join(stubs, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
-    const sh = (lines, input, extra = {}) => run("sh", ["-c", lines], { input,
-      env: { ...process.env, HOME: work.replaceAll("\\", "/"), PATH: stubs + path.delimiter + process.env.PATH, TRUSTED: trusted.replaceAll("\\", "/"), ...extra } });
-    // Each argument on a line of its own: a name with a space is one argument.
-    program("security", 'for a in "$@"; do printf "%s\\n" "$a"; done >>"$TRUSTED"');
+    // The shell puts the stand-ins first itself: Git's own bin\sh.exe, which GitHub's
+    // Windows machine finds, sets its programs, ssh among them, before any PATH it
+    // is given, and the lines then ran the real one.
+    const first = 'PATH=$(cd "$STUBS" && pwd):$PATH; export PATH\n';
+    const sh = (lines, input, extra = {}) => run("sh", ["-c", first + lines], { input,
+      env: { ...process.env, HOME: work.replaceAll("\\", "/"), STUBS: stubs.replaceAll("\\", "/"), TRUSTED: trusted.replaceAll("\\", "/"), ...extra } });
+    // Each argument on a line of its own: a name with a space is one argument. The
+    // real one refuses a file without a whole certificate, and so does this.
+    program("security", 'for file in "$@"; do :; done; openssl x509 -in "$file" -noout 2>/dev/null || exit 1; for a in "$@"; do printf "%s\\n" "$a"; done >>"$TRUSTED"');
     program("xdg-user-dir", '[ -n "${FOLDER:-}" ] && printf "%s\\n" "$FOLDER"');
     // Git's sh writes a Windows path its own way.
     const home = sh('printf "%s" "$HOME"', "").stdout;
+    program("ssh", 'printf "%s\\n" "$*" >"$ASKED"; cat "$SENT"; exit "$ENDS"');
+    assert.equal(sh('for name in ssh security; do [ "$(command -v "$name")" = "$(cd "$STUBS" && pwd)/$name" ] || echo "$name"; done', "").stdout, "", "no real program stands before a stand-in");
+    const keychain = ["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", home + "/Library/Keychains/login.keychain-db"];
+    const there = home + "/a b";
+    for (const [what, lines, typed, reached, puts] of [
+      ["install.sh's line", printedMac, "", "-p 2222 ada@192.0.2.10", "trust"],
+      ["the guide's", sshMac, "my-server", "my-server", "trust"], ["the guide's, with ssh before it", sshMac, "ssh -p 2222 ada@192.0.2.10", "-p 2222 ada@192.0.2.10", "trust"],
+      ["the guide's for Linux", sshLinux, "-p 2222 ada@192.0.2.10", "-p 2222 ada@192.0.2.10", "say"],
+    ]) {
+      for (const [that, body, ends, good] of brought) {
+        layPlace(body);
+        const done = sh(lines, typed + "\n", { TMPDIR: there, ASKED: reachedBy.replaceAll("\\", "/"), SENT: sent.replaceAll("\\", "/"), ENDS: String(ends), ...(puts === "say" ? { HOME: there } : {}) });
+        assert.equal(line(reachedBy), reached + " " + takes, `${what}, ${that}: ${done.stdout}${done.stderr}`);
+        assert.deepEqual(given(), good && puts === "trust" ? [...keychain, there + "/rootwell-ca.pem"] : [], `${what}, ${that}: ${done.stdout}${done.stderr}`);
+        if (good) assert.equal(fs.readFileSync(path.join(place, "rootwell-ca.pem"), "utf8"), body, `${what}, ${that}: the file is the server's`);
+        if (puts === "say") assert.equal(done.stdout.includes("Import this file: " + there + "/rootwell-ca.pem"), ends === 0, `${what}, ${that}: ${done.stdout}`);
+        if (lines !== printedMac) assert.equal(/STOP: SSH did not bring the file\. (Nothing was trusted|Import nothing)\.\n$/.test(done.stdout), ends !== 0, `${what}, ${that}: ${done.stdout}`);
+      }
+    }
     for (const [what, files, typed, expected] of cases) {
       lay(downloads, files);
       const mac = sh(forMac, typed + "\n");
@@ -143,7 +228,7 @@ done`);
     ran.push("sh");
   }
   assert.ok(ran.length > 0);
-  console.log("trust lines: " + cases.length + " cases in each of " + ran.join(", ") + " passed");
+  console.log("trust lines: " + brought.length + " ways SSH ends and " + cases.length + " downloads in each of " + ran.join(", ") + " passed");
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

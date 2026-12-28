@@ -290,17 +290,31 @@
     // Both are filled in, then the fragment leaves the address bar and the
     // history.
     const fragment = window.location.hash || "";
-    const linked = new URLSearchParams(fragment.slice(1));
-    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
-    const linkedCode = linked.get("code") || "";
-    const linkedName = linked.get("name") || "";
-    const byLink = /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode);
+    const inLink = (text) => {
+      const held = new URLSearchParams(text);
+      const code = held.get("code") || "";
+      return { code, name: held.get("name") || "", whole: /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(code) };
+    };
+    let link = inLink(fragment.slice(1));
+    const dropFragment = () => window.history.replaceState(null, "", window.location.pathname);
+    if (window.location.hash) dropFragment();
+    // A link opened where this page is open already changes only the fragment:
+    // the browser loads nothing, and its code stayed out (ADR 0131). The page then
+    // loads again, so that the server also says again whether there is an account.
+    // Not once an account is on its way: the phone's key and the recovery codes
+    // show only once, so there the link just leaves the address.
+    window.addEventListener("hashchange", () => {
+      const opened = window.location.hash;
+      if (!opened) return;
+      if ((inLink(opened.slice(1)).whole || opened === "#lost") && !$("setup-step").hidden && !$("setup-form").dataset.busy) window.location.reload();
+      else dropFragment();
+    });
     // The server says in the page whether there is an account (gate.go,
     // setupPage). Then only a link that names it is of use, and without one
     // the page leads to signing in: the first account's link, opened again,
     // or the address from the browser's history, makes no second one.
     const made = document.body.dataset.account === "made";
-    const usable = byLink && (!made || NAME.test(linkedName));
+    const usable = link.whole && (!made || NAME.test(link.name));
     function replaceSignIn(account, what) {
       if (made) document.body.dataset.account = "replace";
       $("name").value = account;
@@ -315,16 +329,28 @@
         if (answer.ok && answer.value && answer.value.stage === "ready") window.location.assign("/certificates");
       }).catch(() => {});
     }
-    if (usable) {
-      $("setup-code").value = linkedCode;
+    function fillIn() {
+      $("setup-code").value = link.code;
       $("setup-code-note").textContent = "Filled in from your link";
-      if (NAME.test(linkedName)) {
-        replaceSignIn(linkedName, "This link");
+      if (NAME.test(link.name)) {
+        replaceSignIn(link.name, "This link");
         $("password").focus();
       } else {
         $("name").focus();
       }
     }
+    if (usable) fillIn();
+    // The whole link does as well as its code: it is what the server prints, and
+    // what a person copies. The code stays in the field, and the rest of the link
+    // does what opening it does.
+    $("setup-code").addEventListener("input", () => {
+      const typed = $("setup-code").value;
+      const from = typed.indexOf("code=");
+      const pasted = inLink(from < 0 ? "" : typed.slice(from).trim());
+      if (!pasted.whole) return;
+      link = pasted;
+      fillIn();
+    });
     // The line on the server needs the account's name, so it shows once a name
     // is typed. Someone who cannot open the link here types its code.
     const lostName = () => $("lost-name").value.trim();
@@ -336,7 +362,7 @@
     $("lost-code").addEventListener("click", () => {
       if (!NAME.test(lostName())) return;
       replaceSignIn(lostName(), "The setup code");
-      $("setup-code-note").textContent = "In the link, between code= and &name";
+      $("setup-code-note").textContent = "Or only its code, between code= and &name";
       $("setup-code").focus();
     });
     if (made && fragment === "#lost") {
@@ -348,7 +374,8 @@
       name = $("name").value.trim();
       const password = $("password").value;
       const again = $("confirm").value;
-      if (!code) return say("Enter the setup code from the server.");
+      if (!code) return say("Enter the setup link, or its code.");
+      if (code.length > 64) return say("That is not a setup link or its code. Copy the last line the installer printed.");
       if (!NAME.test(name)) return say("Choose a name of letters and digits; dots, dashes and underscores may follow.");
       if ([...password].length < 15) return say("Choose a password of at least 15 characters.");
       if (password !== again) return say("The two passwords differ.");
@@ -365,7 +392,7 @@
       }
       // A code that does not work needs a new link: the line that makes one
       // is on this page, so it opens rather than naming a command.
-      if (answer.status === 401) return codeRefused("That setup code does not work" + (linkedName && name === linkedName ? " for " + linkedName : "") + ", or it has run out.");
+      if (answer.status === 401) return codeRefused("That setup code does not work" + (link.name && name === link.name ? " for " + link.name : "") + ", or it has run out.");
       say(answer.status === 429 ? tooMany :
         answer.status === 400 ? "Choose a password of at least 15 characters that is not a common one." : failed);
     });

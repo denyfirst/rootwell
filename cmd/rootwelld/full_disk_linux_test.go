@@ -181,6 +181,7 @@ func TestLinuxAFileThatMustBeWrittenAnewIsNamed(t *testing.T) {
 		{"key-rotate", data, keyFile},
 		{"setup-code", data, keyFile},
 		{"serving-names", data, keyFile},
+		{"authority", data, keyFile},
 		{"key-restore", data, filepath.Join(ceremonyPrivateDir(t), "lost.key")},
 	} {
 		if err := runOfflineCommand(args, ceremonySecrets(t, code), &out); err == nil || !strings.Contains(err.Error(), "make room") || strings.Contains(err.Error(), "damaged") {

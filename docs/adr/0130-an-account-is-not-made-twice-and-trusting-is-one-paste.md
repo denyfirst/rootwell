@@ -4,7 +4,9 @@
 
 Accepted on 28 December 2026. It adds to
 [ADR 0126](0126-one-wrong-key-does-not-end-an-install.md), which had the install end with
-steps, and to [ADR 0129](0129-the-engine-comes-when-it-is-needed.md).
+steps, and to [ADR 0129](0129-the-engine-comes-when-it-is-needed.md). For everybody who
+reaches the server by SSH, [ADR 0131](0131-the-browsers-warning-ends-with-one-line.md) takes
+the place of point 4.
 
 ## Context
 

@@ -26,8 +26,8 @@ There are three steps, each in a place of its own:
 
 1. [on the server](#1-on-the-server-install), paste one block of lines;
 2. [on your own computer](#2-on-your-own-computer-connect), run one `ssh` line;
-3. [in your browser](#3-in-your-browser-make-your-account), trust Rootwell's
-   certificate authority and make your account.
+3. [in your browser](#3-in-your-browser-make-your-account), make your account.
+   One more line before it ends the browser's warning.
 
 `install.sh` ends with the second and the third, filled in for your server.
 
@@ -109,10 +109,13 @@ failing, or that `V` names no release.
    the maintenance container has no log and no network;
 5. starts Rootwell, which comes back by itself after a reboot, and prints
    how to open it, in numbered steps that say where each is done: the SSH line
-   with this server's address and port, its authority's SHA-256 fingerprint
-   and, last, a **setup link** for the first account, which works once, for 24
-   hours. Its code is after the `#`, which browsers never send, so it reaches
-   no log either.
+   with this server's address and port, one line that ends the browser's
+   warning, its authority's SHA-256 fingerprint and, last, a **setup link** for
+   the first account, which works once, for 24 hours. Its code is after the `#`,
+   which browsers never send, so it reaches no log either.
+
+On a terminal with colours, what you have to keep is marked in yellow, what you
+run or open in green, and the code inside the link in bold.
 
 If you stop before `SAVED`, with Ctrl+C say, nothing is made, and the code you
 saw opens nothing: cross it out. To start over, run the last line again, alone,
@@ -169,18 +172,21 @@ ssh -L 4180:127.0.0.1:4180 my-server
 
 ## 3. In your browser: make your account
 
-1. Trust Rootwell's certificate authority, once on each computer.
-   [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority) has the
-   lines for Windows and macOS, and the way on Linux. They ask for the
-   fingerprint that `install.sh` printed and trust nothing else. Until then the
-   browser warns about every page. Do not skip this: a browser that only passes
-   over the warning also downloads 2.7 MB again on every page where you open a
-   file.
-2. Open the setup link `install.sh` printed last. Choose a name and a
-   password of at least 15 characters. Add Rootwell to an authenticator app on
-   your phone, enter the code it shows, and save the ten recovery codes, which
-   are shown only once: each stands in for the phone once, and none of them is
-   the code from the install. Before the first account, every page leads there.
+1. End the browser's warning, once on each computer. What you do in Rootwell is
+   encrypted already: the browser warns because Rootwell made its certificate
+   itself and your computer does not know it yet. `install.sh` printed one line
+   for Windows and one for macOS that end it. Run yours in a second terminal
+   window, then close the browser and open it again.
+   [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority) says what
+   the line does, and has the way on Linux and one without SSH. Do not skip this:
+   a browser that only passes over the warning also downloads 2.7 MB again on
+   every page where you open a file.
+2. Open the setup link `install.sh` printed last, or copy it into the page's
+   first field. Choose a name and a password of at least 15 characters. Add
+   Rootwell to an authenticator app on your phone, enter the code it shows, and
+   save the ten recovery codes, which are shown only once: each stands in for the
+   phone once, and none of them is the code from the install. Before the first
+   account, every page leads there.
 
 No link, or it ran out? This line, on the server, makes a new one:
 
@@ -374,12 +380,15 @@ example:
 cd /etc/rootwell
 sudo docker compose stop rootwell
 sudo docker compose run --rm -T maintenance serving-names /data /key/instance.key 192.168.1.5
+sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem
 printf 'services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n' | sudo tee docker-compose.override.yml
 sudo docker compose up -d rootwell
 ```
 
 - `serving-names` makes a **new certificate authority** and prints its
-  fingerprint. Trust the new one on every computer and remove the old one.
+  fingerprint. The line after it puts the new one where
+  [the line that trusts it](RECOVERY.md#with-ssh-to-the-server) takes it from.
+  Trust it on every computer and remove the old one.
 - Docker Compose reads `docker-compose.override.yml` beside the compose file,
   and an upgrade leaves it alone.
 - Then open `https://192.168.1.5:4180`. The rules for names are in

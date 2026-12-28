@@ -178,8 +178,8 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
     ...(credentials ? { PublicKeyCredential: function PublicKeyCredential() {} } : {}),
     atob, btoa, Uint8Array, URLSearchParams,
     window: {
-      location: { assign: (url) => redirects.push(url), hash, pathname: "/" + mode },
-      history: { replaceState: (_, __, url) => replaced.push(url) },
+      location: { assign: (url) => redirects.push(url), reload: () => { redirects.push("reload"); }, hash, pathname: "/" + mode },
+      history: { replaceState: (_, __, url) => { replaced.push(url); context.window.location.hash = ""; } },
       addEventListener: (name, fn) => { pageHandlers[name] = fn; },
     },
     AbortController, setTimeout: (fn, delay) => { assert.ok(delay <= 30000); return 0; }, clearTimeout() {},
@@ -202,7 +202,9 @@ function load(mode, server, { fresh = async () => true, credentials = null, hash
   // type puts text in a field as typing, pasting or autofill does: the value
   // changes, then the field hears "input".
   const type = (id, value, inputType = "insertText") => { $(id).value = value; return $(id).fire("input", { inputType }); };
-  return { $, body, requests, redirects, replaced, context, rootwellPage, pageHandlers, type, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
+  // openHere is a link opened in this page while it is open: only the fragment changes.
+  const openHere = (fragment) => { context.window.location.hash = fragment; return pageHandlers.hashchange(); };
+  return { $, body, requests, redirects, replaced, context, rootwellPage, pageHandlers, type, openHere, submit: (id) => $(id).fire("submit"), settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
 function noSecrets(page) {
@@ -431,6 +433,57 @@ for (const answer of [json(200, { recovery_left: 11 }), json(200, { recovery_lef
   assert.equal(odd.$("setup-code").value, "aaaaaa-bbbbbb-cccccc-dddddd");
   assert.equal(odd.$("name").value, "", "a malformed name is not filled in");
   assert.equal(odd.$("title").textContent, "");
+
+  // A link opened where the page is open already (ADR 0131): the page loads
+  // again, with the link in the address for it to read.
+  const code = "aaaaaa-bbbbbb-cccccc-dddddd";
+  for (const [account, fragment] of [[undefined, "#code=" + code], [undefined, "#code=" + code + "&name=ada"], ["made", "#code=" + code + "&name=ada"], ["made", "#code=" + code], ["made", "#lost"]]) {
+    const page = load("setup", () => json(200, { stage: "none" }), { account });
+    await page.settle();
+    page.openHere(fragment);
+    assert.deepEqual([page.redirects, page.replaced, page.context.window.location.hash], [["reload"], [], fragment], fragment);
+  }
+  // Anything else that comes there only leaves the address.
+  for (const fragment of ["#code=<b>x</b>", "#code=aaaaaa", "#name=ada", "#other"]) {
+    const page = load("setup", () => json(200, { stage: "none" }));
+    page.openHere(fragment);
+    assert.deepEqual([page.redirects, page.replaced], [[], ["/setup"]], fragment);
+    page.openHere("");
+    assert.deepEqual([page.redirects, page.replaced], [[], ["/setup"]], "an empty one is nothing");
+  }
+
+  // The whole link in the field, as it is copied from the terminal, or the part
+  // of it after the #.
+  for (const [pasted, name] of [
+    ["https://localhost:4180/setup#code=" + code, ""], ["  https://rootwell.lan:4180/setup#code=" + code + "  ", ""], ["code=" + code, ""],
+    ["https://localhost:4180/setup#code=" + code + "&name=ada", "ada"], ["https://localhost:4180/setup#code=" + code + "&name=a%20b", ""],
+  ]) {
+    const page = load("setup", () => json(200, { stage: "none" }));
+    await page.type("setup-code", pasted, "insertFromPaste");
+    assert.deepEqual([page.$("setup-code").value, page.$("name").value, page.$("setup-code-note").textContent], [code, name, "Filled in from your link"], pasted);
+    assert.equal(page.$("title").textContent, name ? "Choose a new password" : "", pasted);
+    assert.equal(page.$(name ? "password" : "name").focused, true, pasted + ": the next field is ready");
+  }
+  // What is no whole link stays as it was typed.
+  for (const typed of [code, "aaaaaa-bbb", "https://localhost:4180/setup", "https://localhost:4180/setup#code=aaaaaa-bbbbbb", "code=<img src=x>"]) {
+    const page = load("setup", () => json(200, { stage: "none" }));
+    await page.type("setup-code", typed);
+    assert.deepEqual([page.$("setup-code").value, page.$("name").value, page.$("setup-code-note").textContent], [typed, "", ""], typed);
+  }
+  // Both pages name the step of install.sh that ends the browser's warning, and
+  // do not tell anybody to go past it: a false page would say the same.
+  const installer = read("../scripts/install.sh");
+  for (const page of ["login", "setup"]) {
+    const text = read("../cmd/rootwelld/auth/" + page + ".html");
+    const named = /The installer's step “([^”]+)” has one line for that\./.exec(text);
+    assert.ok(named && installer.includes(`step 'ON YOUR OWN COMPUTER' "${named[1]}"`), page + " names a step that install.sh has");
+    assert.doesNotMatch(text, /encrypted/, page);
+  }
+  // The page says where the code is, and has room for the longest link there is.
+  const html = read("../cmd/rootwelld/auth/setup.html");
+  const longest = "https://" + "a".repeat(253) + ":65535/setup#code=" + code + "&name=" + "a".repeat(64);
+  assert.ok(Number(/id="setup-code"[^>]* maxlength="(\d+)"/.exec(html)[1]) >= longest.length, "the field takes the whole link");
+  assert.match(html, /Setup link<span class="muted" id="setup-code-note">Or only its code, after code=<\/span>/);
 }
 
 // ── Setup where there is an account: the page leads to signing in ──────────
@@ -501,7 +554,7 @@ const serverLine = (name) => "cd /etc/rootwell && sudo docker compose stop rootw
   await lost.$("lost-code").fire("click");
   assert.deepEqual([lost.body.dataset.account, lost.$("name").value, lost.$("title").textContent, lost.$("setup-code").focused], ["replace", "ada", "Choose a new password", true]);
   assert.match(lost.$("setup-intro").textContent, /^The setup code replaces the password and the phone of ada\./);
-  assert.equal(lost.$("setup-code-note").textContent, "In the link, between code= and &name");
+  assert.equal(lost.$("setup-code-note").textContent, "Or only its code, between code= and &name");
   // A code refused under another name gives the line for that name.
   for (const [id, value] of Object.entries({ "setup-code": "aaaaaa-bbbbbb-cccccc-dddddd", name: "grace", password: "an account password for testing", confirm: "an account password for testing" })) lost.$(id).value = value;
   await lost.submit("setup-form");
@@ -537,6 +590,14 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   page.$("confirm").value = "something else entirely here";
   await page.submit("setup-form");
   assert.equal(page.requests.length, 0, "differing passwords are caught on the page");
+  fill();
+  page.$("setup-code").value = "https://localhost:4180/setup#code=aaaaaa-bbbbbb and then some more that is no code";
+  await page.submit("setup-form");
+  assert.equal(page.requests.length, 0, "more than a code is caught on the page");
+  assert.match(page.$("status").textContent, /^That is not a setup link or its code\. /);
+  page.$("confirm").value = "something else entirely here";
+  page.$("setup-code").value = "aaaaaa-bbbbbb-cccccc-dddddd";
+  await page.submit("setup-form");
   assert.match(page.$("status").textContent, /differ/);
   fill();
   await page.submit("setup-form");
@@ -549,9 +610,18 @@ const notSaved = "The code was right, but Rootwell could not save it. The server
   assert.doesNotMatch(page.$("status").textContent, /rootwelld|this name/);
   assert.equal(page.$("phone-step").hidden, true);
   noSecrets(page);
+  // A link that comes while the form is on its way, or once the phone's key is on
+  // the screen, takes neither away.
+  const another = "#code=eeeeee-ffffff-gggggg-hhhhhh";
+  page.$("setup-form").dataset.busy = "1";
+  page.openHere(another);
+  delete page.$("setup-form").dataset.busy;
+  assert.deepEqual([page.redirects, page.replaced], [[], ["/setup"]], "the form on its way goes on");
   setupAnswer = json(200, { name: "ada", key, qr: rows });
   fill();
   await page.submit("setup-form");
+  page.openHere(another);
+  assert.deepEqual([page.redirects, page.replaced, page.$("phone-step").hidden], [[], ["/setup", "/setup"], false], "the phone's key stays on the screen");
   assert.equal(page.$("setup-step").hidden, true);
   assert.equal(page.$("phone-step").hidden, false);
   for (const id of ["password", "confirm", "setup-code"]) assert.equal(page.$(id).value, "", id + " is emptied");

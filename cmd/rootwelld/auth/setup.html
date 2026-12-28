@@ -31,7 +31,7 @@
           <div class="stack" id="lost-step" hidden>
             <p class="meta">On the server, this line makes the link and prints it. Open the link in this browser.</p>
             <p class="meta mono" id="lost-line"></p>
-            <button class="btn btn-ghost btn-block" id="lost-code" type="button">Type the code from the link instead</button>
+            <button class="btn btn-ghost btn-block" id="lost-code" type="button">Copy the link in here instead</button>
           </div>
         </div>
       </details>
@@ -40,8 +40,8 @@
       <p class="meta">Step 1 of 3</p>
       <h1 id="title">Create your account</h1>
       <form class="stack" id="setup-form" method="post" action="/api/setup">
-        <p class="soft" id="setup-intro">Open the setup link the installer printed at its end: it fills in the code. Then choose the name and the password you sign in with.</p>
-        <div class="field"><label for="setup-code">Setup code<span class="muted" id="setup-code-note"></span></label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus></div>
+        <p class="soft" id="setup-intro">Open the setup link, the last line the installer printed: it fills in the code. Or copy that line into the first field. Then choose the name and the password you sign in with.</p>
+        <div class="field"><label for="setup-code">Setup link<span class="muted" id="setup-code-note">Or only its code, after code=</span></label><input class="input mono" id="setup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required autofocus></div>
         <div class="field"><label for="name">Name<span class="muted">Letters and digits; you sign in with it</span></label><input class="input" id="name" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></div>
         <div class="field"><label for="password">Password<span class="muted">At least 15 characters</span></label><input class="input" id="password" type="password" autocomplete="new-password" minlength="15" required></div>
         <div class="field"><label for="confirm">Password again</label><input class="input" id="confirm" type="password" autocomplete="new-password" minlength="15" required></div>
@@ -75,7 +75,7 @@
     <p class="error-text" id="status" role="alert" aria-live="polite"></p>
   </div></section>
   <p class="meta center on-replace"><a href="/login">Sign in instead</a></p>
-  <p class="meta center">Did the browser warn about this page? Download <a href="/rootwell-ca.pem">Rootwell's own certificate authority</a> and trust it once: the installer's step “trust Rootwell's certificate authority” leads to a line that checks it first.</p>
+  <p class="meta center">Did the browser warn about this page? It does not know <a href="/rootwell-ca.pem">Rootwell's own certificate authority</a> yet. The installer's step “end the browser's warning” has one line for that.</p>
   <p class="credit center">by <span class="org"><span class="org-deny">deny</span>first<span class="credit-stop">.</span></span></p>
 </div></main>
 </body>

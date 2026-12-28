@@ -53,7 +53,7 @@ docker compose run --rm maintenance init /data /key/instance.key
    read-only. Its first start makes Rootwell's own certificate authority, and
    `docker compose logs rootwell` shows the authority's SHA-256 fingerprint.
 4. Trust that authority in your browser, checking the fingerprint, as in
-   [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority).
+   [`RECOVERY.md`](RECOVERY.md#without-ssh-to-the-server).
 5. Open the setup link on the same host; it fills in the code. Choose a name
    and a password of at least 15 characters. Add Rootwell to an
    authenticator app on your phone and enter the code it shows, then save the

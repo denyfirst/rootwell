@@ -11,7 +11,7 @@ import (
 )
 
 func TestOfflineCommandClassificationAndNoSecretArgv(t *testing.T) {
-	for _, command := range []string{"key-restore", "setup-code", "serving-names", "key-export", "key-rotate", "restore"} {
+	for _, command := range []string{"key-restore", "setup-code", "serving-names", "authority", "key-export", "key-rotate", "restore"} {
 		if !isOfflineCommand([]string{command}) {
 			t.Fatalf("offline command %q was not classified", command)
 		}
@@ -32,7 +32,7 @@ func TestOfflineCommandClassificationAndNoSecretArgv(t *testing.T) {
 	missing := there + ".gone"
 	for command, secret := range map[string][2]bool{
 		"key-restore": {true, true}, "setup-code": {true, true}, "key-export": {true, true}, "key-rotate": {true, true},
-		"restore": {false, true}, "serving-names": {false, false},
+		"restore": {false, true}, "serving-names": {false, false}, "authority": {false, false},
 	} {
 		for i, key := range []string{there, missing} {
 			if handlesSecrets([]string{command, "a", "b", key}) != secret[i] {
@@ -85,6 +85,52 @@ func TestSetupCodeDisplayFailureDoesNotReturnTheCode(t *testing.T) {
 			if !strings.Contains(text, said) {
 				t.Fatalf("the link does not come with %q: %q", said, text)
 			}
+		}
+	}
+}
+
+// On a terminal the recovery code and the setup link stand out; everywhere else
+// there is not one escape character, and the words are the same (ADR 0131).
+func TestColoursOnlyMarkWhatStandsThereAnyway(t *testing.T) {
+	until := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	env := func(kind, none string) func(string) string {
+		return func(name string) string { return map[string]string{"TERM": kind, "NO_COLOR": none}[name] }
+	}
+	ink := inksOn(true, env("xterm", ""))
+	if ink.keep == "" || ink.open == "" || ink.code == "" || ink.plain != "\x1b[0m" {
+		t.Fatalf("no colours on a terminal that has them: %+q", ink)
+	}
+	for what, none := range map[string]inks{
+		"no terminal": inksOn(false, env("xterm", "")), "a dumb terminal": inksOn(true, env("dumb", "")), "no kind": inksOn(true, env("", "")),
+		"NO_COLOR": inksOn(true, env("xterm", "1")), "a buffer": inksFor(&bytes.Buffer{}),
+	} {
+		if none != (inks{}) {
+			t.Errorf("%s gets colours: %+q", what, none)
+		}
+	}
+	file, err := os.Create(filepath.Join(t.TempDir(), "install.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	t.Setenv("TERM", "xterm")
+	t.Setenv("NO_COLOR", "")
+	if got := inksFor(file); got != (inks{}) {
+		t.Errorf("a file gets colours: %+q", got)
+	}
+	for name, link := range map[string]string{
+		"":    "\n  " + ink.open + "https://localhost:4180/setup#code=" + ink.code + "the-code" + ink.plain + "\n",
+		"ada": "\n  " + ink.open + "https://localhost:4180/setup#code=" + ink.code + "the-code" + ink.plain + ink.open + "&name=ada" + ink.plain + "\n",
+	} {
+		coloured, plain := setupCodeText(ink, "the-code", until, name), setupCodeText(inks{}, "the-code", until, name)
+		if !strings.HasSuffix(coloured, link) || strings.Contains(plain, "\x1b") {
+			t.Errorf("the setup link of %q: %q", name, coloured)
+		}
+		for _, mark := range []string{ink.open, ink.code, ink.plain} {
+			coloured = strings.ReplaceAll(coloured, mark, "")
+		}
+		if coloured != plain {
+			t.Errorf("the colours change the words: %q", coloured)
 		}
 	}
 }

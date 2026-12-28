@@ -8,6 +8,27 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C128 — What a computer comes to trust is the vault's own authority, taken over SSH (ADR 0131)
+
+`rootwelld authority` writes the certificate of the authority in the vault, the one that
+`/rootwell-ca.pem` gives, and nothing else. It holds no secret, makes nothing, changes
+nothing, and runs only with the service stopped. `install.sh` never asks whoever answers on
+Rootwell's port for it. It puts it into `/etc/rootwell/rootwell-ca.pem`, root's and readable
+by every account, only as one whole certificate, at every install, upgrade and way back.
+Otherwise it leaves no file, not the one from before either, and prints no line that takes it.
+
+The lines that end the browser's warning, those `install.sh` prints and those of
+`docs/RECOVERY.md` for people with SSH, trust what SSH brought at that moment and for that
+person alone. When SSH fails, at once or half way, they trust nothing, and not what lay there
+from before. No page of Rootwell tells anybody to go past the warning.
+
+Colours never reach a file, a pipe or a log, and mark nothing that the words do not say.
+
+Guarded by `TestAuthorityIsWrittenAsTheServiceShowsIt`,
+`TestColoursOnlyMarkWhatStandsThereAnyway`, `scripts/test-trust-lines.mjs`,
+`scripts/test-install-script.sh`, `scripts/test-install-on-docker.sh` and
+`scripts/test-rootwelld-auth.mjs`.
+
 ## C127 — Nobody is asked for a second account, and only the file with the server's fingerprint is trusted (ADR 0130)
 
 Once there is an account, `/setup` says so and leads to signing in, also where the vault
@@ -15,10 +36,11 @@ cannot say whether there is one. It shows its form again only for a setup link t
 account, or to somebody who typed the name and asks to type the code. What a code may do is
 decided by the server alone. The line for the server holds nothing typed that is not an
 account's name: letters, digits, dots, dashes and underscores, beginning with a letter or a
-digit.
+digit. A setup link opened in an open page loads it again, so the server decides anew; it
+never takes the phone's key or the recovery codes off the screen (ADR 0131).
 
-The lines in `docs/RECOVERY.md` that trust Rootwell's certificate authority ask for its
-SHA-256 fingerprint, which the person has from the server. They trust a file only if its
+The lines in `docs/RECOVERY.md` that trust Rootwell's certificate authority without SSH ask
+for its SHA-256 fingerprint, which the person has from the server. They trust a file only if its
 fingerprint is that one, whole, for that person and not for every account of the computer.
 With another, a part, a pattern or nothing typed they trust nothing and say so. No page shows
 the lines or a fingerprint to compare with before sign-in: it would come over the connection

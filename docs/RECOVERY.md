@@ -84,9 +84,88 @@ rootwelld setup-code /private/rootwell-data /private/rootwell-key/instance.key
 
 ## Trust Rootwell's certificate authority
 
-Rootwell speaks only HTTPS, with TLS 1.3, on port 4180. Its certificate comes
-from its own authority, which no browser knows until you trust it. Do this
-once on each computer you use Rootwell from:
+**What you do in Rootwell is encrypted already, with or without this step.**
+Rootwell speaks only HTTPS, with TLS 1.3, on port 4180, and over SSH it is
+encrypted twice. The browser warns all the same, because of one question it
+cannot answer: who made this certificate? Rootwell did, by itself, on your
+server, and your computer does not know Rootwell's certificate authority yet.
+
+This step tells it. The warning ends, and from then on it means something: that
+something else answers in Rootwell's place. Do it once on each computer you use
+Rootwell from. It is for you alone, not for others who use the computer, and the
+authority is good for Rootwell's own addresses and for no website.
+
+If you open Rootwell over a LAN or VPN address instead of SSH, do this before
+you sign in there: until then nothing tells you that it is your server that
+answers.
+
+### With SSH to the server
+
+At its end `install.sh` printed one line for Windows and one for macOS, with your
+server's address in it. They take the authority from a file on the server over
+SSH, so there is nothing to download and nothing to compare. The lines below do
+the same on any other day. They ask what you type after `ssh` to reach the
+server, such as `my-server`, or `-p 2222 ada@192.0.2.10`. Paste them on your own
+computer, in a window that is not connected to the server.
+
+**On Windows**, in PowerShell. Windows then asks, in a window named Security
+Warning that can open behind the others: answer **Yes** if it names
+`Rootwell local authority`.
+
+```powershell
+& {
+  $server = (Read-Host 'What do you type after ssh to reach the server') -replace '^\s*ssh\s' -split '\s+' -ne ''
+  $file = "$env:TEMP\rootwell-ca.pem"
+  ssh $server cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $file
+  if ($LASTEXITCODE -ne 0) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
+  Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root
+}
+```
+
+**On macOS**, in Terminal. macOS asks for your password:
+
+```sh
+sh -c '
+  printf "What do you type after ssh to reach the server? "; read -r server
+  file=${TMPDIR:-$HOME}/rootwell-ca.pem
+  ssh ${server#ssh } cat /etc/rootwell/rootwell-ca.pem >"$file" || { echo "STOP: SSH did not bring the file. Nothing was trusted."; exit; }
+  security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" "$file"
+'
+```
+
+Chrome, Edge and Safari take it from there, and so does Firefox unless you
+switched off its setting to trust what you install in the system.
+
+**On Linux** each browser keeps its own list, so this only brings the file:
+
+```sh
+sh -c '
+  printf "What do you type after ssh to reach the server? "; read -r server
+  ssh ${server#ssh } cat /etc/rootwell/rootwell-ca.pem >"$HOME/rootwell-ca.pem" || { echo "STOP: SSH did not bring the file. Import nothing."; exit; }
+  echo "Import this file: $HOME/rootwell-ca.pem"
+'
+```
+
+- **Firefox:** in Settings, under Privacy & Security, open **View
+  Certificates**, then **Authorities**, then **Import**, and let it identify
+  websites.
+- **Chrome, Chromium and those built on them:** open
+  `chrome://settings/certificates` and import it as a trusted certificate.
+
+Then close the browser, all its windows, and open Rootwell again: the warning is
+gone.
+
+`install.sh` writes that file at every install and upgrade. Is there none on the
+server? This line, there, writes it:
+
+```sh
+cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem; sudo docker compose up -d rootwell
+```
+
+### Without SSH to the server
+
+The browser downloads the authority then, over the very connection it warns
+about, so it is checked against the fingerprint from the server:
 
 1. Have its SHA-256 fingerprint at hand. `install.sh` printed it at its end, and
    `rootwelld` prints it at every start. This line shows it again, on the server
@@ -96,8 +175,8 @@ once on each computer you use Rootwell from:
    cd /etc/rootwell && sudo docker compose logs --no-log-prefix rootwell | grep -A1 'fingerprint is' | tail -n 1
    ```
 
-2. Open `https://localhost:4180/rootwell-ca.pem`, with the name you added in
-   place of `localhost` if you use one. The browser warns that it does not know
+2. Open `https://localhost:4180/rootwell-ca.pem`, with the name or address you
+   use in place of `localhost`. The browser warns that it does not know
    the certificate; this one time, that is expected. Continue, and it downloads
    the authority. Do not sign in yet.
 3. Paste the lines for your system below into a terminal on the computer you
@@ -140,11 +219,7 @@ sh -c '
 '
 ```
 
-Chrome, Edge and Safari take it from there, and so does Firefox unless you
-switched off its setting to trust what you install in the system.
-
-**On Linux** each browser keeps its own list, so these lines only find the right
-file:
+**On Linux** these lines only find the right file, to be imported as above:
 
 ```sh
 sh -c '
@@ -160,11 +235,7 @@ sh -c '
 '
 ```
 
-- **Firefox:** in Settings, under Privacy & Security, open **View
-  Certificates**, then **Authorities**, then **Import**, and let it identify
-  websites.
-- **Chrome, Chromium and those built on them:** open
-  `chrome://settings/certificates` and import it as a trusted certificate.
+### Afterwards
 
 A file you checked can be copied to your other computers. To stop trusting it,
 delete **Rootwell local authority**: on Windows in `certmgr.msc`, under Trusted

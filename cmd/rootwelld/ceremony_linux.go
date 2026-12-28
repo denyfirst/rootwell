@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,8 @@ func runOfflineCommand(args []string, read secretReader, out io.Writer) error {
 		return printSetupCode(args, out)
 	case "serving-names":
 		return setServingNames(args, out)
+	case "authority":
+		return printAuthority(args, out)
 	case "key-export":
 		return exportKey(args, out)
 	case "key-rotate":
@@ -109,6 +112,36 @@ func printSetupCode(args []string, out io.Writer) error {
 		return errors.New("the setup code could not be saved")
 	}
 	return showSetupCode(out, code, until, name)
+}
+
+// printAuthority writes the certificate of Rootwell's authority, which is
+// public, and nothing else: install.sh keeps it in a file of root's, and a
+// person's computer takes it from there over SSH (ADR 0131). It comes out of the
+// vault, not from whoever answers on Rootwell's port. The service must be
+// stopped, and nothing is made or changed.
+func printAuthority(args []string, out io.Writer) error {
+	if len(args) != 3 {
+		return errOfflineUsage
+	}
+	dir, keyFile := args[1], args[2]
+	if err := keyOutsideData(dir, keyFile); err != nil {
+		return err
+	}
+	key, err := vault.ReadKeyFile(keyFile)
+	if err != nil {
+		return errors.New("the instance key file could not be read; it must be a private 0600 file of this user")
+	}
+	v, err := vault.Open(dir, key)
+	clear(key)
+	if err != nil {
+		return openRefused(err, "the vault did not open with this key, or rootwelld is still running; stop it first")
+	}
+	defer v.Close()
+	s, err := servingstore.Load(v)
+	if err != nil {
+		return errors.New("there is no certificate authority to show: rootwelld makes it when it first starts")
+	}
+	return pem.Encode(out, &pem.Block{Type: "CERTIFICATE", Bytes: s.Authority.Raw})
 }
 
 // setServingNames makes a new certificate authority for the names Rootwell
