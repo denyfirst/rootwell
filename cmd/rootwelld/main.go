@@ -35,7 +35,7 @@ import (
 
 const localHost = "localhost:4180"
 
-const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
+const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld authority <private-data-dir> <instance-key-file> | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
 
 var errLinuxOnly = errors.New("rootwelld keeps keys only on Linux; run it there, or in its container")
 
@@ -93,6 +93,27 @@ func versionLine(args []string) (string, bool) {
 
 func terminal(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
+}
+
+// inks are the colours that mark, on a terminal, what a person has to keep and
+// what they have to open among everything an install prints (ADR 0131). They only
+// help: the words around say the same without them.
+type inks struct{ keep, open, code, plain string }
+
+// inksFor gives the colours for out: none where it is not a terminal, so that no
+// file or pipe gets them, none on a terminal without colours, and none for a
+// person who asks for none (NO_COLOR). What is to be kept stands on a ground of
+// its own, which can be read on a dark terminal and on a light one.
+func inksFor(out io.Writer) inks {
+	f, ok := out.(*os.File)
+	return inksOn(ok && terminal(f), os.Getenv)
+}
+
+func inksOn(atTerminal bool, getenv func(string) string) inks {
+	if kind := getenv("TERM"); !atTerminal || kind == "" || kind == "dumb" || getenv("NO_COLOR") != "" {
+		return inks{}
+	}
+	return inks{keep: "\x1b[30;43m", open: "\x1b[32m", code: "\x1b[1m", plain: "\x1b[0m"}
 }
 
 // keyOutsideData refuses an instance key file inside the data directory: a
@@ -273,7 +294,8 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 	if err != nil {
 		return errors.New("an instance key could not be made")
 	}
-	if _, err := fmt.Fprintf(output, recoveryCodeText, recovery, keyFile); err != nil {
+	ink := inksFor(output)
+	if _, err := fmt.Fprintf(output, recoveryCodeText, ink.keep+recovery+ink.plain, keyFile); err != nil {
 		return errors.New("the recovery code could not be shown; nothing was created")
 	}
 	answers := bufio.NewReader(input)
@@ -320,16 +342,21 @@ func initializeWith(dir, keyFile string, input io.Reader, output io.Writer, with
 // place the code is in: a code on its own was taken for the recovery code, and
 // at another address the same link works with that address in it (ADR 0126).
 func showSetupCode(out io.Writer, code string, until time.Time, name string) error {
-	with, fragment := "a name and a password", "code="+code
-	if name != "" {
-		with, fragment = "a new password for "+name+", and add your phone again", fragment+"&name="+name
-	}
-	_, err := fmt.Fprintf(out, "The link below holds the setup code: there is nothing to type. It works once,\nuntil %s UTC. If that passes, the setup page shows how to make a\nnew one, under “No link, or it ran out?”. If you open Rootwell at another\naddress, put that in place of %s.\n\nOpen it in your browser once Rootwell runs, and choose %s:\n\n  https://%s/setup#%s\n",
-		until.UTC().Format("2006-01-02 15:04"), localHost, with, localHost, fragment)
-	if err != nil {
+	if _, err := io.WriteString(out, setupCodeText(inksFor(out), code, until, name)); err != nil {
 		return errors.New("the setup code could not be shown; make a new one with rootwelld setup-code")
 	}
 	return nil
+}
+
+// setupCodeText marks the link, and in it the code once more: a person who
+// opens Rootwell without the link is asked for the code, and sees it there.
+func setupCodeText(ink inks, code string, until time.Time, name string) string {
+	with, fragment := "a name and a password", "code="+ink.code+code+ink.plain
+	if name != "" {
+		with, fragment = "a new password for "+name+", and add your phone again", fragment+ink.open+"&name="+name+ink.plain
+	}
+	return fmt.Sprintf("The link below holds the setup code: there is nothing to type. It works once,\nuntil %s UTC. If that passes, the setup page shows how to make a\nnew one, under “No link, or it ran out?”. If you open Rootwell at another\naddress, put that in place of %s.\n\nOpen it in your browser once Rootwell runs, and choose %s:\n\n  %shttps://%s/setup#%s\n",
+		until.UTC().Format("2006-01-02 15:04"), localHost, with, ink.open, localHost, fragment)
 }
 
 // listenFlags reads "--listen <address>" pairs.

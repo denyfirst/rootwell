@@ -208,10 +208,12 @@ Renewal through ACME and delivery to servers come after the first one.
 - Its first start makes Rootwell's own certificate authority, kept in the
   vault. It signs a 90-day server certificate, which the running server
   replaces 30 days before it ends.
-- A browser trusts the authority once: download `/rootwell-ca.pem`, linked
-  from the sign-in and setup pages. The guide has lines for Windows and macOS
-  that trust it only if its fingerprint is the one `rootwelld` prints at
-  every start (ADR 0130, C127).
+- A browser trusts the authority once, and until then it warns, although the
+  connection is encrypted. `install.sh` prints one line for Windows and one for
+  macOS that take the authority from the server over SSH and trust it (ADR 0131,
+  C128). Without SSH, the guide's lines trust the download of `/rootwell-ca.pem`
+  only if its fingerprint is the one `rootwelld` prints at every start (ADR
+  0130, C127).
 - It answers on this host's own names: `localhost`, `127.0.0.1` and `::1`.
   `rootwelld serving-names` adds LAN or VPN names and makes a new authority
   for them; `serve --listen <address>` then answers on such an address too.

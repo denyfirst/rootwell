@@ -332,6 +332,7 @@ func TestLinuxADamagedVaultIsNamedAndABackupOfItIsNotKept(t *testing.T) {
 				{"key-rotate", data, keyFile},
 				{"setup-code", data, keyFile},
 				{"serving-names", data, keyFile},
+				{"authority", data, keyFile},
 				{"key-restore", data, filepath.Join(ceremonyPrivateDir(t), "lost.key")},
 			} {
 				err := runOfflineCommand(args, ceremonySecrets(t, code), &out)

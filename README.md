@@ -94,9 +94,10 @@ go run ./cmd/rootwelld serve "$HOME/rootwell-data" "$HOME/rootwell-key/instance.
    key file and the code loses every saved certificate and key. `init` then
    prints a setup link, which works once, for 24 hours.
 2. `serve` makes Rootwell's own certificate authority on its first start, and
-   prints its SHA-256 fingerprint at every start. Trust that authority in
-   your browser once, after checking the fingerprint
-   ([how](docs/RECOVERY.md#trust-rootwells-certificate-authority)).
+   prints its SHA-256 fingerprint at every start. Until your browser
+   trusts that authority it warns, although the connection is encrypted. Trust it
+   once, after checking the fingerprint
+   ([how](docs/RECOVERY.md#without-ssh-to-the-server)).
 3. Open the setup link on the same machine. Choose a name and a password,
    add Rootwell to an authenticator app on your phone, and save the ten
    recovery codes.

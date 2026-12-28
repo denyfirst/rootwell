@@ -158,6 +158,7 @@ case "$1" in
   compose) shift ;;
   *) echo "stand-in docker: $*" >&2; exit 2 ;;
 esac
+authority() { printf '%s\n' '-----BEGIN CERTIFICATE-----' QVVUSE9SSVRZ '-----END CERTIFICATE-----'; }
 file=docker-compose.yml
 while :; do
   case "$1" in
@@ -243,6 +244,21 @@ case "$1" in
         cp "$(setting ROOTWELL_BACKUP_DIR)/${2#/backup/}" "${d}/rootwell.db" || exit 1
         sed -n 's/^[[:space:]]*image:.*sha256:\(.\).*/\1/p' "${file}" >"${S}/restored-by"
         echo 'Backup restored.'
+        exit 0 ;;
+      authority)
+        [ "$*" = 'authority /data /key/instance.key' ] || exit 2
+        test -f "$(setting ROOTWELL_DATA_DIR)/rootwell.db" || exit 1
+        case "$(cat "${S}/authority" 2>/dev/null)" in
+          unknown) echo 'usage: rootwelld init ...' >&2; exit 2 ;;
+          silent) exit 0 ;;
+          words) echo 'Container created' ;;
+          cut) printf '%s\n' '-----BEGIN CERTIFICATE-----' QVVUSE9SSVRZ; exit 0 ;;
+          empty) printf '%s\n' '-----BEGIN CERTIFICATE-----' '-----END CERTIFICATE-----'; exit 0 ;;
+          failed) authority; exit 1 ;;
+          two) authority ;;
+          more) authority; echo QVVUSE9SSVRZ; exit 0 ;;
+        esac
+        authority
         exit 0 ;;
       setup-code)
         if test -e "${S}/account"; then echo 'an account exists already' >&2; exit 1; fi
@@ -484,7 +500,7 @@ if [ "${part}" = ssh ]; then
   check 'and the line that checks and reloads SSH' holds /tmp/out 'sudo sshd -t && sudo systemctl reload ssh'
   check 'they are the first step, on the server, before she connects' test "$(steps)" = "1. ON THIS SERVER: let SSH through to Rootwell
 2. ON YOUR OWN COMPUTER: connect
-3. IN YOUR BROWSER: trust Rootwell's certificate authority
+3. ON YOUR OWN COMPUTER: end the browser's warning
 4. IN YOUR BROWSER: make your account"
   check 'the setup link is still last' test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
 
@@ -868,12 +884,52 @@ check 'Rootwell runs' running
 # each is done (ADR 0126). This SSH lets everything through, so three are left.
 check 'what is left to do stands under a heading' holds /tmp/out '  Rootwell v1.0.0 runs. These steps open it:'
 check 'in three steps, each with its place' test "$(steps)" = "1. ON YOUR OWN COMPUTER: connect
-2. IN YOUR BROWSER: trust Rootwell's certificate authority
+2. ON YOUR OWN COMPUTER: end the browser's warning
 3. IN YOUR BROWSER: make your account"
 check 'not one of them is lost above the heading' test "$(tr -d '\r' </tmp/out | grep -n 'These steps open it:' | cut -d: -f1)" -lt "$(tr -d '\r' </tmp/out | grep -n '^1\. ' | cut -d: -f1)"
-check 'it says where the authority is, on a page that works before there is an account' holds /tmp/out 'Open https://localhost:4180/rootwell-ca.pem and go past the warning'
+# One line ends the browser's warning, and what it takes is Rootwell's authority
+# out of its vault, in a file of root's that every account can read (ADR 0131).
+the_authority() { # what every start and every line beside it leaves there
+  [ "$(cat /etc/rootwell/rootwell-ca.pem 2>/dev/null)" = "$(printf '%s\n' '-----BEGIN CERTIFICATE-----' QVVUSE9SSVRZ '-----END CERTIFICATE-----')" ] &&
+    [ "$(stat -c '%U:%G %a' /etc/rootwell/rootwell-ca.pem)" = 'root:root 644' ] && no_authority_left_beside
+}
+no_authority_left_beside() { ! test -e /etc/rootwell/rootwell-ca.pem.new; }
+no_authority() { ! test -e /etc/rootwell/rootwell-ca.pem && no_authority_left_beside; }
+check 'the authority lies where the line takes it from' the_authority
+check 'it was asked for with no terminal, which would change its line ends' holds "${S}/calls" 'run --rm -T maintenance authority /data /key/instance.key'
+check 'what a person does is encrypted already, and it says so' holds /tmp/out 'What you do in Rootwell is encrypted already, with or without this step.'
+check 'the warning is what the step is about' holds /tmp/out 'One line ends the warning, once on each computer.'
+# shellcheck disable=SC2016 # for the person's own shell to expand
+check 'Windows has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $env:TEMP\rootwell-ca.pem; Import-Certificate $env:TEMP\rootwell-ca.pem -CertStoreLocation Cert:\CurrentUser\Root'
+# shellcheck disable=SC2016 # the same
+check 'macOS has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem >"$TMPDIR/rootwell-ca.pem" && security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db "$TMPDIR/rootwell-ca.pem"'
 check 'the page that shows how to trust it is the one of this release' holds /tmp/out 'https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority'
 check 'the long line that makes another link is not among them' lacks /tmp/out 'maintenance setup-code'
+
+# What is no certificate alone goes into no file, and the step sends people to the
+# page in place of a line that would take nothing. The install goes on.
+for says in unknown silent words cut empty failed two more; do
+  installed v1.0.0 "${digest1}" none
+  echo "${says}" >"${S}/authority"
+  echo old >/etc/rootwell/rootwell-ca.pem
+  if on_terminal v1.0.0 ''; then ok "authority ${says}: the install completes"; else wrong "authority ${says}: the install failed"; cat /tmp/out; fi
+  check "authority ${says}: no file, not the one from before either" no_authority
+  check "authority ${says}: no line for it" lacks /tmp/out 'cat /etc/rootwell/rootwell-ca.pem'
+  check "authority ${says}: the page and the fingerprint instead" test "$(tr -d '\r' </tmp/out | grep -cE '^     (AA:BB:CC:DD|https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority)$')" = 2
+  check "authority ${says}: the setup link is still last" test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
+  check "authority ${says}: Rootwell runs" running
+done
+
+# An upgrade, the same line again and going back each leave the authority of the
+# vault that Rootwell then runs on.
+installed v1.0.0 "${digest1}"
+if plain v1.0.0; then check 'the same line again brings the authority' the_authority; else wrong 'the same line again failed'; cat /tmp/out; fi
+rm -f /etc/rootwell/rootwell-ca.pem
+if plain v1.1.0; then check 'an upgrade brings the authority' the_authority; else wrong 'an upgrade failed'; cat /tmp/out; fi
+check 'it says where the one line is, and not the steps again' test "$(tr -d '\r' </tmp/out | grep -c 'One line ends that, once on each computer: https://github.com/denyfirst/rootwell/blob/v1.1.0/docs/RECOVERY.md#trust-rootwells-certificate-authority')" = 1 -a -z "$(steps)"
+echo unknown >"${S}/authority"
+if (cd /work/v1.1.0 && sh "${install_sh}" --back) </dev/null >/tmp/out 2>&1; then check 'going back to a release without the command leaves none' no_authority; else wrong 'going back failed'; cat /tmp/out; fi
+rm -f "${S}/authority"
 
 # Bold helps on a terminal that has it. Nobody's settings, no terminal and
 # NO_COLOR each leave plain text.
@@ -882,8 +938,15 @@ for with in 'TERM=xterm NO_COLOR=' 'TERM=xterm NO_COLOR=1' 'TERM=dumb NO_COLOR='
   installed v1.0.0 "${digest1}" none
   (export "${with%% *}" "${with#* }" && on_terminal v1.0.0 '') || wrong "${with}: it failed"
   case "${with}" in
-    'TERM=xterm NO_COLOR=') check "${with}: the heading is bold" holds /tmp/out "${escape}[1;36m" ;;
-    *) check "${with}: nothing but text" lacks /tmp/out "${escape}[" ;;
+    'TERM=xterm NO_COLOR=')
+      check "${with}: the heading is bold" holds /tmp/out "${escape}[1;36m"
+      check "${with}: a line to run is green" holds /tmp/out "     ${escape}[32mssh -L 4180:127.0.0.1:4180 root@"
+      check "${with}: so are the two that end the warning" test "$(grep -cF " cat /etc/rootwell/rootwell-ca.pem" /tmp/out)" = 2 -a "$(grep -F " cat /etc/rootwell/rootwell-ca.pem" /tmp/out | grep -cF "     ${escape}[32mssh ")" = 2
+      check "${with}: the fingerprint is bold" holds /tmp/out "     ${escape}[1mAA:BB:CC:DD${escape}[0m"
+      check "${with}: rootwelld marks the link itself" lacks "${S}/calls" 'NO_COLOR' ;;
+    *)
+      check "${with}: nothing but text" lacks /tmp/out "${escape}["
+      check "${with}: and rootwelld is told so" holds "${S}/calls" 'run --rm -e NO_COLOR=1 maintenance setup-code /data /key/instance.key' ;;
   esac
 done
 installed v1.0.0 "${digest1}" none
@@ -1281,10 +1344,12 @@ for synced in each all; do
   [ "${synced}" = each ] || touch "${S}/no-directory-sync"
   plain v1.1.0 || { wrong 'an upgrade whose steps are written down failed'; cat /tmp/out; }
   in_order "an upgrade puts each file on the disk, then the next (${synced})" "${synced}" "${b}/rootwell-before-v1.1.0.db" \
-    /etc/rootwell/docker-compose-v1.0.0.yml /etc/rootwell/last-step /etc/rootwell/docker-compose.yml /etc/rootwell/release
+    /etc/rootwell/docker-compose-v1.0.0.yml /etc/rootwell/last-step /etc/rootwell/docker-compose.yml /etc/rootwell/release \
+    /etc/rootwell/rootwell-ca.pem
   rm "${S}/order"
   back || { wrong 'a way back whose steps are written down failed'; cat /tmp/out; }
-  in_order "and so does going back (${synced})" "${synced}" /etc/rootwell/last-step /etc/rootwell/.env /etc/rootwell/docker-compose.yml /etc/rootwell/release
+  in_order "and so does going back (${synced})" "${synced}" /etc/rootwell/last-step /etc/rootwell/.env /etc/rootwell/docker-compose.yml /etc/rootwell/release \
+    /etc/rootwell/rootwell-ca.pem
 done
 # So is a line that goes: it would be taken for begun once the file that
 # shows otherwise is gone.

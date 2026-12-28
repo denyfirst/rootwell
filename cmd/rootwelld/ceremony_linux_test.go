@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -329,6 +330,60 @@ func TestLinuxServingNamesMakeANewAuthorityForThoseNames(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), now.Fingerprint()) || !strings.Contains(output.String(), "localhost, 127.0.0.1, ::1, rootwell.lan, 192.0.2.10") {
 		t.Fatalf("serving-names said: %q", output.String())
+	}
+}
+
+// authority writes the certificate the running service shows, and nothing else;
+// it makes none, changes nothing, and does not run beside the service.
+func TestAuthorityIsWrittenAsTheServiceShowsIt(t *testing.T) {
+	data, keyFile := ceremonyPrivateDir(t), filepath.Join(ceremonyPrivateDir(t), "instance.key")
+	if err := initializeWith(data, keyFile, strings.NewReader("SAVED\n"), &bytes.Buffer{}, false); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	ask := func(args ...string) error {
+		output.Reset()
+		return runOfflineCommand(append([]string{"authority"}, args...), ceremonySecrets(t), &output)
+	}
+	if err := ask(data, keyFile); err == nil || output.Len() != 0 || !strings.Contains(err.Error(), "when it first starts") {
+		t.Fatalf("before the first start: %v %q", err, output.String())
+	}
+	key, err := vault.ReadKeyFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := vault.Open(data, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serving, made, err := servingstore.Ensure(v, time.Now())
+	if err != nil || !made {
+		t.Fatalf("authority made something: %v %v", made, err)
+	}
+	g, err := newGate(v, testWorkbenchAssets(t), serving)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(data, keyFile); err == nil || output.Len() != 0 {
+		t.Fatalf("authority ran beside a running rootwelld: %v %q", err, output.String())
+	}
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(data, keyFile); err != nil || !bytes.Equal(output.Bytes(), g.authority) {
+		t.Fatalf("authority wrote another certificate than /rootwell-ca.pem: %v %q", err, output.String())
+	}
+	if block, rest := pem.Decode(output.Bytes()); block == nil || len(rest) != 0 || !bytes.Equal(block.Bytes, serving.Authority.Raw) {
+		t.Fatalf("not one certificate alone: %q", output.String())
+	}
+	other := filepath.Join(ceremonyPrivateDir(t), "other.key")
+	if err := vault.WriteKeyFile(other, bytes.Repeat([]byte{7}, len(key))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{}, {data}, {data, keyFile, "more"}, {data, keyFile + ".gone"}, {data, other}, {data, filepath.Join(data, "instance.key")}} {
+		if err := ask(args...); err == nil || output.Len() != 0 {
+			t.Errorf("authority %q: %v %q", args, err, output.String())
+		}
 	}
 }
 

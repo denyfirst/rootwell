@@ -61,7 +61,8 @@ func exportKey(args []string, out io.Writer) error {
 	if err != nil {
 		return errors.New("the recovery code could not be made")
 	}
-	_, err = fmt.Fprintf(out, "Instance key recovery code for %s (keep it apart from this host and from backups):\n\n  %s\n", args[2], code)
+	ink := inksFor(out)
+	_, err = fmt.Fprintf(out, "Instance key recovery code for %s (keep it apart from this host and from backups):\n\n  %s\n", args[2], ink.keep+code+ink.plain)
 	return err
 }
 
@@ -103,7 +104,8 @@ func rotateKey(args []string, read secretReader, out io.Writer) error {
 	if err != nil {
 		return errors.New("a new instance key could not be made")
 	}
-	if _, err := fmt.Fprintf(out, "New instance key recovery code (shown only here). After the rotation only the new key opens this vault; backups made before keep opening with the old key and its old code only:\n\n  %s\n\n", code); err != nil {
+	ink := inksFor(out)
+	if _, err := fmt.Fprintf(out, "New instance key recovery code (shown only here). After the rotation only the new key opens this vault; backups made before keep opening with the old key and its old code only:\n\n  %s\n\n", ink.keep+code+ink.plain); err != nil {
 		return errors.New("the new recovery code could not be shown; nothing was changed")
 	}
 	if !confirmSaved(read) {
