@@ -546,12 +546,13 @@ END
   step 'IN YOUR BROWSER' "trust Rootwell's certificate authority"
   cat <<END
 Browsers warn about Rootwell's pages until they trust its own certificate
-authority. Download https://localhost:4180/rootwell-ca.pem and check that
-its fingerprint is this one (compare it; nothing to type):
+authority. Open https://localhost:4180/rootwell-ca.pem and go past the warning
+this one time: the browser downloads it. Its fingerprint is:
 
      ${fingerprint}
 
-This page shows how to trust it:
+This page has lines for Windows and macOS that ask for that fingerprint, check
+the download against it and trust it, and shows the way on Linux:
 https://github.com/denyfirst/rootwell/blob/${version}/docs/RECOVERY.md#trust-rootwells-certificate-authority
 END
   step 'IN YOUR BROWSER' 'make your account'

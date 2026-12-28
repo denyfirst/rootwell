@@ -169,13 +169,13 @@ ssh -L 4180:127.0.0.1:4180 my-server
 
 ## 3. In your browser: make your account
 
-1. Open `https://localhost:4180`. The browser warns once, because it does not
-   know Rootwell's authority yet. Download the authority with the link on the
-   sign-in page, check that its fingerprint is the one `install.sh` printed,
-   and trust it, as [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority)
-   shows. Reload: the warning is gone. Do not skip this: a browser that only
-   passes over the warning also downloads 2.7 MB again on every page where you
-   open a file.
+1. Trust Rootwell's certificate authority, once on each computer.
+   [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority) has the
+   lines for Windows and macOS, and the way on Linux. They ask for the
+   fingerprint that `install.sh` printed and trust nothing else. Until then the
+   browser warns about every page. Do not skip this: a browser that only passes
+   over the warning also downloads 2.7 MB again on every page where you open a
+   file.
 2. Open the setup link `install.sh` printed last. Choose a name and a
    password of at least 15 characters. Add Rootwell to an authenticator app on
    your phone, enter the code it shows, and save the ten recovery codes, which
@@ -505,7 +505,8 @@ That removes the container, every Rootwell image (an older or newer one
 left by going back too, picked by the label each one carries), the vault,
 the key file, the backups on this server and the downloads. Nothing else on
 the server holds them. Docker stays. Then remove Rootwell's authority from
-every computer that trusted it.
+every computer that trusted it, where
+[`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority) says.
 
 If `install.sh` allowed your account Rootwell's port in SSH, this takes that back
 too:

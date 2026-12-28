@@ -871,6 +871,7 @@ check 'in three steps, each with its place' test "$(steps)" = "1. ON YOUR OWN CO
 2. IN YOUR BROWSER: trust Rootwell's certificate authority
 3. IN YOUR BROWSER: make your account"
 check 'not one of them is lost above the heading' test "$(tr -d '\r' </tmp/out | grep -n 'These steps open it:' | cut -d: -f1)" -lt "$(tr -d '\r' </tmp/out | grep -n '^1\. ' | cut -d: -f1)"
+check 'it says where the authority is, on a page that works before there is an account' holds /tmp/out 'Open https://localhost:4180/rootwell-ca.pem and go past the warning'
 check 'the page that shows how to trust it is the one of this release' holds /tmp/out 'https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority'
 check 'the long line that makes another link is not among them' lacks /tmp/out 'maintenance setup-code'
 

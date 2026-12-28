@@ -57,6 +57,13 @@
     window.location.assign("/login");
   }
 
+  // The server's line that makes a setup link: for the first account, or, with
+  // its name, one that replaces how that account signs in. A name is letters,
+  // digits, dots, dashes and underscores only (NAME), so it is safe in a line
+  // to paste.
+  const setupLine = (account) => "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key" +
+    (account ? " " + account : "") + "; sudo docker compose up -d rootwell";
+
   const tooMany = "Too many tries. Wait a little, then try again.";
   const failed = "That did not go through. Try again.";
   // The phone's code was right; what it was for could not be written.
@@ -282,29 +289,59 @@
     // sign-in that account's name, in the fragment: browsers never send it.
     // Both are filled in, then the fragment leaves the address bar and the
     // history.
-    const linked = new URLSearchParams((window.location.hash || "").slice(1));
+    const fragment = window.location.hash || "";
+    const linked = new URLSearchParams(fragment.slice(1));
     if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
     const linkedCode = linked.get("code") || "";
     const linkedName = linked.get("name") || "";
     const byLink = /^[a-z2-7]{6}(-[a-z2-7]{6}){3}$/.test(linkedCode);
+    // The server says in the page whether there is an account (gate.go,
+    // setupPage). Then only a link that names it is of use, and without one
+    // the page leads to signing in: the first account's link, opened again,
+    // or the address from the browser's history, makes no second one.
+    const made = document.body.dataset.account === "made";
+    const usable = byLink && (!made || NAME.test(linkedName));
+    function replaceSignIn(account, what) {
+      if (made) document.body.dataset.account = "replace";
+      $("name").value = account;
+      $("title").textContent = "Choose a new password";
+      $("setup-intro").textContent = what + " replaces the password and the phone of " + account + ". Choose a new password; your phone comes next.";
+      $("setup-line").textContent = setupLine(account);
+    }
     // Someone signed in has no use for this page, unless a setup link brought
     // them here.
-    if (!byLink) {
+    if (!usable) {
       void send("/api/session", undefined, "GET").then((answer) => {
         if (answer.ok && answer.value && answer.value.stage === "ready") window.location.assign("/certificates");
       }).catch(() => {});
     }
-    if (byLink) {
+    if (usable) {
       $("setup-code").value = linkedCode;
       $("setup-code-note").textContent = "Filled in from your link";
       if (NAME.test(linkedName)) {
-        $("name").value = linkedName;
-        $("title").textContent = "Choose a new password";
-        $("setup-intro").textContent = "This link replaces the password and the phone of " + linkedName + ". Choose a new password; your phone comes next.";
+        replaceSignIn(linkedName, "This link");
         $("password").focus();
       } else {
         $("name").focus();
       }
+    }
+    // The line on the server needs the account's name, so it shows once a name
+    // is typed. Someone who cannot open the link here types its code.
+    const lostName = () => $("lost-name").value.trim();
+    $("lost-name").addEventListener("input", () => {
+      const known = NAME.test(lostName());
+      $("lost-step").hidden = !known;
+      $("lost-line").textContent = known ? setupLine(lostName()) : "";
+    });
+    $("lost-code").addEventListener("click", () => {
+      if (!NAME.test(lostName())) return;
+      replaceSignIn(lostName(), "The setup code");
+      $("setup-code-note").textContent = "In the link, between code= and &name";
+      $("setup-code").focus();
+    });
+    if (made && fragment === "#lost") {
+      $("lost").open = true;
+      $("lost-name").focus();
     }
     guard($("setup-form"), async () => {
       const code = $("setup-code").value.trim();
@@ -333,6 +370,8 @@
         answer.status === 400 ? "Choose a password of at least 15 characters that is not a common one." : failed);
     });
     function codeRefused(text) {
+      // With an account made, a line without its name is refused.
+      if (made) $("setup-line").textContent = setupLine(name);
       $("setup-more").open = true;
       say(text + " Make a new link with the line under “No link, or it ran out?”.");
     }
@@ -409,9 +448,8 @@
       if (!answer.ok || !answer.value || answer.value.stage !== "ready") return window.location.assign("/login");
       name = String(answer.value.name || "");
       $("account-name").textContent = name;
-      // The server line that makes a setup link for this account, ready to
-      // paste: a name is letters, digits, dots, dashes and underscores only.
-      if (NAME.test(name)) $("lost-line").textContent = "cd /etc/rootwell && sudo docker compose stop rootwell && sudo docker compose run --rm maintenance setup-code /data /key/instance.key " + name + "; sudo docker compose up -d rootwell";
+      // The server's line for this account, ready to paste.
+      if (NAME.test(name)) $("lost-line").textContent = setupLine(name);
       left(Number(answer.value.recovery_left) || 0);
     }).catch(() => {});
     guard($("password-form"), async () => {

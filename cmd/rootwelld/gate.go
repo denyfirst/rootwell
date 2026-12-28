@@ -268,16 +268,22 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Someone signed in is sent on by the page itself: it can ask with
 		// its page key. The cookie alone says too little, and a redirect on it
 		// would go round in circles in a browser that lost the key.
-		page := "auth/login.html"
+		//
+		// Where it cannot be read whether there is an account, one counts as
+		// made: nobody is invited to begin anew over one that is there.
+		exists, err := g.accounts.Exists()
+		made := exists || err != nil
 		if r.URL.Path == "/setup" {
-			page = "auth/setup.html"
-		} else if exists, err := g.accounts.Exists(); err == nil && !exists {
+			g.setupPage(w, r, made)
+			return
+		}
+		if !made {
 			// Before the first account there is no one to sign in: the
 			// first visit goes where the account is made.
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
 			return
 		}
-		g.authAsset(w, r, page, "text/html; charset=utf-8")
+		g.authAsset(w, r, "auth/login.html", "text/html; charset=utf-8")
 		return
 	case "/api/website-check":
 		g.websiteCheckEndpoint(w, r, s, signedIn)
@@ -413,6 +419,33 @@ func (g *gate) authAsset(w http.ResponseWriter, r *http.Request, name, contentTy
 		return
 	}
 	g.sendStatic(w, r, name, contentType, int64(len(body)), time.Time{}, bytes.NewReader(body))
+}
+
+// The body's tag of the setup page before the first account, and once there is
+// one. The page's style sheet and auth.js show what fits.
+const (
+	setupBody     = `<body data-mode="setup">`
+	setupBodyMade = `<body data-mode="setup" data-account="made">`
+)
+
+// setupPage serves the setup page, which says whether there is an account.
+// Rootwell has one: a browser that opens this address again, from its history
+// say, is led to signing in, not asked to make another (ADR 0130). A setup
+// link's code stands in the fragment, which no server is sent, so the page
+// itself finds out whether a link opened it.
+func (g *gate) setupPage(w http.ResponseWriter, r *http.Request, made bool) {
+	if !made {
+		g.authAsset(w, r, "auth/setup.html", "text/html; charset=utf-8")
+		return
+	}
+	body, err := authAssets.ReadFile("auth/setup.html")
+	if err != nil || bytes.Count(body, []byte(setupBody)) != 1 {
+		http.Error(w, "asset unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	body = bytes.Replace(body, []byte(setupBody), []byte(setupBodyMade), 1)
+	// A name of its own: the server keeps each page packed under its name.
+	g.sendStatic(w, r, "auth/setup-made.html", "text/html; charset=utf-8", int64(len(body)), time.Time{}, bytes.NewReader(body))
 }
 
 var workbenchFiles = map[string]string{

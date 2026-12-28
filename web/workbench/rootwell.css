@@ -656,6 +656,9 @@ button.stat:hover { border-color: var(--rule-strong); }
 .nowrap { white-space: nowrap; }
 .own-link { font-size: var(--fs-18); font-weight: 600; overflow-wrap: anywhere; }
 .signin-box > * + * { margin-top: var(--sp-4); }
+/* The setup page: to make the account, or once the server says that there is one, to sign in (gate.go, setupPage); a link that replaces its sign-in shows the form again. */
+body:not([data-account="made"]) .once-made, body[data-account="made"] .until-made, body:not([data-account="replace"]) .on-replace { display: none; }
+.signin-box .card-body > .until-made { margin-top: 0; }
 
 /* ── Tool pages: what each one shows, and the sites you already have ────── */
 /* Under the field or the drop zone until there is a result: four tiles that
