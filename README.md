@@ -139,7 +139,7 @@ checked as Porch's are: [releasing](docs/releasing.md) and
 
 ## Licence
 
-AGPL-3.0, as Porch and Keybash. See [`LICENSE`](LICENSE). The Schibsted
-Grotesk typeface the pages use is under the SIL Open Font License 1.1. The
-public roots in `deploy/ca-certificates.crt` are Mozilla's list from the CCADB,
-under the [Community Data License Agreement, Permissive, 2.0](docs/third-party/ccadb-LICENSE.txt).
+AGPL-3.0, as Porch and Keybash. See [`LICENSE`](LICENSE). What Rootwell is built
+from besides its own code, and the licence of each part, is in
+[docs/third-party](docs/third-party/README.md). Every program of a release carries
+all of these texts and prints them: `rootwell licences`.

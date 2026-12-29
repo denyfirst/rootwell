@@ -62,6 +62,10 @@ On 28 December four AI readers read everything merged since the 27th. They found
 high severity, six points of medium and about twenty smaller ones, closed the same day
 (ADR 0132).
 
+Since 29 December the look at `main` before a release's tag reads CodeQL as well, and a run
+that was cancelled before it began no longer passes for green. Every program carries the
+licences of what it is built from (ADR 0133).
+
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists

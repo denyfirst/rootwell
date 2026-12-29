@@ -207,9 +207,9 @@ gh pr list --state open
 
 git log --oneline -1              # the commit this will release
 
-# No tag while a check on this commit is not green: CI after the merge, and
-# from the last day known vulnerabilities, the public roots and every fuzz
-# target. It waits for what still runs, about twenty minutes and forty at
+# No tag while a check on this commit is not green: CI and CodeQL after the
+# merge, and from the last day known vulnerabilities, the public roots and every
+# fuzz target. It waits for what still runs, about twenty minutes and forty at
 # most, and names what is red. The commit is kept, so the tag goes on the one
 # that was asked about even if this folder moves on meanwhile.
 if (($commit = git rev-parse HEAD) -and "$(git -c 'alias.checks=!sh scripts/main-checks.sh' checks $commit)" -ceq 'green') {
@@ -248,8 +248,9 @@ release before this one stops nothing, since this one is its cure.
 CI runs both statements as they are written here: the one that makes the tag
 against a stand-in for GitHub (`scripts/test-main-checks.sh`), the one that
 pushes it from this repository and from others (`scripts/test-tag-push.sh`).
-CodeQL is not asked about again. It is a required check of every pull request,
-and `main` holds the same files after the merge.
+CodeQL is read there too, and has to be switched on. That says that it looked, not
+that it found nothing: before a release, see on the repository's **Security** page
+that no alert is open.
 
 Always give `gh run watch` the run's id; without one it opens a menu. The run
 can wait in GitHub's queue for several minutes, with one job listed and no

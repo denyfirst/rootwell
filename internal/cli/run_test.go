@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/rootwell"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 )
 
@@ -51,6 +52,18 @@ func TestRunContract(t *testing.T) {
 			args:       []string{"version"},
 			wantCode:   ExitOK,
 			wantStdout: "rootwell development\n",
+		},
+		{
+			name:       "licences",
+			args:       []string{"licences"},
+			wantCode:   ExitOK,
+			wantStdout: rootwell.Licences("development"),
+		},
+		{
+			name:       "licences with something after it",
+			args:       []string{"licences", "all"},
+			wantCode:   ExitUsage,
+			wantStderr: "invalid arguments\n",
 		},
 		{
 			name:       "unknown command",

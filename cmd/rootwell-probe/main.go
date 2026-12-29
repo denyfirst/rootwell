@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denyfirst/rootwell"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certverify"
 	"github.com/denyfirst/rootwell/internal/fileinput"
@@ -53,6 +54,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) == 1 && args[0] == "--version" {
 		return write(stdout, "rootwell-probe "+version.Value()+"\n", 0)
+	}
+	if len(args) == 1 && args[0] == "--licences" {
+		return write(stdout, rootwell.Licences(version.Value()), 0)
 	}
 	selected, valid := parseOptions(args)
 	if !valid {

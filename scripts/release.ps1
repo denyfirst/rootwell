@@ -151,11 +151,12 @@ try {
     $env:GIT_CONFIG_KEY_0 = 'core.commitGraph'
     $env:GIT_CONFIG_VALUE_0 = 'false'
 
-    $tagged = (git rev-list -n 1 $Tag 2>$null)
-    if (-not $tagged) {
+    # for-each-ref says nothing where there is none. rev-list writes an error then,
+    # and Windows PowerShell under 'Stop' ended the script with git's own words.
+    if (-not (git for-each-ref "refs/tags/$Tag")) {
         throw "Tag $Tag does not exist locally. Create and push it first:`n  git tag -s $Tag -m 'notes'`n  git push origin $Tag"
     }
-    $tagged = "$tagged".Trim()
+    $tagged = "$(git rev-list -n 1 "refs/tags/$Tag")".Trim()
 
     # ── The checkout, bash and the tag, before anything is downloaded ──────
     #
@@ -314,8 +315,8 @@ Nothing was signed.
 
     $checksums = Join-Path $dist 'SHA256SUMS'
     $buildInfo = Join-Path $dist 'BUILD'
-    if (-not (Test-Path $checksums)) { throw "The artifact has no SHA256SUMS." }
-    if (-not (Test-Path $buildInfo)) { throw "The artifact has no BUILD record." }
+    if (-not (Test-Path $checksums)) { throw "The draft has no SHA256SUMS. Nothing was signed." }
+    if (-not (Test-Path $buildInfo)) { throw "The draft has no BUILD record. Nothing was signed." }
 
     # ── Check what is about to be signed ───────────────────────────────────
     #
