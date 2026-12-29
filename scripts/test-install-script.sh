@@ -950,7 +950,7 @@ check 'the warning is what the step is about' holds /tmp/out 'One line ends the 
 # shellcheck disable=SC2016 # for the person's own shell to expand
 check 'Windows has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $f; Import-Certificate $f -CertStoreLocation Cert:\CurrentUser\Root }'
 # shellcheck disable=SC2016 # the same
-check 'into a file of its own, not over one from before' holds /tmp/out '     & { $f = New-TemporaryFile; ssh '
+check 'into a file of its own, not over one from before' holds /tmp/out '     & { $f = "$env:TEMP\rootwell-ca-$(Get-Random).pem"; ssh '
 # shellcheck disable=SC2016 # the same
 check 'macOS has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem >"$TMPDIR/rootwell-ca.pem" && security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db "$TMPDIR/rootwell-ca.pem"'
 check 'the page that shows how to trust it is the one of this release' holds /tmp/out 'https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority'

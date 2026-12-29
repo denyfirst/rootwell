@@ -117,9 +117,9 @@ Warning that can open behind the others: answer **Yes** if it names
 ```powershell
 & {
   $server = (Read-Host 'What do you type after ssh to reach the server') -replace '^\s*ssh\s' -split '\s+' -ne ''
-  $file = New-TemporaryFile
+  $file = "$env:TEMP\rootwell-ca-$(Get-Random).pem"
   ssh $server cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $file
-  if ($LASTEXITCODE -ne 0 -or -not (Get-Item $file).Length) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
+  if ($LASTEXITCODE -ne 0 -or -not (Get-Item $file -ErrorAction Ignore).Length) { return 'STOP: SSH did not bring the file. Nothing was trusted.' }
   Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root
 }
 ```

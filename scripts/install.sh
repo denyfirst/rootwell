@@ -608,7 +608,7 @@ window.
 On Windows, in PowerShell. Windows then asks, in a window that can open behind the
 others: answer Yes if it names Rootwell local authority.
 
-     ${run}& { \$f = New-TemporaryFile; ${connect}${login} cat ${etc}/rootwell-ca.pem | Out-File -Encoding ascii \$f; Import-Certificate \$f -CertStoreLocation Cert:\\CurrentUser\\Root }${plain}
+     ${run}& { \$f = "\$env:TEMP\\rootwell-ca-\$(Get-Random).pem"; ${connect}${login} cat ${etc}/rootwell-ca.pem | Out-File -Encoding ascii \$f; Import-Certificate \$f -CertStoreLocation Cert:\\CurrentUser\\Root }${plain}
 
 On macOS, in Terminal. It asks for your password:
 

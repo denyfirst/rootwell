@@ -36,7 +36,8 @@ the readers found the first one below, each on its own.
    believed it could have lost the vault for good. It looks now at what is there: with a
    vault and its key, the code is to be kept.
 5. **The line for Windows could trust an older file**, where `ssh` is missing and a file of
-   that name lay there from another server. It makes a file of its own each time.
+   that name lay there from another server. It makes a file of its own each time, and uses no
+   command that a Windows PowerShell opened from PowerShell 7 lacks.
 6. **A question answered with yes and then interrupted left the rule for SSH there**, unchecked.
    The rule goes again. A run that is killed outright, or a server that loses its power in
    that second, still leaves it: `/etc/ssh/sshd_config.d/00-0-rootwell-` and the account's name.
