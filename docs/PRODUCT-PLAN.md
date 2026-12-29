@@ -42,9 +42,9 @@ attack is removed.
   - the break-glass recovery.
 - The interface and the repository are in English, in plain words. A limit is
   stated once, where it matters, not as a disclaimer on every line.
-- There are no users yet, and nothing has been released. Until the first
-  release, old paths are replaced rather than migrated, and there are no
-  fallbacks. Data from development builds is not carried forward.
+- Up to the first release, `v0.1.0`, old paths were replaced rather than
+  migrated, with no fallbacks, and data from development builds was not carried
+  forward. From `v0.1.0` on, an upgrade keeps what the release before it saved.
 - The design is the Denyfirst family design shared with Porch and Keybash:
   - Schibsted Grotesk, served by Rootwell itself;
   - light and dark schemes;
@@ -395,9 +395,18 @@ The dry run on `v0.1.0-rc7` passed on 25 December. Its files, on the owner's tes
 machine, showed that `install.sh --back` failed on a real Docker; that is fixed,
 with four gaps in the release path (ADR 0122).
 
-The dry run with those scripts, on `v0.1.0-rc8`, passed the same day.
+The dry run with those scripts, on `v0.1.0-rc8`, passed the same day. What was changed
+since 24 December was then read once more, and the dry run after those fixes, on
+`v0.1.0-rc9`, passed on 27 December (ADR 0124). Those fixes were read too, and the dry
+run with what came of it, on `v0.1.0-rc10`, passed the same day (ADR 0125).
 
-**Next:** the first release, with the owner's go-ahead.
+The owner then used Rootwell on a rented server, as a new user would, from
+`v0.1.0-rc10` to `v0.1.0-rc14`. What was hard there is changed (ADR 0126, 0127 and
+0129 to 0131). The test ended on 28 December. Four AI readers then read all of it (ADR
+0132), and the dry run with the last change of the signing script, on `v0.1.0-rc15`,
+passed on 29 December (ADR 0133).
+
+**Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
 
 **Later:**
 - roles and invites;

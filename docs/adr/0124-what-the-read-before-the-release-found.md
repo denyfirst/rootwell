@@ -37,7 +37,9 @@ notes. What the five were made for held: the session cookie alone opens nothing.
 3. **The tag goes on the commit that was asked about.** The statement asked about
    `HEAD` and then tagged `HEAD`; a merge or another window in between could have
    moved it. Both statements keep one commit now, and nothing is pushed for a tag that
-   is on another.
+   is on another. Nor is one pushed while a pull request is open against `main`. The
+   build refused such a tag already, but only once it was on GitHub, where it stays
+   for ever: that is how the dry run on `v0.1.0-rc9` began.
 4. **`release.ps1` reads no replaced objects.** After `git replace` on the machine
    that signs, git shows another file under the same commit, and every question asked
    of git agrees with it.

@@ -5,8 +5,9 @@
 # every address a push goes to, and only a tag on the commit GitHub's main is
 # on at that moment, whatever the local main holds, only where CI passed
 # that commit on main (ADR 0122), and only the commit the tag was to be made on
-# in this window, so none goes out that an earlier try left (ADR 0124). Anywhere
-# else, and where GitHub does not answer, it says STOP and pushes nothing.
+# in this window, so none goes out that an earlier try left, and only while no
+# pull request is open against main (ADR 0124). Anywhere else, and where GitHub
+# does not answer, it says STOP and pushes nothing.
 #
 #   sh scripts/test-tag-push.sh
 #
@@ -43,9 +44,15 @@ exec git "${program#git-}" "${HUB}/${path#/}"
 EOF
 export HUB="${at}/hub" GIT_SSH_VARIANT=simple GIT_SSH_COMMAND="sh '${at}/ssh.sh'"
 
-# What gh answers: how CI ended, as the file ci has it, for the one question
-# that is right to ask of the commit in it.
+# What gh answers: how many pull requests are open, as the file waiting has it,
+# and how CI ended, as the file ci has it, for the one question that is right to
+# ask of the commit in it.
 cat >"${tmp}/gh.sh" <<'EOF'
+if [ "$1" = pr ]; then
+	[ "$*" = 'pr list -R denyfirst/rootwell --state open --base main --limit 1 --json number --jq length' ] || exit 0
+	cat "${HUB}/../waiting"
+	exit 0
+fi
 read -r commit ended <"${HUB}/../ci" || true
 [ "$*" = "run list -R denyfirst/rootwell --workflow ci.yml --branch main --event push --commit ${commit} --limit 1 --json conclusion --jq .[].conclusion" ] || exit 0
 [ -z "${ended}" ] || printf '%s\n' "${ended}"
@@ -56,6 +63,7 @@ mkdir "${tmp}/bin"
 printf '@set MSYS=noglob\r\n@"%s" "%s" %%*\r\n@exit /b %%ERRORLEVEL%%\r\n' "$(cygpath -w "$(command -v sh)")" "${at}/gh.sh" >"${tmp}/bin/gh.cmd"
 PATH="${tmp}/bin:${PATH}"
 ci() { printf '%s %s\n' "$(git rev-parse "$1")" "$2" >"${tmp}/ci"; } # commit $1 ended with $2 on main
+echo 0 >"${tmp}/waiting"
 
 # Each statement, whole, from its first line to its last.
 tr -d '\r' <"${here}/docs/releasing.md" |
@@ -104,6 +112,7 @@ elsewhere="this is not rootwell's repository"
 another="is not on the commit GitHub's main is on"
 red='CI on main has not said success for the commit of'
 other='is not on the commit it was to be made on in this window'
+waits='a pull request is open against main, or GitHub did not say'
 
 git tag -a -m dry "${dry}"
 git tag -a -m release "${release}"
@@ -124,6 +133,12 @@ for kept in none '' "$(git rev-parse 'HEAD^{tree}')"; do
 	try push1 "${dry}" 'nor a dry run'"'"'s' "${dry} ${other}"
 done
 kept=${asked}
+for open in 1 '' 'not 0'; do
+	echo "${open}" >"${tmp}/waiting"
+	try push2 "${release}" "nor one where GitHub says of open pull requests: ${open:-nothing}" "${waits}"
+	try push1 "${dry}" 'nor a dry run'"'"'s' "${waits}"
+done
+echo 0 >"${tmp}/waiting"
 git remote set-url origin ssh://git@github.com/denyfirst/rootwell
 try push2 "${release}" 'and by the other way to write its address'
 git remote set-url origin https://github.com/denyfirst/rootwell.git
@@ -173,4 +188,4 @@ try push1 "${dry}" 'nor is a dry run'"'"'s' "${dry} ${another}"
 	echo 'tag push: it did something wrong' >&2
 	exit 1
 }
-echo "A release tag goes only to its own repository, on the commit GitHub's main is on, once CI passed it there."
+echo "A release tag goes only to its own repository, on the commit GitHub's main is on, once CI passed it there and no pull request is open."

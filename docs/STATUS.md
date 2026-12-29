@@ -1,9 +1,9 @@
 # Rootwell — current status
 
-24 December 2026. Rootwell is in development and has not been released: use
-only test material. The plan is
-[`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the review behind it is
-[`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
+29 December 2026. The first release is `v0.1.0`. No person has audited Rootwell:
+until a specialist has read how it keeps keys, give it only certificates and
+keys you can replace. The plan is [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the
+review behind it is [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
 
 Phase 3a of the plan is done: the vault and the instance key, the
 Certificates page on them, accounts with phone codes and short sessions, and
@@ -47,9 +47,12 @@ that did not answer.
 
 On 26 December three AI readers read what was changed since the 24th. They found
 nothing of high severity and one point of medium; all twenty points are closed since 27
-December (ADR 0124). Two more then read that work. They found nothing of high severity,
-one point of medium, in the guide, and fifteen smaller ones, closed the same day. One
-more read what closed those, and found six small points, closed too (ADR 0125).
+December (ADR 0124). The dry run with the signing script as they left it, on
+`v0.1.0-rc9`, passed the same day. Two more then read that work. They found nothing of
+high severity, one point of medium, in the guide, and fifteen smaller ones, closed the
+same day. One more read what closed those, and found six small points, closed too
+(ADR 0125). The dry run with the signing script as they left it, on `v0.1.0-rc10`, passed
+the same day.
 
 The first install on a rented server, by the owner as a new user, worked, and showed
 where a person is left alone: one wrong key ended it, the `ssh` line had no port, SSH had
@@ -57,6 +60,14 @@ to be opened by hand, and what to do next was hard to find. All of it is changed
 December (ADR 0126). Through SSH the pages were hardly usable: a released image had the
 browser download the whole engine, 9.8 MB, on every page. It keeps it now, and going from
 one page to the next takes some kilobytes (ADR 0127).
+
+The owner went on with it there until 28 December, from `v0.1.0-rc10` to `v0.1.0-rc14`:
+upgrades, going back, a reboot, removal and a second install from nothing all worked.
+What was hard on the way is changed. The engine comes only when a page needs it (ADR
+0129). The setup page says when there is an account already (ADR 0130). A setup link works
+in a page that is open already, and one line over SSH ends the browser's warning (ADR
+0131). Rootwell can also show a certificate of the operator's own (ADR 0128); that was not
+tried there.
 
 On 28 December four AI readers read everything merged since the 27th. They found nothing of
 high severity, six points of medium and about twenty smaller ones, closed the same day
@@ -66,7 +77,7 @@ Since 29 December the look at `main` before a release's tag reads CodeQL as well
 that was cancelled before it began no longer passes for green. Every program carries the
 licences of what it is built from (ADR 0133).
 
-Renewal through ACME and delivery to servers come after the first one.
+Renewal through ACME and delivery to servers come after the first release.
 
 ## What exists
 
@@ -416,7 +427,27 @@ Renewal through ACME and delivery to servers come after the first one.
     changed (ADR 0122): the same 15 files in all three builds again, and the
     signature good for Rootwell alone. Its signed `rootwelld` restores without a
     terminal where the key file is there, as going back needs, and refuses, with
-    nothing made, where it is not. The draft was deleted; the tag stays.
+    nothing made, where it is not. The draft was deleted; the tag stays;
+  - one on 27 December on `v0.1.0-rc9`, because `release.ps1` had changed
+    (ADR 0124): the workflow first refused to build, since a pull request was open
+    against `main`. The maintainer started the build by hand, which skips that
+    question alone. The same 15 files in all three builds, and the signature good
+    for Rootwell alone. The draft was deleted; the tag stays. The statement that
+    pushes a tag asks for open pull requests by itself since then;
+  - one the same day on `v0.1.0-rc10`, because `release.ps1` had changed again
+    (ADR 0125): the same 15 files in all three builds, and the signature good for
+    Rootwell alone. The draft was deleted; the tag stays;
+  - four more on 27 and 28 December, on `v0.1.0-rc11` to `v0.1.0-rc14`, with the
+    same signing and build scripts, for the owner's test on a rented server: each
+    time the same 15 files in all three builds, the signature good for Rootwell
+    alone, and the image read back anonymously. Each one's signed files then went
+    over the one before on a real Docker, by the guide's own lines, back again,
+    over it once more, and were removed. The drafts were deleted; the tags stay;
+  - one on 29 December on `v0.1.0-rc15`, because `release.ps1` had changed (ADR
+    0133): the same 15 files in all three builds, the signature good for Rootwell
+    alone, and the image read back anonymously. Its files went over those of
+    `v0.1.0-rc14` on a real Docker, back, and over them once more. The draft was
+    deleted; the tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
@@ -535,7 +566,7 @@ Renewal through ACME and delivery to servers come after the first one.
     of every setting they may have; `install.sh` against a stand-in Docker,
     and on a real one with a release's own files, and its reading of the
     settings against Docker Compose itself.
-- Every week, govulncheck reads main and, once there is one, the latest
+- Every night, govulncheck reads main and, once there is one, the latest
   published release, for Linux and for the pages' WebAssembly engine. A
   release build reads the tagged source for both too.
 - The recovery guide's lines for a release server, as written, ran on a
@@ -549,9 +580,8 @@ Renewal through ACME and delivery to servers come after the first one.
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- A release: none has been made. The fixes from the independent review
-  (Phase 4) come before the first one.
 - Renewal through ACME, and delivery to servers: after the first release.
+- An audit by a person.
 - More than one account.
 
 Each one has a phase in the plan.
