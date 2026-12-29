@@ -125,7 +125,7 @@ or password, a lost key file, backups and a new instance key are covered in
 [recovery](docs/RECOVERY.md): a backup is downloaded from the Installation
 page while Rootwell runs, never carries the instance key, and is put back
 with `rootwelld restore`. A Docker profile is in
-[container recovery](docs/CONTAINER-RECOVERY.md). Releases will be made and
+[container recovery](docs/CONTAINER-RECOVERY.md). Releases are made and
 checked as Porch's are: [releasing](docs/releasing.md) and
 [verify](docs/verify.md).
 

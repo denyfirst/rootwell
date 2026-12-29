@@ -1,6 +1,6 @@
 # Rootwell upgrades, rollback and release preparation
 
-**Status:** the first release is `v0.1.0`. The independent review a release needs
+**Status:** the first release, `v0.1.0`, was published on 29 December 2026. The independent review a release needs
 ran from 16 to 22 December 2026, and its findings are fixed or recorded
 ([`AUDIT-2026-12-16.md`](AUDIT-2026-12-16.md)). An AI review is not a guarantee:
 a specialist's review still comes before Rootwell holds keys that matter

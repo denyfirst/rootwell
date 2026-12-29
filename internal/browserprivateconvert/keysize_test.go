@@ -11,9 +11,12 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
+
+	"github.com/youmark/pkcs8"
 
 	"github.com/denyfirst/rootwell/internal/keymatch"
 )
@@ -224,5 +227,69 @@ func TestALockedKeyOfAnotherFormIsRefused(t *testing.T) {
 		if _, err := InspectWithPassword(lock(t, padded(input)), []byte(lockPassword)); !errors.Is(err, ErrInputPasswordWrong) {
 			t.Errorf("%s: %v", form, err)
 		}
+	}
+}
+
+// The cipher takes one block of start value and whole blocks of data, and
+// panics at anything else. Both lengths come from the file. Rootwell reads
+// them before it decrypts; the library, which only reads back what Rootwell
+// wrote, panicked itself until 29 December 2026 (ADR 0134).
+func TestALockedKeyOfTheWrongLengthIsRefused(t *testing.T) {
+	password := []byte(lockPassword)
+	whole := lock(t, padded(testInputs(t, testKey(t, "ECDSA"))["pkcs8-der"]))
+	good, err := InspectWithPassword(whole, password)
+	if err != nil {
+		t.Fatalf("the key as it was: %v", err)
+	}
+	if _, _, err := Export(whole, good.PublicFingerprint, password, "pkcs8-pem", nil); err != nil {
+		t.Fatalf("the key as it was, exported: %v", err)
+	}
+	type scheme struct {
+		Algorithm  asn1.ObjectIdentifier
+		Parameters []byte
+	}
+	type locked struct {
+		Algorithm struct {
+			Algorithm  asn1.ObjectIdentifier
+			Parameters struct {
+				KDF    asn1.RawValue
+				Cipher scheme
+			}
+		}
+		Data []byte
+	}
+	read := func(change func(*locked)) []byte {
+		t.Helper()
+		var key locked
+		if rest, err := asn1.Unmarshal(whole, &key); err != nil || len(rest) != 0 {
+			t.Fatalf("the fixture does not read: %v", err)
+		}
+		change(&key)
+		return der(t, key)
+	}
+	if !bytes.Equal(read(func(*locked) {}), whole) {
+		t.Fatal("the fixture is written back as something else")
+	}
+	damaged := map[string][]byte{}
+	for _, n := range []int{0, 8, 15, 17, 32} {
+		damaged[fmt.Sprintf("a start value of %d bytes", n)] = read(func(key *locked) { key.Algorithm.Parameters.Cipher.Parameters = make([]byte, n) })
+	}
+	for _, n := range []int{0, 1, 15, 17, 33} {
+		damaged[fmt.Sprintf("%d bytes of data", n)] = read(func(key *locked) { key.Data = make([]byte, n) })
+	}
+	for name, key := range damaged {
+		t.Run(name, func(t *testing.T) {
+			for form, input := range map[string][]byte{"DER": key, "PEM": pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: key})} {
+				if _, err := InspectWithPassword(input, password); !errors.Is(err, ErrInvalid) {
+					t.Errorf("Inspect, %s: %v", form, err)
+				}
+				if out, name, err := Export(input, good.PublicFingerprint, password, "pkcs8-pem", nil); !errors.Is(err, ErrInvalid) || out != nil || name != "" {
+					t.Errorf("Export, %s: %v", form, err)
+				}
+			}
+			if _, err := pkcs8.ParsePKCS8PrivateKey(key, password); err == nil {
+				t.Error("the library opened it")
+			}
+		})
 	}
 }

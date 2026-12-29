@@ -2348,7 +2348,8 @@ the key as C115 does: a byte order mark, text around the block or an
 `EC PARAMETERS` block for the key's own curve may come with it, and an old
 OpenSSL `Proc-Type` encrypted key is opened with its password (never
 written in that form). An encrypted PKCS#8 key is opened with the standard
-library and measured before it is parsed (C120). Inspection returns public metadata only. An encrypted key
+library and measured before it is parsed (C120). One whose start value or data
+has a length the cipher does not take is refused before that (ADR 0134). Inspection returns public metadata only. An encrypted key
 needs its current password before any format is offered, and again on export;
 a wrong password publishes nothing and is named as wrong. Export binds the full displayed public
 fingerprint. The PEM choice is encrypted PKCS#8 when the person types or

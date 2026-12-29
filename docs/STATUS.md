@@ -1,6 +1,6 @@
 # Rootwell — current status
 
-29 December 2026. The first release is `v0.1.0`. No person has audited Rootwell:
+29 December 2026. The first release, `v0.1.0`, is out since that day. No person has audited Rootwell:
 until a specialist has read how it keeps keys, give it only certificates and
 keys you can replace. The plan is [`PRODUCT-PLAN.md`](PRODUCT-PLAN.md); the
 review behind it is [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md).
@@ -77,7 +77,12 @@ Since 29 December the look at `main` before a release's tag reads CodeQL as well
 that was cancelled before it began no longer passes for green. Every program carries the
 licences of what it is built from (ADR 0133).
 
-Renewal through ACME and delivery to servers come after the first release.
+`v0.1.0` was published on 29 December. GitHub's rebuild made the same files, and the guide's
+lines were tried with the published ones on a real Docker: a first install, one without a
+registry, and over `v0.1.0-rc14`. The library that locks private keys moved to a new version
+after it, which the next release brings (ADR 0134).
+
+Renewal through ACME and delivery to servers come next.
 
 ## What exists
 

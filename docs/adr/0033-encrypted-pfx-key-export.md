@@ -79,3 +79,9 @@ Plaintext PKCS#1 (`RSA PRIVATE KEY`) output and visual key reveal are separate
 opt-in capabilities, not aliases for this encrypted export. FortiGate's PFX
 and separate certificate/key import modes do not establish a universal
 "Fortinet" profile for FortiWeb, FortiNAC, or every firmware version.
+
+## Later
+
+On 29 December 2026 `github.com/youmark/pkcs8` moved to
+`v0.0.0-20261229062344-9cfb1fd311db`, after a review of what changed
+([ADR 0134](0134-the-key-library-moves-to-the-version-that-refuses-a-damaged-key.md)).
