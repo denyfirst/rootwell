@@ -3,7 +3,7 @@ module github.com/denyfirst/rootwell
 go 1.27.5
 
 require (
-	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78
+	github.com/youmark/pkcs8 v0.0.0-20261229062344-9cfb1fd311db
 	go.etcd.io/bbolt v1.5.1
 	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0

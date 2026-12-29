@@ -406,7 +406,9 @@ The owner then used Rootwell on a rented server, as a new user would, from
 0132), and the dry run with the last change of the signing script, on `v0.1.0-rc15`,
 passed on 29 December (ADR 0133).
 
-**Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
+The first release, `v0.1.0`, was published on 29 December 2026.
+
+**Next:** renewals (Phase 3c).
 
 **Later:**
 - roles and invites;
