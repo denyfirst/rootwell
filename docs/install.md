@@ -66,9 +66,9 @@ The check has to print `Good "rootwell-release@denyfirst.dev" signature for
 releases@denyfirst.dev with ED25519 key
 SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y`, then
 `docker-compose.yml: OK` and `install.sh: OK`. Otherwise it prints `STOP` and
-removes what it downloaded, so the last line has nothing to run. Each line is
-safe to paste on its own: one runs whether or not the one before it worked.
-Each file is tried three times: a `curl:` error above a good check is a try
+removes what it downloaded, so the last line has nothing to run. Paste all of
+them each time, from the first: the later ones work in the folder that the second
+makes. Each file is tried three times: a `curl:` error above a good check is a try
 that was repeated. `STOP` below such errors means that a download kept
 failing, or that `V` names no release.
 
@@ -151,6 +151,11 @@ ssh -L 4180:127.0.0.1:4180 you@your-server
 `install.sh` prints this line with your name and the server's address. Keep
 that window open while you use Rootwell.
 
+**Is the address in it not the one you connect to?** Many cloud servers know
+only an address of the cloud's own network, such as `172.31.5.4`, which nobody
+reaches from outside. Write yours in its place, here and in the line that ends
+the browser's warning. `install.sh` says so where it can tell.
+
 **Is your server's SSH on another port than 22?** Then that port goes into the
 line too, after `-p`. `2222` is an example:
 
@@ -211,8 +216,9 @@ The browser then does not connect, and the window with the `ssh` line shows
 not among it, it asks you one question and shows the file it would write, which
 allows your account that one address and nothing more; every other account stays
 as it is (ADR 0105). After `yes` it writes the file, has `sshd` check it and
-reloads SSH. Open connections stay open. If anything of that fails, it removes the
-file again (ADR 0126).
+reloads SSH. Open connections stay open. SSH reads all its settings then, so a
+change that somebody made to them and never loaded takes effect too. If anything of
+that fails or is interrupted, it removes the file again (ADR 0126).
 
 **To take it back**, delete the file and reload SSH: `sudo rm` with the name
 `install.sh` showed, then the last of the lines below.
@@ -370,7 +376,7 @@ line with the authority's fingerprint is written at every start: after a
 long flood of broken connections it may be gone, and
 `sudo docker compose restart rootwell` writes it again.
 
-## Reach it from another machine
+## Reach Rootwell from another machine
 
 To open Rootwell from the LAN or a VPN without SSH, add the server's address,
 and any DNS name that leads to it, to Rootwell's names. `192.168.1.5` is an
@@ -380,7 +386,7 @@ example:
 cd /etc/rootwell
 sudo docker compose stop rootwell
 sudo docker compose run --rm -T maintenance serving-names /data /key/instance.key 192.168.1.5
-sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem
+sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem >/dev/null
 printf 'services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n' | sudo tee docker-compose.override.yml
 sudo docker compose up -d rootwell
 ```
@@ -388,7 +394,10 @@ sudo docker compose up -d rootwell
 - `serving-names` makes a **new certificate authority** and prints its
   fingerprint. The line after it puts the new one where
   [the line that trusts it](RECOVERY.md#with-ssh-to-the-server) takes it from.
-  Trust it on every computer and remove the old one.
+  On every computer, remove the old one first, then trust the new one: both have
+  the same name.
+- If the server has a firewall, let your own network reach port 4180, and nobody
+  else.
 - Docker Compose reads `docker-compose.override.yml` beside the compose file,
   and an upgrade leaves it alone.
 - Then open `https://192.168.1.5:4180`. The rules for names are in
@@ -412,8 +421,9 @@ certificate. More is in
 
 ## Backups and recovery
 
-Backups, restore, a lost phone or password, a lost key file and a new
-instance key are in [`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Run its
+Backups, restore, a move to another server, a lost phone or password, a lost key
+file and a new instance key are in
+[`CONTAINER-RECOVERY.md`](CONTAINER-RECOVERY.md). Run its
 commands with `sudo`, in `/etc/rootwell`. Docker Compose reads the
 directories from the `.env` file there, but the shell does not: where a step
 needs them in the shell, or moves Rootwell to another directory, that page
@@ -502,7 +512,9 @@ more first; they start it again and change nothing else.
 ## Removing it
 
 **This deletes every certificate and private key Rootwell holds.** Download a
-backup first and keep the recovery code if you may want them again:
+backup first and keep the recovery code if you may want them again. The last line
+removes every `rootwell-v*` folder in your home directory, a newer release you
+downloaded to install again included:
 
 ```sh
 cd /etc/rootwell && sudo docker compose down
@@ -512,8 +524,10 @@ cd && sudo rm -rf /srv/rootwell /etc/rootwell && rm -rf rootwell-v*
 
 That removes the container, every Rootwell image (an older or newer one
 left by going back too, picked by the label each one carries), the vault,
-the key file, the backups on this server and the downloads. Nothing else on
-the server holds them. Docker stays. Then remove Rootwell's authority from
+the key file, the backups on this server and the downloads. If you moved a
+directory in `.env` to a place outside `/srv/rootwell` and `/etc/rootwell`, it is
+still there: look at `grep _DIR= /etc/rootwell/.env` before the lines, and remove it
+too. Docker stays. Then remove Rootwell's authority from
 every computer that trusted it, where
 [`RECOVERY.md`](RECOVERY.md#trust-rootwells-certificate-authority) says.
 
@@ -527,6 +541,4 @@ sudo sshd -t && sudo systemctl reload ssh
 
 On systems other than Debian and Ubuntu the last word is `sshd`.
 
-The last line removes every `rootwell-v*` folder in your home directory, a
-newer release you downloaded to install again included. To install again,
-remove first, then paste the install lines.
+To install again, remove first, then paste the install lines.

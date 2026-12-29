@@ -219,7 +219,8 @@ func (g *gate) alertTest(w http.ResponseWriter, r *http.Request, s session) {
 }
 
 // alertCertificates are what alerts are about: the saved certificates that
-// were not replaced by a newer one.
+// were not replaced by a newer one, and the one Rootwell shows at a name of the
+// operator's, which stays in use where the newer one does not fit there.
 func (g *gate) alertCertificates() ([]alerts.Certificate, error) {
 	records, _, err := g.certificates.List()
 	if err != nil {
@@ -227,7 +228,7 @@ func (g *gate) alertCertificates() ([]alerts.Certificate, error) {
 	}
 	out := make([]alerts.Certificate, 0, len(records))
 	for _, r := range records {
-		if r.ReplacedBy != "" {
+		if r.ReplacedBy != "" && !g.showsOwn(r.Fingerprint) {
 			continue
 		}
 		end, err := time.Parse(time.RFC3339, r.NotAfter)

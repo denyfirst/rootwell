@@ -266,11 +266,21 @@ for (const [password, words] of [["p".repeat(257), "That password is too long."]
   assert.equal(statusText(), words);
   assert.equal($("request-own-password").value, words.includes("too long") ? password : "");
 }
+// A file that notices when it is read.
+const watchedFile = (content, name) => {
+  const file = new File([content], name);
+  file.wasRead = false;
+  for (const way of ["arrayBuffer", "slice", "stream", "text"]) {
+    const real = file[way].bind(file);
+    file[way] = (...args) => { file.wasRead = true; return real(...args); };
+  }
+  return file;
+};
 // An engine that takes long says so. Until it is there the password stays in
 // its field, so that one that did not come costs no second typing.
 {
   const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
-  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+  const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again. If that does not help, reload this page.";
   const run = async (end, typed) => {
     const slow = slowEngine();
     $("request-own-password").value = fixture.key_password;
@@ -301,6 +311,49 @@ for (const [password, words] of [["p".repeat(257), "That password is too long."]
   assert.equal(statusText(), "");
   assert.equal($("request-own-password").value, "");
   assert.equal($("request-result").hidden, false);
+}
+// The form stays open meanwhile, and what counts is what it shows when the
+// engine is there: the key file chosen last, and the names of then. A key that
+// Rootwell makes instead is made only when it is asked for.
+{
+  const signer = async () => {
+    stepButtons()[0].listeners.click();
+    return inspectCSR(new Uint8Array(await downloads.at(-1).blob.arrayBuffer()));
+  };
+  const keyOf = (name, password = "") => JSON.parse(rootwellPrivateInspect(bytesOf(name), new TextEncoder().encode(password))).result.public_fingerprint;
+  const wait = async (meanwhile) => {
+    const slow = slowEngine();
+    const first = watchedFile(bytesOf("locked_key"), "first.key");
+    $("request-own-file").files = [first];
+    $("request-own-password").value = fixture.key_password;
+    const made = submit();
+    await settle();
+    assert.equal(first.wasRead, false, "a key file is not read before the engine is there");
+    meanwhile();
+    slow.arrive();
+    await made;
+    slow.over();
+    assert.equal(first.wasRead, false, "a key file that was replaced is not read");
+    assert.equal($("request-create").disabled, false);
+  };
+  assert.notEqual(keyOf("other_key"), keyOf("locked_key", fixture.key_password), "two keys");
+  await wait(() => { $("request-own-file").files = [new File([bytesOf("other_key")], "second.key")]; $("request-own-password").value = ""; type("later.test"); key("Enter"); });
+  assert.equal(statusText(), "");
+  const made = await signer();
+  assert.equal(made.public_fingerprint, keyOf("other_key"), "the request is made with the key file the form shows");
+  assert.ok(made.dns_names.includes("later.test"), "and with the names it shows");
+  key("Backspace");
+
+  await wait(() => { $("request-own-file").files = []; });
+  assert.equal(statusText(), "Choose your key file.");
+  assert.equal($("request-result").hidden, true);
+
+  const before = [api.calls.length, calls.length];
+  await wait(() => pickKey("ec-p256"));
+  assert.equal(statusText(), "");
+  assert.equal($("request-result").hidden, true, "nothing is made with a key that is not chosen any more");
+  assert.deepEqual([api.calls.length, calls.length], before, "nor is another key made unasked");
+  pickKey("own");
 }
 // A key too large is named, however it is locked, so nobody looks for another
 // password; and what is no key is still only that.

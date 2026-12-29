@@ -96,8 +96,20 @@ docker compose up -d rootwell
 ```
 
 - Every change of names makes a **new certificate authority**, and
-  `serving-names` prints its fingerprint. Trust the new one on every
-  computer, and remove the old one.
+  `serving-names` prints its fingerprint. On every computer, remove the old
+  one first, then trust the new one: both have the same name.
+- On a server set up by `install.sh`, the
+  [line that ends the browser's warning](RECOVERY.md#with-ssh-to-the-server)
+  takes the authority from a file, which still holds the old one. This line,
+  after `serving-names` and with the service still stopped, puts the new one
+  there:
+
+  ```sh
+  cd /etc/rootwell && sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem >/dev/null
+  ```
+
+- If the host has a firewall, let your own network reach port 4180, and nobody
+  else.
 - Rootwell listens only on an address the names cover. It starts without any
   other, and `docker compose logs rootwell` says so.
 - With [a certificate of your own](RECOVERY.md#with-a-certificate-of-your-own),
@@ -195,21 +207,26 @@ docker compose run --rm maintenance restore /backup/rootwell-backup-20261124T120
 docker compose up -d rootwell
 ```
 
-On a server set up by `install.sh`, put the backup in your home directory,
-set `NAME` to its file name, and run these lines. They copy it into the
-backup directory, restore it into a new data directory under
-`/srv/rootwell`, and only then name that directory in `.env`:
+On a server set up by `install.sh`, put the backup in your home directory
+and run these lines. They take the newest `rootwell-backup-…` file there and
+say which, copy it into the backup directory, restore it into a new data
+directory under `/srv/rootwell`, and only then name that directory in `.env`:
 
 ```sh
 cd /etc/rootwell
-NAME=rootwell-backup-20261124T120000Z.db NEW=/srv/rootwell/data-$(date -u +%Y%m%dT%H%M%SZ)
+NAME=$(cd && ls rootwell-backup-*.db | tail -n 1) NEW=/srv/rootwell/data-$(date -u +%Y%m%dT%H%M%SZ); echo "Restoring $NAME"
 sudo install -m 0600 -o 65532 -g 65532 "$HOME/$NAME" "$(sed -n 's/^ROOTWELL_BACKUP_DIR=//p' .env)/$NAME"
-sudo docker compose stop rootwell && sudo install -d -m 0700 -o 65532 -g 65532 "$NEW" && sudo env ROOTWELL_DATA_DIR="$NEW" docker compose run --rm maintenance restore "/backup/$NAME" /data /key/instance.key && sudo sed -i "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=$NEW|" .env && sudo docker compose up -d rootwell
+sudo docker compose stop rootwell && sudo install -d -m 0700 -o 65532 -g 65532 "$NEW" && sudo env ROOTWELL_DATA_DIR="$NEW" docker compose run --rm maintenance restore "/backup/$NAME" /data /key/instance.key && sudo sed -i "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=$NEW|" .env
+sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem >/dev/null
+sudo docker compose up -d rootwell
 ```
 
-If `restore` refuses, `.env` still names the old directory:
-`sudo docker compose up -d rootwell` starts Rootwell on it again. The old
-data directory stays either way; remove it once the restored Rootwell works.
+If `restore` refuses, `.env` still names the old directory, and the last line
+starts Rootwell on it again. The old data directory stays either way; remove it
+once the restored Rootwell works. The line before the last puts the authority of
+the vault that Rootwell then runs on where the
+[line that ends the browser's warning](RECOVERY.md#with-ssh-to-the-server) takes
+it from.
 
 - The maintenance container sees `/backup` read-only: `restore` only reads
   the backup, and nothing run there can change or remove one.
@@ -222,10 +239,10 @@ data directory stays either way; remove it once the restored Rootwell works.
   `rootwell.db` is damaged, the key is not the reason. Keep the data
   directory, check the disk, and restore the newest backup as above.
 - **If the key file is lost too,** point `ROOTWELL_KEY_DIR` at an empty `0700`
-  directory owned by the same UID first; on a server, as in
-  [Lost key file](#lost-key-file). `restore` then asks for the instance
-  key's recovery code, and writes the key file from it once the backup opens
-  with it.
+  directory owned by the same UID first; on a server set up by `install.sh`,
+  use the lines of [Move to another server](#move-to-another-server). `restore`
+  then asks for the instance key's recovery code, and writes the key file from it
+  once the backup opens with it.
 - A copy made on the host restores the same way.
 
 The account comes back as it was when the backup was made: sign in again,
@@ -236,6 +253,46 @@ and so do the account's passkeys: on the Account page, remove again any you
 removed since the backup. Recovery codes used since the backup work again,
 and so does the phone of that time: on the Account page, **Make new codes**,
 and **Move to a new phone** if you changed phones since.
+
+## Move to another server
+
+For a server that is gone, or that you want to leave. You need a backup and the
+recovery code of the key it was made with; everything else is in the backup. If
+the old server still runs, make the backup, then stop Rootwell there
+(`cd /etc/rootwell && sudo docker compose down`): two of them would both send
+alerts, and what you change in one is missing in the other.
+
+1. Install Rootwell on the new server, as in [`install.md`](install.md). Its
+   recovery code opens only the empty vault it makes there, which the lines
+   below put aside. **Keep the old server's code.** Make no account: yours comes
+   with the backup.
+2. Put the backup in your home directory on the new server.
+3. Run these lines there. They restore the newest `rootwell-backup-…` file into
+   a new data directory and a new key directory, and only then name both in
+   `.env`. **Type the old server's recovery code** when they ask for one:
+
+   ```sh
+   cd /etc/rootwell
+   NAME=$(cd && ls rootwell-backup-*.db | tail -n 1) NOW=$(date -u +%Y%m%dT%H%M%SZ); echo "Restoring $NAME"
+   NEW=/srv/rootwell/data-$NOW NEWKEY=/etc/rootwell/key-$NOW
+   sudo install -m 0600 -o 65532 -g 65532 "$HOME/$NAME" "$(sed -n 's/^ROOTWELL_BACKUP_DIR=//p' .env)/$NAME"
+   sudo docker compose stop rootwell && sudo install -d -m 0700 -o 65532 -g 65532 "$NEW" "$NEWKEY" && sudo env ROOTWELL_DATA_DIR="$NEW" ROOTWELL_KEY_DIR="$NEWKEY" docker compose run --rm maintenance restore "/backup/$NAME" /data /key/instance.key && sudo sed -i -e "s|^ROOTWELL_DATA_DIR=.*|ROOTWELL_DATA_DIR=$NEW|" -e "s|^ROOTWELL_KEY_DIR=.*|ROOTWELL_KEY_DIR=$NEWKEY|" .env
+   sudo docker compose run --rm -T maintenance authority /data /key/instance.key | sudo tee rootwell-ca.pem >/dev/null
+   sudo docker compose up -d rootwell
+   ```
+
+4. Connect to the new server as `install.sh` said there, and sign in with your
+   name, password and phone, as on the old one. Computers that trusted the old
+   server's authority trust the new one's: it is the same.
+
+If `restore` refuses, `.env` still names the empty vault and its key, and the last
+line starts Rootwell on them again: nothing is lost, and the lines can be run once
+more. Once it works, cross out the recovery code that the new server showed. The empty
+vault stays beside yours; when `install.sh` runs the next time, it names the line that
+removes it.
+
+If browsers reached the old server at an address on the LAN, give Rootwell the new
+one ([Reach Rootwell from another machine](#reach-rootwell-from-another-machine)).
 
 ## Lost key file
 

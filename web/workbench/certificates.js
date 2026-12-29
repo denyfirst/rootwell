@@ -545,8 +545,10 @@
 
   function showSheet(record) {
     const same = open && open.fingerprint === record.fingerprint;
-    // Another certificate's sheet never inherits a delete dialog.
+    // Another certificate's sheet never inherits a delete dialog, nor a key that
+    // is still being read for the one before.
     if (!same && deleteTarget) closeDelete();
+    if (!same) resetKeyPanel();
     open = record;
     const now = Date.now();
     sheetPill.replaceChildren(record.replaced_by ? ui.el("span", "pill pill-plain", "Replaced") : ui.pill(record.not_before, record.not_after, now));
@@ -792,6 +794,7 @@
   function openDownload() {
     if (!open) return;
     keyPanel.hidden = true;
+    resetKeyPanel();
     const matched = open.has_private_key && open.key_status === "matched";
     // With a key, the server's own download comes first: PEM files for nginx
     // and Apache, or one PFX for Windows and IIS. A PFX holds RSA and ECDSA
@@ -865,7 +868,10 @@
   const keySave = $("key-save");
   let keyController = null;
 
+  // The key panel starts anew, or is left: what was still being read for it is
+  // not read, sent or saved any more, and says nothing afterwards.
   function resetKeyPanel() {
+    if (keyController) say(sheetStatus);
     keyController?.abort();
     keyController = null;
     keyFile.value = "";
@@ -876,22 +882,30 @@
 
   async function saveKey() {
     if (!open) return;
-    const file = keyFile.files && keyFile.files[0];
-    if (!file) return say(sheetStatus, "bad", "Choose the key file.");
-    if (!file.size || file.size > 64 * 1024) return say(sheetStatus, "bad", "This is not a key file Rootwell can read.");
+    const chosen = () => {
+      const file = keyFile.files && keyFile.files[0];
+      if (!file) throw new Plain("Choose the key file.");
+      if (!file.size || file.size > 64 * 1024) throw new Plain("This is not a key file Rootwell can read.");
+      return file;
+    };
+    try { chosen(); } catch (failure) { return say(sheetStatus, "bad", failure.message); }
     const target = open;
     let key = null, password = null, parts = null;
-    // Closing the sheet stops the key's reading and opening.
+    // Leaving the panel stops the key's reading and opening. The list may be read
+    // again meanwhile, after another change: the certificate is the same one then.
     keyController?.abort();
     const controller = keyController = new AbortController();
+    const left = () => controller !== keyController || !open || open.fingerprint !== target.fingerprint;
     keySave.disabled = true;
     say(sheetStatus, "busy", "Checking the key…");
     try {
       const engine = await ui.engine(() => { if (controller === keyController) say(sheetStatus, "busy", ui.gettingReady); }).catch(() => null);
-      if (controller !== keyController) return;
+      if (left()) return;
       if (!engine) throw new Plain(ui.notReady);
       say(sheetStatus, "busy", "Checking the key…");
-      key = new Uint8Array(await file.arrayBuffer());
+      // The file that is chosen now: another may have taken the first one's place.
+      key = new Uint8Array(await chosen().arrayBuffer());
+      if (left()) return;
       password = encoder.encode(keyFilePassword.value);
       // The same reader as Add: a key inside a combined file, after an EC
       // PARAMETERS block, or in the old encrypted PEM form, goes to the
@@ -921,19 +935,25 @@
           key = parts.key.slice();
         }
       }
-      const body = { fingerprint: target.fingerprint, expected_generation: generation, private_key: base64(key), key_password: base64(password) };
-      const checked = await json(await call("/api/certificates/key/check", body, "This is not a key Rootwell can read."));
+      if (left()) return;
+      const body = { fingerprint: target.fingerprint, private_key: base64(key), key_password: base64(password) };
+      const checked = await json(await call("/api/certificates/key/check", { ...body, expected_generation: generation }, "This is not a key Rootwell can read."));
       const record = checked.records && checked.records[0];
       if (!record || record.fingerprint !== target.fingerprint) throw new Error("answer");
       if (record.key_status !== "matched") throw new Plain("This key does not belong to the certificate.");
       // The person closed or switched the sheet while the key was checked: save nothing.
-      if (open !== target) return;
-      await call("/api/certificates/key/save", { ...body, allow_mismatch: false }, "The key was not saved. Try again.");
-      keyPanel.hidden = true;
-      resetKeyPanel();
+      if (left()) return;
+      await call("/api/certificates/key/save", { ...body, expected_generation: generation, allow_mismatch: false }, "The key was not saved. Try again.");
+      // Left while it was being saved, the list still shows that it is.
+      const here = !left();
+      if (here) {
+        keyPanel.hidden = true;
+        resetKeyPanel();
+      }
       await load();
-      say(sheetStatus, "good", "The key is saved with the certificate.");
+      if (here && open && open.fingerprint === target.fingerprint) say(sheetStatus, "good", "The key is saved with the certificate.");
     } catch (failure) {
+      if (left()) return;
       if (failure instanceof Plain && (failure.message === messages[422] || failure.message === wrongKeyPassword)) keyFilePasswordField.hidden = false;
       say(sheetStatus, "bad", failure instanceof Plain ? failure.message : "The key was not saved. Try again.");
     } finally {
@@ -941,6 +961,7 @@
       if (password) password.fill(0);
       if (parts) for (const name of ["certificates", "key"]) if (parts[name] instanceof Uint8Array) parts[name].fill(0);
       if (!keyController || controller === keyController) keySave.disabled = false;
+      if (controller === keyController) keyController = null;
     }
   }
 

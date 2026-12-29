@@ -19,12 +19,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certificatepair"
+	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/servingstore"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
@@ -328,8 +331,9 @@ func TestLinuxACertificateOfTheOperatorsIsShownAtItsNameAlone(t *testing.T) {
 
 func TestLinuxACertificateThatDoesNotFitIsNotChosen(t *testing.T) {
 	l := newOwnLab(t)
-	good := l.issueEC(t, 90, ownName)
+	good := l.issueEC(t, 90, ownName, "rootwell.lan")
 	bare := l.issueEC(t, 90, ownName)
+	other := l.issueEC(t, 90, ownName)
 	short := l.issueEC(t, 1, ownName)
 	_, edwards, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -339,6 +343,11 @@ func TestLinuxACertificateThatDoesNotFitIsNotChosen(t *testing.T) {
 	local := l.issueEC(t, 90, "localhost", "server1")
 	l.save(t, good, good.key, "")
 	l.save(t, bare, nil, "")
+	l.save(t, other, nil, "")
+	if w := post(t, l.testEnv, l.cookie, "/api/certificates/key/save", map[string]any{"fingerprint": other.fingerprint, "expected_generation": l.generation, "private_key": good.key, "allow_mismatch": true}); w.code != http.StatusOK && w.code != http.StatusCreated {
+		t.Fatalf("another one's key: %d %s", w.code, w.body)
+	}
+	l.generation++
 	l.save(t, short, short.key, "")
 	l.save(t, unread, unread.key, "")
 	l.save(t, local, local.key, "")
@@ -357,6 +366,8 @@ func TestLinuxACertificateThatDoesNotFitIsNotChosen(t *testing.T) {
 		"no name":                  {`{"name":"","fingerprint":"` + good.fingerprint + `"}`, "own-name", 400},
 		"a name it is not for":     {`{"name":"other.example.com","fingerprint":"` + good.fingerprint + `"}`, "own-not-covered", 409},
 		"one without its key":      {`{"name":"` + ownName + `","fingerprint":"` + bare.fingerprint + `"}`, "own-not-usable", 409},
+		"one with another's key":   {`{"name":"` + ownName + `","fingerprint":"` + other.fingerprint + `"}`, "own-not-usable", 409},
+		"a name of its own":        {`{"name":"Rootwell.lan","fingerprint":"` + good.fingerprint + `"}`, "own-covered", 409},
 		"one that has ended":       {`{"name":"` + ownName + `","fingerprint":"` + short.fingerprint + `"}`, "own-not-usable", 409},
 		"one browsers do not read": {`{"name":"` + ownName + `","fingerprint":"` + unread.fingerprint + `"}`, "own-not-usable", 409},
 		"one not kept here":        {`{"name":"` + ownName + `","fingerprint":"` + strings.Repeat("00:", 31) + `00"}`, "", 404},
@@ -411,21 +422,44 @@ func TestLinuxANewerCertificateTakesTheShownOnesPlaceByItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	unread := l.issue(t, edwards, 60, ownName)
+	// The page says why, and the one that stays in use is still reminded of.
+	reminded := func(fingerprint string) bool {
+		t.Helper()
+		listed, err := l.g.alertCertificates()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(listed, func(c alerts.Certificate) bool { return c.Fingerprint == fingerprint })
+	}
+	stays := func(why string) {
+		t.Helper()
+		l.shows(t, ownName, first.leaf)
+		kept(first.fingerprint)
+		if f := l.facts(t); f.Own == nil || f.Own.State != "used" || f.Own.Fingerprint != first.fingerprint || f.Own.Newer != why || !reminded(first.fingerprint) {
+			t.Fatalf("the page says %+v, reminded of: %v", f.Own, reminded(first.fingerprint))
+		}
+	}
+	stays("")
 	l.save(t, unread, unread.key, first.fingerprint)
-	l.shows(t, ownName, first.leaf)
-	kept(first.fingerprint)
+	stays("kind")
 	// The next one, still without its key, does not either; with it, at once.
 	next := l.issueEC(t, 90, ownName)
 	l.save(t, next, nil, unread.fingerprint)
-	l.shows(t, ownName, first.leaf)
+	stays("key")
+	if reminded(unread.fingerprint) || !reminded(next.fingerprint) {
+		t.Fatal("reminded of one that was replaced and is not in use, or not of the newest")
+	}
 	if w := post(t, l.testEnv, l.cookie, "/api/certificates/key/save", map[string]any{"fingerprint": next.fingerprint, "expected_generation": l.generation, "private_key": next.key}); w.code != http.StatusOK && w.code != http.StatusCreated {
 		t.Fatalf("its key: %d %s", w.code, w.body)
 	}
 	l.generation++
 	l.shows(t, ownName, next.leaf)
 	kept(next.fingerprint)
-	if f := l.facts(t); f.Own == nil || f.Own.State != "used" || f.Own.Fingerprint != next.fingerprint {
+	if f := l.facts(t); f.Own == nil || f.Own.State != "used" || f.Own.Fingerprint != next.fingerprint || f.Own.Newer != "" || f.Own.Alone {
 		t.Fatalf("the page says %+v", f.Own)
+	}
+	if reminded(first.fingerprint) {
+		t.Fatal("still reminded of the one before")
 	}
 	last := l.issueEC(t, 120, ownName, "more.example.com")
 	l.save(t, last, last.key, next.fingerprint)
@@ -513,5 +547,263 @@ func TestLinuxAnEndedMissingOrUnreadableChoiceShutsNobodyOut(t *testing.T) {
 	l.shows(t, ownName, nil)
 	if !strings.Contains(said.String(), "could not be read") || !l.opens(localHost) || l.opens(ownName+":4180") {
 		t.Fatalf("an unreadable choice: %q", said.String())
+	}
+}
+
+// A renewal saved without its issuers' certificates would be refused by browsers
+// that opened Rootwell until then: it waits, and takes over once the one in use
+// has ended.
+func TestLinuxARenewalWithoutItsIssuersWaits(t *testing.T) {
+	l := newOwnLab(t)
+	first := l.issueEC(t, 30, ownName)
+	l.save(t, first, first.key, "")
+	l.mustChoose(t, ownName, first.fingerprint)
+	short := l.issueEC(t, 90, ownName)
+	short.bundle = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: short.leaf.Raw})
+	l.save(t, short, short.key, first.fingerprint)
+	l.shows(t, ownName, first.leaf)
+	if f := l.facts(t); f.Own.Fingerprint != first.fingerprint || f.Own.Newer != "issuers" || f.Own.Alone {
+		t.Fatalf("the page says %+v", f.Own)
+	}
+	conn, err := tls.Dial("tcp", l.address, &tls.Config{ServerName: ownName, RootCAs: l.trusted, Time: l.clock.now})
+	if err != nil {
+		t.Fatalf("a browser that opened it before: %v", err)
+	}
+	_ = conn.Close()
+	l.clock.add(31 * 24 * time.Hour)
+	l.cookie = l.signIn(t)
+	if _, err := l.g.refreshOwn(); err != nil {
+		t.Fatal(err)
+	}
+	l.shows(t, ownName, short.leaf)
+	if f := l.facts(t); f.Own.Fingerprint != short.fingerprint || f.Own.State != "used" || f.Own.Newer != "" || !f.Own.Alone {
+		t.Fatalf("once the first has ended: %+v", f.Own)
+	}
+	// The next one that lacks them too follows at once: it is no worse.
+	next := l.issueEC(t, 90, ownName)
+	next.bundle = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: next.leaf.Raw})
+	l.save(t, next, next.key, short.fingerprint)
+	l.shows(t, ownName, next.leaf)
+}
+
+// Where the newest cannot be opened, the one before it is shown, after a restart
+// too: a name that opened yesterday opens today.
+func TestLinuxADamagedNewerCertificateLeavesTheOneBefore(t *testing.T) {
+	l := newOwnLab(t)
+	first := l.issueEC(t, 30, ownName)
+	l.save(t, first, first.key, "")
+	l.mustChoose(t, ownName, first.fingerprint)
+	next := l.issueEC(t, 90, ownName)
+	l.save(t, next, nil, first.fingerprint)
+	if w := post(t, l.testEnv, l.cookie, "/api/certificates/key/save", map[string]any{"fingerprint": next.fingerprint, "expected_generation": l.generation, "private_key": next.key}); w.code != http.StatusOK && w.code != http.StatusCreated {
+		t.Fatalf("its key: %d %s", w.code, w.body)
+	}
+	if err := servingstore.SaveOwn(l.v, servingstore.Own{Name: ownName, Fingerprint: first.fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.v.Update(func(tx *vault.Tx) error {
+		return tx.Put("certificate-key", l.v.Index("certificate", next.fingerprint), []byte("damaged"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.reopen(t)
+	var said, trouble bytes.Buffer
+	if extra, err := l.g.begin([]string{"192.0.2.77"}, l.serving, &said, &trouble); err != nil || !slices.Equal(extra, []string{"192.0.2.77"}) || trouble.Len() != 0 {
+		t.Fatalf("the start: %v %v %q", extra, err, trouble.String())
+	}
+	l.listen(t)
+	l.shows(t, ownName, first.leaf)
+	l.cookie = l.signIn(t)
+	if f := l.facts(t); f.Own == nil || f.Own.State != "used" || f.Own.Fingerprint != first.fingerprint || f.Own.Newer != "unreadable" {
+		t.Fatalf("the page says %+v", f.Own)
+	}
+	// None can be opened: what is shown stays, and the log says that it could not
+	// be read.
+	if err := l.v.Update(func(tx *vault.Tx) error {
+		return tx.Put("certificate-key", l.v.Index("certificate", first.fingerprint), []byte("damaged"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	said.Reset()
+	l.g.renewOwn(&said)
+	l.shows(t, ownName, first.leaf)
+	if !strings.Contains(said.String(), "could not be read") {
+		t.Fatalf("it said %q", said.String())
+	}
+}
+
+// What serve does before it listens and then every six hours. A name of the
+// operator's lets Rootwell listen where none of its own names leads, and the page
+// knows where it listens.
+func TestLinuxTheStartAndTheRegularLookFindTheOwnCertificate(t *testing.T) {
+	l := newOwnLab(t)
+	var said, trouble bytes.Buffer
+	listening := func() string {
+		t.Helper()
+		var out struct {
+			Listening []string `json:"listening"`
+		}
+		if w := call(l.g, "GET", "/api/installation", "", l.cookie); json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("facts: %d %s", w.Code, w.Body)
+		}
+		return strings.Join(out.Listening, " ")
+	}
+	listen := []string{"192.0.2.10", "192.0.2.77"}
+	if extra, err := l.g.begin(listen, l.serving, &said, &trouble); err != nil || !slices.Equal(extra, listen[:1]) || said.Len() != 0 || !strings.Contains(trouble.String(), "does not listen on 192.0.2.77:") {
+		t.Fatalf("without a certificate: %v %v %q %q", extra, err, said.String(), trouble.String())
+	}
+	if got := listening(); got != "192.0.2.10" {
+		t.Fatalf("the page says it listens on %q", got)
+	}
+	if _, err := l.g.begin([]string{"0.0.0.0"}, l.serving, &said, &trouble); err == nil {
+		t.Fatal("it listens everywhere")
+	}
+
+	first := l.issueEC(t, 30, ownName)
+	l.save(t, first, first.key, "")
+	l.mustChoose(t, ownName, first.fingerprint)
+	// The next one begins in ten days: it is shown from then on, by itself.
+	l.clock.add(10 * 24 * time.Hour)
+	next := l.issueEC(t, 200, ownName)
+	l.clock.add(-10 * 24 * time.Hour)
+	l.save(t, next, next.key, first.fingerprint)
+	if f := l.facts(t); f.Own.Fingerprint != first.fingerprint || f.Own.Newer != "dates" {
+		t.Fatalf("before its dates: %+v", f.Own)
+	}
+	l.reopen(t)
+	said.Reset()
+	trouble.Reset()
+	if extra, err := l.g.begin(listen, l.serving, &said, &trouble); err != nil || !slices.Equal(extra, listen) || trouble.Len() != 0 || !strings.HasPrefix(said.String(), "Browsers get your own certificate at "+ownName+", until ") {
+		t.Fatalf("with a certificate: %v %v %q %q", extra, err, said.String(), trouble.String())
+	}
+	l.listen(t)
+	l.shows(t, ownName, first.leaf)
+	l.cookie = l.signIn(t)
+	if got := listening(); got != "192.0.2.10 192.0.2.77" {
+		t.Fatalf("the page says it listens on %q", got)
+	}
+	var current atomic.Pointer[tls.Certificate]
+	current.Store(l.serving.Certificate)
+	said.Reset()
+	l.g.renewServing(&current, &said, &trouble)
+	if said.Len() != 0 || trouble.Len() != 0 || !current.Load().Leaf.Equal(l.serving.Certificate.Leaf) {
+		t.Fatalf("a look with nothing to do: %q %q", said.String(), trouble.String())
+	}
+	l.clock.add(75 * 24 * time.Hour)
+	l.g.renewServing(&current, &said, &trouble)
+	if !strings.Contains(said.String(), "Browsers get your own certificate at "+ownName) || !strings.Contains(said.String(), "Renewed the serving certificate until ") || trouble.Len() != 0 {
+		t.Fatalf("75 days later: %q %q", said.String(), trouble.String())
+	}
+	if got := l.shown(t, ownName); !got[0].Equal(next.leaf) {
+		t.Fatalf("its dates have begun, and %s of %s is shown", got[0].Subject.CommonName, got[0].Issuer.CommonName)
+	}
+	if !current.Load().Leaf.NotAfter.After(l.serving.Certificate.Leaf.NotAfter) {
+		t.Fatal("Rootwell's own was not renewed")
+	}
+	// A start with one that has ended, and with one that is gone, says so.
+	l.clock.add(200 * 24 * time.Hour)
+	for _, want := range []string{"ended on " + next.leaf.NotAfter.UTC().Format("2006-01-02"), "is not kept here any more"} {
+		l.reopen(t)
+		said.Reset()
+		l.g.renewOwn(&said)
+		if !strings.Contains(said.String(), want) || strings.Contains(said.String(), "Browsers get") {
+			t.Fatalf("the start said %q", said.String())
+		}
+		if strings.HasPrefix(want, "ended") {
+			if _, err := l.g.certificates.Delete(l.generation, next.fingerprint, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// A name that serving-names gave Rootwell keeps Rootwell's own certificate, also
+// where a choice for it is in the vault: neither the page nor the command makes
+// one, and one written by hand shuts nobody out.
+func TestLinuxANameOfRootwellsKeepsItsOwnCertificate(t *testing.T) {
+	l := newOwnLab(t)
+	c := l.issueEC(t, 90, "rootwell.lan")
+	l.save(t, c, c.key, "")
+	l.fresh(t)
+	if w := l.choose("rootwell.lan", c.fingerprint); w.Code != http.StatusConflict || w.Header().Get("X-Rootwell-Refusal") != "own-covered" {
+		t.Fatalf("choosing: %d %s", w.Code, w.Body)
+	}
+	if err := servingstore.SaveOwn(l.v, servingstore.Own{Name: "rootwell.lan", Fingerprint: c.fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.g.refreshOwn(); err != nil || !l.g.showsOwn(c.fingerprint) {
+		t.Fatalf("the choice by hand: %v", err)
+	}
+	if got := l.shown(t, "rootwell.lan"); !got[0].Equal(l.serving.Certificate.Leaf) {
+		t.Fatalf("rootwell.lan gets the certificate of %s", got[0].Issuer.CommonName)
+	}
+	if !l.opens("rootwell.lan:4180") {
+		t.Fatal("rootwell.lan does not open")
+	}
+}
+
+// Of those that took the chosen one's place one after the other, the newest that
+// fits is shown, and the page learns why one after it is not.
+func TestLinuxTheNewestThatFitsIsShown(t *testing.T) {
+	l := newOwnLab(t)
+	now := l.clock.now()
+	fingerprint := func(n int) string { return strings.Repeat("0"+string(rune('0'+n))+":", 31) + "00" }
+	record := func(days int, key string, issuers bool, name string) publicinventory.Record {
+		c := l.issueEC(t, days, name)
+		r := publicinventory.Record{DER: c.leaf.Raw, HasPrivateKey: key != "not-added", KeyStatus: key}
+		if issuers {
+			r.IssuerDER = [][]byte{l.inter.Raw}
+		}
+		return r
+	}
+	good := func() publicinventory.Record { return record(30, "matched", true, ownName) }
+	short := func() publicinventory.Record { return record(30, "matched", false, ownName) }
+	keyless, wrong := record(30, "not-added", true, ownName), record(30, "mismatch", true, ownName)
+	elsewhere, ended := record(30, "matched", true, "other.example.com"), record(-1, "matched", true, ownName)
+	for what, c := range map[string]struct {
+		line  []publicinventory.Record
+		fit   []int
+		newer string
+	}{
+		"nothing newer":                      {[]publicinventory.Record{good()}, []int{0}, ""},
+		"a newer one":                        {[]publicinventory.Record{good(), good()}, []int{0, 1}, ""},
+		"one without its key":                {[]publicinventory.Record{good(), keyless}, []int{0}, "key"},
+		"one with another's key":             {[]publicinventory.Record{good(), wrong}, []int{0}, "key"},
+		"one for another name":               {[]publicinventory.Record{good(), elsewhere}, []int{0}, "name"},
+		"one that has ended":                 {[]publicinventory.Record{good(), ended}, []int{0}, "dates"},
+		"one without its issuers":            {[]publicinventory.Record{good(), short()}, []int{0}, "issuers"},
+		"one that fits after some":           {[]publicinventory.Record{good(), keyless, short(), good()}, []int{0, 3}, ""},
+		"the chosen one ended":               {[]publicinventory.Record{ended, keyless}, []int{0}, "key"},
+		"ended, and one without issuers":     {[]publicinventory.Record{ended, short()}, []int{0, 1}, ""},
+		"neither has its issuers":            {[]publicinventory.Record{short(), short()}, []int{0, 1}, ""},
+		"the chosen one lost its key":        {[]publicinventory.Record{keyless}, nil, ""},
+		"that, and a newer one that is good": {[]publicinventory.Record{keyless, good()}, []int{1}, ""},
+	} {
+		line := slices.Clone(c.line)
+		for i := range line {
+			line[i].Fingerprint = fingerprint(i)
+			if i+1 < len(line) {
+				line[i].ReplacedBy = fingerprint(i + 1)
+			}
+		}
+		fit, newer := ownLine(line, servingstore.Own{Name: ownName, Fingerprint: fingerprint(0)}, now)
+		var got []string
+		for _, r := range fit {
+			got = append(got, r.Fingerprint)
+		}
+		var want []string
+		for _, i := range c.fit {
+			want = append(want, fingerprint(i))
+		}
+		if !slices.Equal(got, want) || newer != c.newer {
+			t.Errorf("%s: %d fit, newer %q", what, len(got), newer)
+		}
+	}
+	// Records that name each other end the search.
+	a, b := good(), good()
+	a.Fingerprint, b.Fingerprint = fingerprint(0), fingerprint(1)
+	a.ReplacedBy, b.ReplacedBy = b.Fingerprint, a.Fingerprint
+	if fit, _ := ownLine([]publicinventory.Record{a, b}, servingstore.Own{Name: ownName, Fingerprint: a.Fingerprint}, now); len(fit) == 0 || len(fit) > 3 {
+		t.Errorf("a ring: %d fit", len(fit))
 	}
 }

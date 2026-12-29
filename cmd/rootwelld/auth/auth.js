@@ -206,7 +206,7 @@
       $("recovery-left").textContent = left === 0 ? "No recovery code is left." : left === 1 ? "1 recovery code is left." : left + " recovery codes are left.";
       $("recovery-left").className = "notice " + (left === 0 ? "bad" : left <= 2 ? "weak" : "info");
       $("recovery-next").textContent = left === 0 ?
-        "Make new codes now. Without them or your phone, the next sign-in needs a setup code from the server." :
+        "Make new codes now. Without them or your phone, the next sign-in needs a setup link from the server." :
         "Each one works once. Make new codes before they run out. If your phone shows no Rootwell code, set it up again on the Account page with Move to a new phone.";
       $("recovery-step").hidden = false;
       $("recovery-new").focus();
@@ -329,6 +329,10 @@
         if (answer.ok && answer.value && answer.value.stage === "ready") window.location.assign("/certificates");
       }).catch(() => {});
     }
+    const noteBefore = $("setup-code-note").textContent;
+    // The code the setup under way was begun with: it still works when that has to
+    // begin again.
+    let used = "";
     function fillIn() {
       $("setup-code").value = link.code;
       $("setup-code-note").textContent = "Filled in from your link";
@@ -385,6 +389,7 @@
         $("password").value = "";
         $("confirm").value = "";
         $("setup-code").value = "";
+        used = code;
         name = answer.value.name;
         $("setup-step").hidden = true;
         if (!showPhone(answer.value)) say(failed);
@@ -392,31 +397,50 @@
       }
       // A code that does not work needs a new link: the line that makes one
       // is on this page, so it opens rather than naming a command.
-      if (answer.status === 401) return codeRefused("That setup code does not work" + (link.name && name === link.name ? " for " + link.name : "") + ", or it has run out.");
+      if (answer.status === 401) return await codeRefused("That setup code does not work" + (link.name && name === link.name ? " for " + link.name : "") + ", or it has run out.");
       say(answer.status === 429 ? tooMany :
         answer.status === 400 ? "Choose a password of at least 15 characters that is not a common one." : failed);
     });
-    function codeRefused(text) {
+    // An account can be there since this page opened: made here, where only the
+    // answer was lost, or in another browser. The page then leads to signing in:
+    // the line that makes a new link would be one that the server refuses.
+    async function madeMeanwhile() {
+      if (made) return false;
+      const page = await send("/setup", undefined, "GET", 65536).catch(() => null);
+      return Boolean(page && page.ok && page.text.includes('data-account="made"'));
+    }
+    async function codeRefused(text) {
+      if (await madeMeanwhile()) return window.location.reload();
       // With an account made, a line without its name is refused.
       if (made) $("setup-line").textContent = setupLine(name);
       $("setup-more").open = true;
       say(text + " Make a new link with the line under “No link, or it ran out?”.");
     }
+    let unanswered = false;
     guard($("phone-form"), async () => {
       const code = $("phone-code").value.trim();
       // Short of six digits, nothing is sent and the digits stay to be finished.
       if (!/^\d{6}$/.test(code)) return say("Enter the six digits your phone shows.");
       phoneCode.clear();
-      const answer = await send("/api/setup/confirm", { code });
+      const answer = await send("/api/setup/confirm", { code }).catch((failure) => { unanswered = true; throw failure; });
       if (answer.status === 200) {
         $("phone-step").hidden = true;
         if (!showCodes(answer.value, name)) say(failed);
         return;
       }
       if (answer.status === 409 || (answer.status === 401 && /start the setup again/i.test(answer.text))) {
+        // The code before this one got no answer, but made the account.
+        if (unanswered && await madeMeanwhile()) return window.location.assign("/login#done=account");
         $("phone-step").hidden = true;
         $("setup-step").hidden = false;
-        return answer.status === 409 ? codeRefused("That setup code no longer works.") : say("Too many wrong codes, or the time ran out. Start again.");
+        if (answer.status === 409) {
+          $("setup-code-note").textContent = noteBefore;
+          $("setup-code").focus();
+          return await codeRefused("That setup code no longer works.");
+        }
+        $("setup-code").value = used;
+        $("password").focus();
+        return say("Too many wrong codes, or the time ran out. Choose the password again.");
       }
       if (signedOut(answer)) return toSignIn(answer);
       say(answer.status === 503 ? notSaved : noMatch);
@@ -607,7 +631,8 @@
     const label = (choice) => choice.names[0] + (choice.names.length > 1 ? " and " + (choice.names.length - 1) + " more" : "") +
       " · " + choice.issuer + " · ends " + day(choice.not_after);
     function openOwnForm(cancel) {
-      $("own-used").hidden = true;
+      // With nothing else to choose, what is in use stays, with its Stop using it.
+      $("own-used").hidden = !(cancel && own && choices.length === 0);
       $("own-none").hidden = choices.length > 0;
       $("own-form").hidden = choices.length === 0;
       $("own-cancel").hidden = !cancel;
@@ -622,6 +647,15 @@
       if (choices.length) list.value = (now || choices[0]).fingerprint;
       $("own-name").value = own ? own.name : firstName(choices[0]);
     }
+    // Why Rootwell stays with this one, by the server's own word for it.
+    const newerIs = {
+      "key": "its key is not saved with it. Add the key there.",
+      "name": "it is not for this name.",
+      "kind": "browsers would not take it from a website.",
+      "dates": "it is not valid today.",
+      "issuers": "it was saved without its issuers' certificates, and some browsers would refuse it.",
+      "unreadable": "it could not be opened.",
+    };
     function drawOwn(v) {
       choices = (Array.isArray(v.own_choices) ? v.own_choices : []).filter((c) => c && Array.isArray(c.names) && c.names.length);
       own = v.own && typeof v.own.name === "string" ? v.own : null;
@@ -642,12 +676,17 @@
       $("own-notice").textContent = own.state === "ended" ? "It has ended, so browsers refuse this name. Add a newer one in Certificates, or choose another." :
         "It is not among the certificates kept here any more, or has no key. Browsers refuse this name until you choose another.";
       $("own-notice").hidden = good;
-      $("own-next").hidden = !good;
+      const newer = Object.hasOwn(newerIs, own.newer) ? newerIs[own.newer] : "";
+      $("own-newer").textContent = newer && "The newer certificate that took its place in Certificates is not shown here: " + newer;
+      $("own-newer").hidden = !newer;
+      $("own-alone").hidden = !good || own.alone !== true;
+      $("own-next").hidden = !good || Boolean(newer);
       $("own-listening").hidden = !good || (Array.isArray(v.listening) && v.listening.length > 0);
     }
     // What a refused choice means, by the server's own word for it.
     const ownRefusals = {
       "own-name": "Enter a DNS name, such as rootwell.example.com.",
+      "own-covered": "At this name Rootwell shows its own certificate already. Choose another name, or run serving-names on the server again without this one.",
       "own-not-covered": "This certificate is not for that name.",
       "own-not-usable": "Browsers would not take this certificate from a website. Choose another.",
       "own-here": "You are at this name now. Open Rootwell at https://localhost:4180 to change it.",

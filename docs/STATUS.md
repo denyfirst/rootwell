@@ -58,14 +58,18 @@ December (ADR 0126). Through SSH the pages were hardly usable: a released image 
 browser download the whole engine, 9.8 MB, on every page. It keeps it now, and going from
 one page to the next takes some kilobytes (ADR 0127).
 
+On 28 December four AI readers read everything merged since the 27th. They found nothing of
+high severity, six points of medium and about twenty smaller ones, closed the same day
+(ADR 0132).
+
 Renewal through ACME and delivery to servers come after the first one.
 
 ## What exists
 
 **Pages**
-- Eight pages in the menu, in the graphite design, light and dark:
-  Certificates (the home page), Website check, Inspect, Convert, Request,
-  Alerts, Account and Installation. Sign-in and setup wear the same design.
+- Nine pages in the menu, in the graphite design, light and dark:
+  Certificates (the home page), Website check, Watched sites, Inspect,
+  Convert, Request, Alerts, Account and Installation. Sign-in and setup wear the same design.
 - No demo files, demo links or sample websites ship with the pages; the tests
   generate their own material.
 - Motion is calm and short: a page and what loads into it rise into place, a
@@ -224,7 +228,8 @@ Renewal through ACME and delivery to servers come after the first one.
 **Installation and backups (Linux only)**
 - The Installation page shows the names Rootwell answers to on port 4180,
   its authority's fingerprint with a link to `/rootwell-ca.pem`, when the
-  server certificate ends, and how many certificates are saved.
+  server certificate ends, and how many certificates are saved. A certificate of
+  the operator's own is chosen there (ADR 0128).
 - It downloads a backup while Rootwell runs, after a code from the phone, or
   a passkey, in the last ten minutes: a consistent copy of the whole vault,
   all sealed, up to 64 MiB. It never holds the instance key, and opens only

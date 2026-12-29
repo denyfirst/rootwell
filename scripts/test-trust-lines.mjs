@@ -34,7 +34,7 @@ assert.match(installer, /docs\/RECOVERY\.md#trust-rootwells-certificate-authorit
 const printed = installer.split("\n").filter((line) => line.includes("/rootwell-ca.pem") && line.startsWith("     ${run}")).map((line) =>
   line.trim().replace("${run}", "").replace("${plain}", "").replace("${connect}${login}", "ssh -p 2222 ada@192.0.2.10").replace("${etc}", "/etc/rootwell")
     .replaceAll("\\$", "$").replaceAll("\\\\", "\\"));
-assert.deepEqual(printed.map((line) => line.replace(/^ssh -p 2222 ada@192\.0\.2\.10 cat \/etc\/rootwell\/rootwell-ca\.pem (\||>).*$/, "$1")), ["|", ">"], "Windows, then macOS");
+assert.deepEqual(printed.map((line) => line.replace(/^(& \{ \$f = "\$env:TEMP\\rootwell-ca-\$\(Get-Random\)\.pem"; |)ssh -p 2222 ada@192\.0\.2\.10 cat \/etc\/rootwell\/rootwell-ca\.pem (\||>).*$/, "$2")), ["|", ">"], "Windows, then macOS");
 const [printedWindows, printedMac] = printed;
 // Before any line comes why: what is done in Rootwell is encrypted already.
 assert.match(section, /^## Trust Rootwell's certificate authority\n\n\*\*What you do in Rootwell is encrypted already, with or without this step\.\*\*\n/);
@@ -102,6 +102,8 @@ try {
     ["nothing, though ssh says it went well", "", 0, false],
     ["ssh that fails after half of it", mine.pem.slice(0, 200), 255, false],
   ];
+  // Where there is no ssh at all, no program runs that could say how it ended.
+  const nowhere = "a computer without ssh";
   const place = path.join(work, "a b");
   const reachedBy = path.join(work, "asked");
   const sent = path.join(work, "sent");
@@ -121,10 +123,28 @@ try {
     assert.equal(forWindows.split(asked).length, 2, "the lines ask Windows where its downloads are, once");
     const file = path.join(work, "lines.ps1");
     const quoted = (text) => "'" + text.replaceAll("'", "''") + "'";
+    const shells = new Map();
+    // A window of Windows PowerShell that PowerShell 7 opened, by way of any program,
+    // looks for modules in 7's folder first. It finds a Utility there that it cannot
+    // load, and has none of that module's functions then, New-TemporaryFile and
+    // Get-FileHash among them. The lines run in such a window here.
+    const utility = path.join(work, "modules", "Microsoft.PowerShell.Utility");
+    fs.mkdirSync(utility, { recursive: true });
+    fs.writeFileSync(path.join(utility, "Microsoft.PowerShell.Utility.psd1"), "@{ GUID='1DA87E53-152B-403E-98DC-74D7B4D63D59'; ModuleVersion='7.0.0.0'; " +
+      "CompatiblePSEditions=@('Core'); CmdletsToExport=@('Out-File','Get-Random','New-TemporaryFile','Get-FileHash'); NestedModules=@('Microsoft.PowerShell.Commands.Utility.dll') }\n");
     for (const shell of ["powershell.exe", "pwsh.exe"]) {
-      if (spawnSync(shell, ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).status !== 0) {
+      // By its whole path: one case below gives it no PATH to be found by.
+      const found = spawnSync(shell, ["-NoProfile", "-Command", "(Get-Process -Id $PID).Path; $env:PSModulePath"], { encoding: "utf8", timeout: 60000 });
+      if (found.status !== 0) {
         assert.notEqual(shell, "powershell.exe", "Windows PowerShell runs");
         continue;
+      }
+      const [program, modules] = found.stdout.trim().split(/\r?\n/);
+      shells.set(shell, program);
+      const opened = shell === "powershell.exe" ? { PSModulePath: path.dirname(utility) + path.delimiter + modules } : {};
+      if (shell === "powershell.exe") {
+        const has = run(program, ["-NoProfile", "-Command", "[bool](Get-Command New-TemporaryFile -ErrorAction Ignore)"], { env: { ...process.env, ...opened } });
+        assert.equal(has.stdout.trim(), "False", "the window is one that PowerShell 7 opened");
       }
       // The line install.sh prints, and the guide's, which asks for the server.
       fs.writeFileSync(path.join(stubs, "ssh.cmd"), '@echo off\r\n>"%ASKED%" echo %*\r\ntype "%SENT%"\r\nexit /b %ENDS%\r\n');
@@ -132,7 +152,7 @@ try {
         ["install.sh's line", printedWindows, "", "-p 2222 ada@192.0.2.10"],
         ["the guide's", sshWindows, "my-server", "my-server"], ["the guide's, with ssh before it", sshWindows, " ssh  -p 2222 ada@192.0.2.10 ", "-p 2222 ada@192.0.2.10"],
       ]) {
-        for (const [that, body, ends, good] of brought) {
+        for (const [that, body, ends, good] of [...brought, [nowhere, mine.pem, 0, false]]) {
           layPlace(body);
           fs.writeFileSync(file, "\ufeff" + [
             "function Read-Host { param($Prompt) $env:TYPED }",
@@ -141,11 +161,13 @@ try {
               quoted(trusted) + ", \"$CertStoreLocation|$([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ca.RawData)).Replace('-', ':'))`n\") }",
             lines,
           ].join("\n"));
-          const done = run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file],
-            { env: { ...process.env, TYPED: typed, TEMP: place, ASKED: reachedBy, SENT: sent, ENDS: String(ends), Path: stubs + path.delimiter + process.env.PATH, PATH: stubs + path.delimiter + process.env.PATH } });
-          assert.equal(line(reachedBy).replace(/ +/g, " "), reached + " " + takes, `${shell}, ${what}, ${that}: ${done.stdout}${done.stderr}`);
+          const programs = that === nowhere ? process.env.SystemRoot : stubs + path.delimiter + process.env.PATH;
+          const { PATH: _path, Path: _Path, ...others } = { ...process.env, ...opened };
+          const done = run(shells.get(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file],
+            { env: { ...others, TYPED: typed, TEMP: place, TMP: place, ASKED: reachedBy, SENT: sent, ENDS: String(ends), Path: programs } });
+          assert.equal(line(reachedBy).replace(/ +/g, " "), that === nowhere ? "" : reached + " " + takes, `${shell}, ${what}, ${that}: ${done.stdout}${done.stderr}`);
           assert.deepEqual(given(), good ? ["Cert:\\CurrentUser\\Root|" + mine.fingerprint] : [], `${shell}, ${what}, ${that}: ${done.stdout}${done.stderr}`);
-          if (lines === sshWindows) assert.equal(done.stdout.includes("STOP: SSH did not bring the file. Nothing was trusted."), ends !== 0, `${shell}, ${what}, ${that}: ${done.stdout}`);
+          if (lines === sshWindows) assert.equal(done.stdout.includes("STOP: SSH did not bring the file. Nothing was trusted."), ends !== 0 || body === "" || that === nowhere, `${shell}, ${what}, ${that}: ${done.stdout}`);
         }
       }
       const script = (typed) => [
@@ -156,7 +178,7 @@ try {
       for (const [what, files, typed, expected] of cases) {
         lay(downloads, files);
         fs.writeFileSync(file, "\ufeff" + script());
-        const done = run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { env: { ...process.env, TYPED: typed } });
+        const done = run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { env: { ...process.env, ...opened, TYPED: typed } });
         assert.deepEqual(given(), expected ? ["Cert:\\CurrentUser\\Root|" + expected] : [], `${shell}, ${what}: ${done.stdout}${done.stderr}`);
         assert.equal(/^STOP: .*Nothing was trusted\./m.test(done.stdout.replace(/\r?\n(?=\S)/g, " ")), !expected, `${shell}, ${what}: ${done.stdout}`);
       }

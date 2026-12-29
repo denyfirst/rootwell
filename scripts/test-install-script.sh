@@ -234,8 +234,10 @@ case "$1" in
         printf 'Type SAVED: '
         read -r answer
         [ "${answer}" = SAVED ] || exit 1
-        head -c 40960 /dev/urandom >"$(setting ROOTWELL_DATA_DIR)/rootwell.db"
         head -c 32 /dev/urandom >"$(setting ROOTWELL_KEY_DIR)/instance.key"
+        test ! -e "${S}/fail-vault" || exit 1
+        head -c 40960 /dev/urandom >"$(setting ROOTWELL_DATA_DIR)/rootwell.db"
+        test ! -e "${S}/fail-after-vault" || exit 1
         exit 0 ;;
       restore)
         if test -e "${S}/fail-restore"; then echo 'that backup is damaged' >&2; exit 1; fi
@@ -272,8 +274,19 @@ EOF
 chmod 0755 /usr/bin/docker
 # The stand-in systemctl knows the service ssh, unless /stub/no-ssh-unit says
 # this system calls it sshd. It writes down what it was asked to do, says that a
-# service runs unless /stub/ssh-stopped is there, and that one does not once it
-# was reloaded with /stub/ssh-dies there.
+# service runs unless /stub/ssh-stopped is there, and that one does not, a moment
+# after it was reloaded with /stub/ssh-dies there. /stub/end-in-reload is a signal
+# that install.sh gets meanwhile, and /stub/end-in-check one while sshd checks.
+cat >/usr/bin/end-install <<'END'
+#!/bin/sh
+test -f "/stub/$1" || exit 0
+signal=$(cat "/stub/$1")
+rm "/stub/$1"
+for p in /proc/[0-9]*; do
+  if tr '\0' ' ' <"${p}/cmdline" 2>/dev/null | grep -q '^sh /scripts/install.sh '; then kill "-${signal}" "${p#/proc/}" 2>/dev/null; fi
+done
+END
+chmod 0755 /usr/bin/end-install
 cat >/usr/bin/systemctl <<'END'
 #!/bin/sh
 echo "$*" >>/stub/systemctl
@@ -282,7 +295,8 @@ case "$*" in
   'is-active -q ssh') test ! -e /stub/ssh-stopped ;;
   'reload ssh')
     test ! -e /stub/fail-reload || exit 1
-    test ! -e /stub/ssh-dies || touch /stub/ssh-stopped ;;
+    test ! -e /stub/ssh-dies || touch /stub/ssh-dying
+    end-install end-in-reload ;;
   'reload-or-restart ssh') rm -f /stub/ssh-stopped ;;
 esac
 END
@@ -294,6 +308,7 @@ cat >/usr/sbin/sshd <<'END'
 echo "$*" >>/stub/sshd
 if [ "$*" = -t ]; then
   cp /etc/ssh/sshd_config.d/00-0-rootwell-*.conf /stub/checked
+  end-install end-in-check
   if test -e /stub/fail-check; then echo '/etc/ssh/sshd_config line 7: Bad configuration option: NoSuch' >&2; exit 255; fi
   exit 0
 fi
@@ -311,9 +326,10 @@ esac
 cat /stub/sshd-says
 END
 chmod 0755 /usr/sbin/sshd
-# install.sh waits a second between looks at the log; here nothing is late.
+# install.sh waits a second between looks at the log; here nothing is late but an
+# SSH that ends after its reload.
 mv /usr/bin/sleep /usr/bin/sleep.real
-printf '#!/bin/sh\nexit 0\n' >/usr/bin/sleep
+printf '#!/bin/sh\ntest ! -e /stub/ssh-dying || mv /stub/ssh-dying /stub/ssh-stopped\n' >/usr/bin/sleep
 chmod 0755 /usr/bin/sleep
 
 # The stand-in apt-get installs the stand-in Docker. Its store is the older
@@ -477,6 +493,20 @@ if [ "${part}" = ssh ]; then
     esac
   done
 
+  # A cloud passes connections on to an address of its own network. The person
+  # does not reach that one, and only they know the other.
+  for way in '198.51.100.7 172.31.5.4' '2001:db8::7 fd12:3456::4' '198.51.100.7 100.100.0.4' \
+    '10.0.0.7 172.31.5.4' '192.168.1.7 192.168.1.5' '100.64.0.7 100.64.0.5' '198.51.100.7 192.0.2.10' '198.51.100.7 172.32.0.4' '198.51.100.7 100.128.0.4'; do
+    installed v1.0.0 "${digest1}" none
+    (SSH_CONNECTION="${way%% *} 50000 ${way#* } 22" && export SSH_CONNECTION && on_terminal v1.0.0 '') || true
+    case "${way}" in
+      198*' 172.31.5.4' | 2001* | *' 100.100.0.4')
+        check "from ${way}: it says that the address is another one" holds /tmp/out "This server knows itself by ${way#* }, an address that nobody reaches from"
+        check "from ${way}: before the line that has it" test "$(tr -d '\r' </tmp/out | grep -n 'nobody reaches from' | cut -d: -f1)" -lt "$(tr -d '\r' </tmp/out | grep -n -- "alice@${way#* }" | head -n 1 | cut -d: -f1)" ;;
+      *) check "from ${way}: the address is the one she reached" lacks /tmp/out 'This server knows itself by' ;;
+    esac
+  done
+
   installed v1.0.0 "${digest1}" none
   printf 'allowtcpforwarding yes\npermitopen any\ndisableforwarding no\n' >"${S}/sshd-says"
   on_terminal v1.0.0 '' || true
@@ -565,6 +595,20 @@ Yes'; do
         check "${how}: SSH runs" test ! -e "${S}/ssh-stopped" ;;
     esac
   done
+  # Ended half way, by a lost connection say, it leaves nothing of the change, and
+  # the line run again asks again.
+  for ended in 'end-in-check TERM' 'end-in-check HUP' 'end-in-reload TERM' 'end-in-reload HUP'; do
+    refusing
+    echo "${ended#* }" >"${S}/${ended%% *}"
+    if on_terminal v1.0.0 yes; then wrong "${ended}: it went on"; else ok "${ended}: it ends"; fi
+    check "${ended}: the file is gone again" test -z "$(ls -A "${d}")"
+    case "${ended}" in
+      end-in-check*) check "${ended}: SSH was told nothing" test -z "$(told)" ;;
+      *) check "${ended}: SSH read again what it had" test "$(told | tr '\n' ' ')" = 'reload ssh reload-or-restart ssh ' ;;
+    esac
+    if on_terminal v1.0.0 yes; then ok "${ended}: the line run again completes"; else wrong "${ended}: the line run again failed"; cat /tmp/out; fi
+    check "${ended}: it asks and does it then" cmp -s /tmp/hers "${hers}"
+  done
   refusing
   rm -rf "${d}"
   on_terminal v1.0.0 yes || true
@@ -585,6 +629,10 @@ Yes'; do
   (plain v1.0.0) || wrong 'without a terminal, it failed'
   not_asked 'without a terminal'
   check 'without a terminal: no file was written' untouched
+  refusing
+  (cd /work/v1.0.0 && script -qec "yes | sh ${install_sh} --version=v1.0.0" /dev/null) </dev/null >/tmp/out 2>&1 || wrong 'with a program that answers, it failed'
+  not_asked 'a program would answer'
+  check 'a program would answer: no file was written' untouched
   refusing
   echo '# her own' >"${hers}"
   touch "${S}/read-before"
@@ -900,7 +948,9 @@ check 'it was asked for with no terminal, which would change its line ends' hold
 check 'what a person does is encrypted already, and it says so' holds /tmp/out 'What you do in Rootwell is encrypted already, with or without this step.'
 check 'the warning is what the step is about' holds /tmp/out 'One line ends the warning, once on each computer.'
 # shellcheck disable=SC2016 # for the person's own shell to expand
-check 'Windows has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $env:TEMP\rootwell-ca.pem; Import-Certificate $env:TEMP\rootwell-ca.pem -CertStoreLocation Cert:\CurrentUser\Root'
+check 'Windows has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem | Out-File -Encoding ascii $f; Import-Certificate $f -CertStoreLocation Cert:\CurrentUser\Root }'
+# shellcheck disable=SC2016 # the same
+check 'into a file of its own, not over one from before' holds /tmp/out '     & { $f = "$env:TEMP\rootwell-ca-$(Get-Random).pem"; ssh '
 # shellcheck disable=SC2016 # the same
 check 'macOS has one line' holds /tmp/out ' cat /etc/rootwell/rootwell-ca.pem >"$TMPDIR/rootwell-ca.pem" && security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db "$TMPDIR/rootwell-ca.pem"'
 check 'the page that shows how to trust it is the one of this release' holds /tmp/out 'https://github.com/denyfirst/rootwell/blob/v1.0.0/docs/RECOVERY.md#trust-rootwells-certificate-authority'
@@ -941,7 +991,7 @@ for with in 'TERM=xterm NO_COLOR=' 'TERM=xterm NO_COLOR=1' 'TERM=dumb NO_COLOR='
     'TERM=xterm NO_COLOR=')
       check "${with}: the heading is bold" holds /tmp/out "${escape}[1;36m"
       check "${with}: a line to run is green" holds /tmp/out "     ${escape}[32mssh -L 4180:127.0.0.1:4180 root@"
-      check "${with}: so are the two that end the warning" test "$(grep -cF " cat /etc/rootwell/rootwell-ca.pem" /tmp/out)" = 2 -a "$(grep -F " cat /etc/rootwell/rootwell-ca.pem" /tmp/out | grep -cF "     ${escape}[32mssh ")" = 2
+      check "${with}: so are the two that end the warning" test "$(grep -cF " cat /etc/rootwell/rootwell-ca.pem" /tmp/out)" = 2 -a "$(grep -F " cat /etc/rootwell/rootwell-ca.pem" /tmp/out | grep -cF "     ${escape}[32m")" = 2
       check "${with}: the fingerprint is bold" holds /tmp/out "     ${escape}[1mAA:BB:CC:DD${escape}[0m"
       check "${with}: rootwelld marks the link itself" lacks "${S}/calls" 'NO_COLOR' ;;
     *)
@@ -949,6 +999,14 @@ for with in 'TERM=xterm NO_COLOR=' 'TERM=xterm NO_COLOR=1' 'TERM=dumb NO_COLOR='
       check "${with}: and rootwelld is told so" holds "${S}/calls" 'run --rm -e NO_COLOR=1 maintenance setup-code /data /key/instance.key' ;;
   esac
 done
+# sudo drops NO_COLOR, and keeps it in its own environment.
+installed v1.0.0 "${digest1}" none
+printf '\n' | (cd /work/v1.0.0 && TERM=xterm NO_COLOR=1 script -qec "env -u NO_COLOR sh ${install_sh} --version=v1.0.0; exit \$?" /dev/null) >/tmp/out 2>&1 || wrong 'NO_COLOR before sudo: it failed'
+check 'NO_COLOR before sudo: nothing but text' lacks /tmp/out "${escape}["
+check 'NO_COLOR before sudo: it did run' holds /tmp/out 'These steps open it:'
+fresh
+(export TERM=xterm NO_COLOR=1 && on_terminal v1.0.0 SAVED) || wrong 'a first install with NO_COLOR failed'
+check 'rootwelld shows the recovery code without colours too' holds "${S}/calls" 'run --rm -e NO_COLOR=1 maintenance init /data /key/instance.key'
 installed v1.0.0 "${digest1}" none
 (export TERM=xterm && plain v1.0.0) || wrong 'with no terminal, it failed'
 check 'with no terminal, nothing but text' lacks /tmp/out "${escape}["
@@ -971,6 +1029,23 @@ check 'nothing was made after the pipe' nothing_made
 fresh
 if plain v1.0.0; then wrong 'a first install without a terminal went on'; else ok 'a first install without a terminal is refused'; fi
 check 'nothing was made without a terminal' nothing_made
+
+# What fails after the vault and its key are there makes the code no less the one
+# of that key, and it is not shown again: it is to be kept, never crossed out.
+fresh
+touch "${S}/fail-after-vault"
+if on_terminal v1.0.0 SAVED; then wrong 'an init that failed was taken for done'; else ok 'an init that fails after the vault was made stops it'; fi
+check 'the code is to be kept' holds /tmp/out 'Keep the recovery code shown above: it is the one of this key.'
+check 'and not to be crossed out' lacks /tmp/out 'cross it out'
+check 'it gives the line that goes on' test "$(tr -d '\r' </tmp/out | sed -n 's/^     \(sudo sh .*\)/\1/p')" = 'sudo sh install.sh --version=v1.0.0'
+kept=$(sha256sum </etc/rootwell/key/instance.key)
+rm "${S}/fail-after-vault"
+if on_terminal v1.0.0 ''; then ok 'that line completes'; else wrong 'that line failed'; cat /tmp/out; fi
+check 'with the same key, whose code it was' test "$(sha256sum </etc/rootwell/key/instance.key)" = "${kept}" -a "$(grep -c RW1- /tmp/out)" = 0
+fresh
+touch "${S}/fail-vault"
+if on_terminal v1.0.0 SAVED; then wrong 'an install without a vault went on'; else ok 'a key without a vault stops it'; fi
+check 'its code opens nothing, and it says so' holds /tmp/out 'a recovery code shown above opens nothing: cross it out'
 
 # --- The key apart, by where the paths lead -----------------------------------
 fresh
@@ -1474,6 +1549,11 @@ mkdir -p /etc/docker
 echo '{ "features": { "containerd-snapshotter": false } }' >/etc/docker/daemon.json
 if from_file SAVED; then wrong 'the setting turned off was taken for on'; else ok 'the setting turned off is not taken for on'; fi
 check 'nothing was installed for that either' test ! -s "${S}/calls"
+printf '{\n  "features": {\n    "containerd-snapshotter": true\n  }\n}\n' >/etc/docker/daemon.json
+if from_file no </dev/null; then wrong 'an install from a file went on without SAVED'; else ok 'an install from a file stops without SAVED'; fi
+check 'the line to run again names the file' test "$(tr -d '\r' </tmp/out | sed -n 's/^     \(sudo sh .*\)/\1/p')" = 'sudo sh install.sh --version=v1.1.0 --image=image.tar'
+no_docker
+mkdir -p /etc/docker
 printf '{\n  "features": {\n    "containerd-snapshotter": true\n  }\n}\n' >/etc/docker/daemon.json
 if from_file SAVED; then ok 'with the setting, Docker and then Rootwell are installed from the file'; else wrong 'with the setting, the install from a file failed'; cat /tmp/out; fi
 check 'the release runs' running

@@ -64,8 +64,10 @@ say() { printf '%s==>%s %s\n' "${strong}" "${plain}" "$1"; }
 # terminal that has it, unless NO_COLOR asks for none: green is what a person
 # runs or opens, bold what they compare. rootwelld marks the recovery code and the
 # setup link the same way, and is told where there is to be no colour.
+# Sudo drops NO_COLOR, but its own environment, this script's parent, keeps it.
+of_parent() { tr '\0' '\n' 2>/dev/null <"/proc/${PPID}/environ" | sed -n "s/^$1=//p"; }
 strong='' run='' exact='' plain='' unmarked='-e NO_COLOR=1'
-if test -t 1 && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+if test -t 1 && [ -z "${NO_COLOR:-}" ] && [ -z "$(of_parent NO_COLOR)" ] && [ "${TERM:-dumb}" != dumb ]; then
   strong=$(printf '\033[1;36m') run=$(printf '\033[32m') exact=$(printf '\033[1m') plain=$(printf '\033[0m') unmarked=''
 fi
 heading() {
@@ -307,7 +309,17 @@ fi
 test -f "${from}" || refuse 'run it in the folder that holds the checked docker-compose.yml'
 [ -z "${image}" ] || test -f "${image}" || refuse "${image} is not a file"
 work=$(mktemp -d /var/tmp/rootwell-install.XXXXXXXXXX) || refuse 'no private folder could be made in /var/tmp'
-trap 'rm -rf -- "${work}"' EXIT
+# A change to SSH that is not done yet: file, once its file is being written, and
+# reload, once SSH may have read it. However this run ends, half of it does not
+# stay: SSH would read an unchecked file at its next start.
+undo=''
+undo_ssh() {
+  [ -n "${undo}" ] || return 0
+  rm -f -- "${rule}.new" "${rule}"
+  [ "${undo}" = file ] || systemctl reload-or-restart "${service}" >/dev/null 2>&1 || true
+  undo=''
+}
+trap 'undo_ssh; rm -rf -- "${work}"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -563,6 +575,14 @@ finish() {
     ssh_says='' ;;
   esac
   step 'ON YOUR OWN COMPUTER' 'connect'
+  if passed_on; then
+    cat <<END
+This server knows itself by ${address}, an address that nobody reaches from
+outside. In the lines of this step and the next, put the one you connect to in its
+place.
+
+END
+  fi
   cat <<END
 Open a terminal there and run this line. Keep its window open while you use
 Rootwell:
@@ -585,10 +605,10 @@ END
 One line ends the warning, once on each computer. Run it in a second terminal
 window.
 
-On Windows, in PowerShell. Answer Yes to what Windows asks, in a window that can
-open behind the others:
+On Windows, in PowerShell. Windows then asks, in a window that can open behind the
+others: answer Yes if it names Rootwell local authority.
 
-     ${run}${connect}${login} cat ${etc}/rootwell-ca.pem | Out-File -Encoding ascii \$env:TEMP\\rootwell-ca.pem; Import-Certificate \$env:TEMP\\rootwell-ca.pem -CertStoreLocation Cert:\\CurrentUser\\Root${plain}
+     ${run}& { \$f = "\$env:TEMP\\rootwell-ca-\$(Get-Random).pem"; ${connect}${login} cat ${etc}/rootwell-ca.pem | Out-File -Encoding ascii \$f; Import-Certificate \$f -CertStoreLocation Cert:\\CurrentUser\\Root }${plain}
 
 On macOS, in Terminal. It asks for your password:
 
@@ -623,11 +643,11 @@ END
   { start >/dev/null 2>&1 && started; } || stopped "Rootwell did not start again; see: cd ${etc} && sudo docker compose logs rootwell"
 }
 # The SSH connection this script runs in, as client, its port, server, its
-# port: sudo drops SSH_CONNECTION, but sudo's own environment, this script's
-# parent, keeps it. Addresses and ports only; nothing when there is none.
+# port: sudo drops it, as it does NO_COLOR. Addresses and ports only; nothing
+# when there is none.
 connection() {
   # shellcheck disable=SC2046,SC2086 # client, its port, server, its port: split on purpose
-  set -- ${SSH_CONNECTION:-} $(tr '\0' '\n' 2>/dev/null <"/proc/${PPID}/environ" | sed -n 's/^SSH_CONNECTION=//p')
+  set -- ${SSH_CONNECTION:-} $(of_parent SSH_CONNECTION)
   [ $# -ge 4 ] || return 0
   case "$1 $2 $3 $4" in *[!0-9A-Fa-f.:\ ]*) return 0 ;; esac
   printf '%s %s %s %s\n' "$1" "$2" "$3" "$4"
@@ -639,6 +659,23 @@ reached() {
   set -- $(connection)
   if [ $# -ge 4 ]; then printf '%s\n' "$3"; return; fi
   ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+}
+# An address of a private network, which nobody reaches from outside it.
+private() {
+  case "$1" in
+    10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 169.254.* | 127.* | ::1) ;;
+    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) ;;
+    [Ff][CcDd][0-9A-Fa-f][0-9A-Fa-f]:* | [Ff][Ee][89AaBb][0-9A-Fa-f]:*) ;;
+    *) return 1 ;;
+  esac
+}
+# True where the person came from outside to an address like that: something in
+# between, as many cloud servers have it, gave this server the connection, and
+# the address the person knows is one this server does not.
+passed_on() {
+  # shellcheck disable=SC2046 # four fields, split on purpose
+  set -- $(connection)
+  [ $# -ge 4 ] && private "$3" && ! private "$1"
 }
 # The port their SSH session reached this server at, as an option of ssh, where
 # it is not the one ssh takes by itself (ADR 0126).
@@ -820,20 +857,16 @@ END
 # reads it, open connections stay open, and where anything of it fails, the
 # file goes again and SSH is as it was: $why says what failed.
 open_ssh() {
-  service=$(ssh_service) why='the file could not be written'
+  service=$(ssh_service) why='the file could not be written' undo=file
   # shellcheck disable=SC2059 # the lines are a format, as the person's printf takes them
-  if ! { printf "${lines}" >"${rule}.new" && mv -f -- "${rule}.new" "${rule}"; } 2>/dev/null; then
-    rm -f -- "${rule}.new"
-    return 1
+  if { printf "${lines}" >"${rule}.new" && mv -f -- "${rule}.new" "${rule}"; } 2>/dev/null && why=$(sshd -t 2>&1); then
+    why="the service ${service} did not take it" undo=reload
+    if systemctl reload "${service}" >/dev/null 2>&1 && sleep 1 && systemctl is-active -q "${service}"; then
+      undo=''
+      return 0
+    fi
   fi
-  if why=$(sshd -t 2>&1); then
-    why="the service ${service} did not take it"
-    if systemctl reload "${service}" >/dev/null 2>&1 && sleep 1 && systemctl is-active -q "${service}"; then return 0; fi
-    rm -f -- "${rule}"
-    systemctl reload-or-restart "${service}" >/dev/null 2>&1 || true
-    return 1
-  fi
-  rm -f -- "${rule}"
+  undo_ssh
   return 1
 }
 # Where SSH does not let the person through to Rootwell's port, and one file
@@ -859,7 +892,8 @@ END
 
 It opens Rootwell's port to that account, and nothing else. How people sign in
 and what other accounts may do stay as they are. SSH checks the file before it
-reads it, and connections that are open stay open.
+reads it, and connections that are open stay open. It reads all its settings
+then: a change that somebody made to them and never loaded takes effect too.
 END
   [ -z "${here}" ] || printf 'It holds only for connections like this one, %s.\n' "${here}"
   printf '\nType yes to allow it, or no to see the lines and run them yourself: '
@@ -1178,11 +1212,20 @@ say 'Making the vault. Its recovery code comes now: write it down, then type SAV
 line="sudo sh install.sh --version=${version}"
 case "${image}" in '') ;; *[!A-Za-z0-9._/-]*) line="${line} --image=FILE" ;; *) line="${line} --image=${image}" ;; esac
 # shellcheck disable=SC2086 # nothing, or an option and its value
-compose run --rm ${unmarked} maintenance init /data /key/instance.key --no-setup-code \
-  || stopped "the vault was not made, and a recovery code shown above opens nothing: cross it out if you wrote it down. To start over, with a new code, run this line alone, in this folder:
+if ! compose run --rm ${unmarked} maintenance init /data /key/instance.key --no-setup-code; then
+  # What fails once both files are there comes after the vault was made: the code
+  # is the one of this key, and it is not shown again.
+  if test -f "${data}/rootwell.db" && test -f "${keydir}/instance.key"; then
+    stopped "the vault and its key are there, but making them did not end as it should. Keep the recovery code shown above: it is the one of this key. To go on, run this line alone, in this folder:
 
      ${line}
 "
+  fi
+  stopped "the vault was not made, and a recovery code shown above opens nothing: cross it out if you wrote it down. To start over, with a new code, run this line alone, in this folder:
+
+     ${line}
+"
+fi
 
 say "Starting Rootwell ${version}"
 { start && started; } || stopped "Rootwell did not start; see: cd ${etc} && sudo docker compose logs rootwell"

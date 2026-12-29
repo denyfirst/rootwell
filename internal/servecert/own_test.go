@@ -78,8 +78,14 @@ func TestOnlyACertificateBrowsersTakeFromAWebsiteIsShown(t *testing.T) {
 			}
 		}
 	}
+	small, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for what, c := range map[string]*x509.Certificate{
-		"nothing": nil, "Ed25519": issue(edwards, nil), "P-521": issue(p521, nil),
+		"RSA of 1,024 bits":     issue(small, nil),
+		"one signed with SHA-1": issue(strong, func(c *x509.Certificate) { c.SignatureAlgorithm = x509.SHA1WithRSA }),
+		"nothing":               nil, "Ed25519": issue(edwards, nil), "P-521": issue(p521, nil),
 		"an authority": issue(p256, func(c *x509.Certificate) { c.IsCA, c.BasicConstraintsValid = true, true }),
 		"a client's":   issue(p256, func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth} }),
 		"an unknown purpose": issue(p256, func(c *x509.Certificate) {

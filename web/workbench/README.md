@@ -8,18 +8,19 @@ the `rootwell` command.
 
 ## The pages
 
-The menu has eight pages. `/` leads to Certificates.
+The menu has nine pages. `/` leads to Certificates.
 
 | Page | Route | Files | What it does |
 |---|---|---|---|
 | Certificates | `/certificates` | `certificates.html`, `certificates.js`, and `certificate-pfx.js` with `certificate-pfx-worker.js` from `cmd/rootwelld/auth` | Lists the saved certificates with the days each has left, where it is used and whether its key is kept; above them, what needs attention (ended or ending certificates, alerts off or failing, watched websites with a problem), each with its step, read once from `/api/alerts` and `/api/watch`; opens one in a side sheet; adds certificates, bundles, keys and PFX files; renews one, lists the requests waiting for their certificate, and shows what was replaced |
 | Website check | `/website-check` | `website-check.html`, `website-check.js` in `cmd/rootwelld/auth` | Asks this server to read what an HTTPS website or internal server sends, explains the chain, and watches chosen sites every six hours through `/api/watch`; under the field, the watched sites and the names in kept certificates to check with a press, and four tiles on what a check shows until the first one |
+| Watched sites | `/watched` | `watched.html`, `watched.js` in `cmd/rootwelld/auth` | Lists the watched sites with what the last look found, adds one by name and stops watching one |
 | Inspect | `/inspect` | `inspect.html`, `inspect.js` | Shows who a certificate is for, who issued it, how long it lasts, whether its chain is complete, and whether a private key belongs to it; four tiles under the drop zone say so until a file is open |
 | Convert | `/convert` | `convert.html`, `convert.js` | Turns a certificate, key or PFX into the format a server needs; four tiles under the drop zone name the common formats until a file is open |
 | Request | `/request` | `request.html`, `request.js`, `request-keep.js` | Makes a CSR: a new key is made and kept by Rootwell, an existing one stays in the browser |
 | Alerts | `/alerts` | `alerts.html`, `alerts.js`, and `fresh.js` | Saves where alerts go, Telegram and e-mail, sends a test, and lists what was sent |
 | Account | `/account` | `account.html`, `auth.js`, `qr.js` and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Changes the password, moves to a new phone, makes new recovery codes, adds and removes passkeys, and says how to get back in from the server; beside the cards, How you sign in sums up the password, the phone code, the passkeys and the recovery codes left, and asks for new codes when two or fewer are left |
-| Installation | `/installation` | `installation.html`, `auth.js` (its installation mode) and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Shows the names Rootwell answers to on port 4180, its certificate authority's fingerprint with a link to `/rootwell-ca.pem`, when the server certificate ends and how many certificates are saved; downloads a backup; says what `restore`, `key-rotate` and `key-export` do on the server |
+| Installation | `/installation` | `installation.html`, `auth.js` (its installation mode) and `passkey.js` in `cmd/rootwelld/auth`, and `fresh.js` | Shows the names Rootwell answers to on port 4180, its certificate authority's fingerprint with a link to `/rootwell-ca.pem`, when the server certificate ends and how many certificates are saved; chooses a certificate of the operator's own for one name (ADR 0128); downloads a backup; says what `restore`, `key-rotate` and `key-export` do on the server |
 
 Every change on Certificates names the list's change count the page last
 read, and the server refuses an out-of-date one. After a save, the page takes

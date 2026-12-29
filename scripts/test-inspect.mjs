@@ -149,10 +149,20 @@ const checkKey = async (key, password = "") => {
 };
 const shown = () => $("inspect-result").hidden === false && $("key-card").hidden === false;
 
+// A file that notices when it is read.
+const watchedFile = (content, name) => {
+  const file = new File([content], name);
+  file.wasRead = false;
+  for (const way of ["arrayBuffer", "slice", "stream", "text"]) {
+    const real = file[way].bind(file);
+    file[way] = (...args) => { file.wasRead = true; return real(...args); };
+  }
+  return file;
+};
 // Opening the page fetches no engine: choosing a file does, and says so if it
 // takes long; one that did not come is asked for again.
 const gettingReady = "Getting ready to read files. On a slow connection this takes a few seconds…";
-const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again.";
+const notReady = "This page could not get ready. Check your connection, and that you are still signed in, then try again. If that does not help, reload this page.";
 assert.equal(engineCalls.count, 0, "opening the page asks for no engine");
 $("inspect-file").listeners.click();
 assert.equal(engineCalls.count, 1, "the engine comes while the person chooses a file");
@@ -190,6 +200,40 @@ assert.equal(engineCalls.count, 1, "the engine comes while the person chooses a 
   await settle();
   assert.equal($("inspect-chip-name").textContent, "shop.test.crt");
   assert.equal($("inspect-error").hidden, true, "a failure that was left says nothing");
+  again();
+  // One that does not come while the person still chooses is no error yet.
+  const early = slowEngine();
+  $("inspect-file").listeners.click();
+  early.fail();
+  await settle();
+  early.over();
+  assert.equal($("inspect-error").hidden, true);
+  // Hiding or leaving the page ends a wait: nothing is read, shown or kept.
+  for (const leave of [() => { document.hidden = true; docListeners.visibilitychange(); document.hidden = false; }, () => win.listeners.pagehide()]) {
+    const slow = slowEngine();
+    const chosen = watchedFile(bytesOf("combined"), "all.pem");
+    await drop(chosen);
+    const late = waits.at(-1);
+    late();
+    assert.equal($("inspect-wait").text(), gettingReady);
+    assert.equal(chosen.wasRead, false, "a file is not read before the engine is there");
+    leave();
+    late();
+    assert.equal($("inspect-wait").text(), "");
+    slow.arrive();
+    await settle();
+    slow.over();
+    assert.equal(chosen.wasRead, false, "nor once the page was left");
+    assert.equal($("inspect-result").hidden, true);
+    assert.equal($("inspect-chip-name").textContent, "shop.test.crt", "the files before it");
+    assert.equal($("inspect-error").textContent, "This page was left before the files were open, so none was kept. Choose them again.");
+    assert.equal($("inspect-error").hidden, false);
+  }
+  // Left with nothing on its way, the page says nothing.
+  await drop(file("shop.test.crt", "leaf"));
+  win.listeners.pagehide();
+  assert.equal($("inspect-error").hidden, true);
+  assert.equal(shown(), true);
   again();
 }
 
@@ -275,7 +319,7 @@ document.hidden = false;
 assert.equal($("key-password").value, "", "hiding the page forgets a typed password");
 {
   const before = matches.length;
-  assert.match((await checkKey(file("shop.test.key", "key"))).text(), /Choose the private key file first\./);
+  assert.equal((await checkKey(file("shop.test.key", "key"))).text(), "This page forgot the certificate when it was left. Open the certificate again, then check the key.");
   assert.equal(matches.length, before);
 }
 
@@ -294,7 +338,24 @@ assert.equal(cards()[0].find("h2")[0].textContent, "shop.test");
 
 // Leaving the page forgets the certificate too.
 win.listeners.pagehide();
-assert.match((await checkKey(file("shop.test.key", "key"))).text(), /Choose the private key file first\./);
+assert.match((await checkKey(file("shop.test.key", "key"))).text(), /^This page forgot the certificate/);
+// Left while a key is being checked, the button is ready for the next one.
+await drop(file("shop.test.crt", "leaf"));
+{
+  const run = win.rootwellCSRWorker.run;
+  let end;
+  win.rootwellCSRWorker.run = () => new Promise((resolve, reject) => { end = () => reject(new Error("stopped")); });
+  $("key-file").files = [file("shop.test.key", "key")];
+  const checking = $("key-check").listeners.click();
+  await settle();
+  assert.equal($("key-check").disabled, true);
+  win.listeners.pagehide();
+  end();
+  await checking;
+  win.rootwellCSRWorker.run = run;
+  assert.equal($("key-check").disabled, false);
+  assert.equal($("key-status").text(), "");
+}
 
 // A certificate request shows what it asks for, read in the request worker.
 {
