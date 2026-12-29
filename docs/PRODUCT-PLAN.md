@@ -118,8 +118,9 @@ it were deleted from the code too, ahead of Phase 3c (section 7).
 2. **Watched websites:** "Watch this site" in Website check. Rootwell checks
    it every six hours, and writes when it serves another certificate or has a
    problem. Done on 27 November 2026 (ADR 0093).
-3. **Real renewal** with Let's Encrypt and Cloudflare DNS, nobody signed in
-   (Phase 3c, after the first release).
+3. **Real renewal** with Let's Encrypt, nobody signed in, with a DNS token that
+   opens one small zone and nothing else (Phase 3c, after the first release;
+   ADR 0135).
 4. **Finishing a request:** the key of a CSR stays in Rootwell, sealed. When
    the CA sends the certificate, Rootwell pairs them and keeps both, and a
    renewal takes the old certificate's place. Done on 27 November 2026
@@ -223,7 +224,8 @@ These follow Keybash:
   - Let's Encrypt production and staging, as fixed profiles;
   - later, any ACME CA with external account binding.
 - **Challenges:**
-  - DNS-01 through Cloudflare first, with a token scoped to the zone;
+  - DNS-01 through deSEC, with a token that writes nothing but the proofs
+    (ADR 0135);
   - manual DNS for a one-off;
   - HTTP-01 later.
 - **When:** in the CA's renewal window (ARI) when it offers one, otherwise at
@@ -251,7 +253,7 @@ These follow Keybash:
 | 3b+ — Certificate lifecycle | Renewal by hand, with the new key kept in Rootwell and the new certificate taking the old one's place (ADR 0091); alerts by e-mail and Telegram; watched websites; downloads for the server | A renewal made from a sheet finishes with its key and replaces the old certificate; a test alert arrives; a watched site that changes certificate raises one |
 | 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; one block of install lines that checks the release and runs its `install.sh`, the Mohur way; upgrade, going back and removal documented | Install on a clean host from a release build is verified (done 30 November 2026) |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
-| 3c — Renewals, after the first release | Production and staging, an unattended scheduler, Cloudflare DNS-01, a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
+| 3c — Renewals, after the first release | Production and staging, an unattended scheduler, DNS-01 through deSEC (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
 | 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
 
 **Phase 3a, where it stands** (ADR 0088):
@@ -408,7 +410,7 @@ passed on 29 December (ADR 0133).
 
 The first release, `v0.1.0`, was published on 29 December 2026.
 
-**Next:** renewals (Phase 3c).
+**Next:** renewals (Phase 3c), as ADR 0135 plans them.
 
 **Later:**
 - roles and invites;

@@ -1,0 +1,221 @@
+# ADR 0135: Certificates that renew themselves
+
+## Status
+
+Proposed on 30 December 2026. This is the plan of Phase 3c; no code of it is written. It
+takes Cloudflare out of that phase and puts deSEC in its place. It would amend
+[ADR 0066](0066-retry-and-cloudflare-protocol-foundations.md),
+[ADR 0081](0081-fixed-acme-environments-and-production-receipt-trust.md) and
+[ADR 0092](0092-alerts-by-email-and-telegram.md).
+
+## Context
+
+A person renews every certificate in Rootwell by hand (ADR 0091). That still works with
+certificates that last a year. It will not for long: Let's Encrypt goes from 90 days to 64 on
+10 February 2027 and to 45 on 16 February 2028, and no public authority may give more than
+100 days from 15 March 2027 and 47 from 15 March 2029.
+
+To get one, somebody has to prove that the name is theirs. Rootwell listens on no public
+address, so an authority cannot ask it anything. What is left is a record in the DNS, and so
+Rootwell needs the right to write one. That right is the dangerous part of this phase:
+
+- **A token of most providers opens the whole domain.** Cloudflare's documents name no limit
+  below a zone. Whoever took such a token could lead the website and the mail elsewhere, which
+  is worse than anything a certificate allows.
+- **deSEC can limit a token to one record,** by zone, name and type, and to the addresses it
+  works from. It costs nothing. Borte chose it for the same reason and has used it with
+  Let's Encrypt on real servers.
+- **A way without any token is coming, and is not here.** With `dns-persist-01` one record is
+  written once, by hand. On 11 December 2026 Let's Encrypt said that the work on it is paused,
+  and named no date.
+
+The protocol code kept since November speaks only to Let's Encrypt's staging service and to
+Cloudflare. Nothing in the service calls it.
+
+## Decision
+
+### What a person does
+
+1. **Once: Let's Encrypt.** On a new page, Renewals, the person opens Let's Encrypt's
+   agreement and agrees. Rootwell makes an account there, with a key of its own and no e-mail
+   address.
+2. **Once: the DNS.** The person gives a deSEC token. The page prints the lines that make a
+   narrow one, ready to paste on their own computer, with nothing left to fill in.
+3. **Once for each name: one record.** Where the domain is not at deSEC, the page gives one
+   `CNAME` to add there. It never changes again, whoever runs that DNS.
+4. **On the certificate: "Renew by itself".** Rootwell proves the names at once, and says that
+   it works or what is missing. Nobody finds out two months later.
+
+A new certificate can be had the same way, from its names alone.
+
+### The token opens one small zone and nothing else
+
+`_acme-challenge.shop.example.com` leads to `shop.example.com.<zone>`, where the zone holds
+nothing but such proofs: a free name under `dedyn.io`, or a small zone of the person's own.
+One token is enough for every name, and the real domains stay out of its reach. A name whose
+own domain is at deSEC can do without the `CNAME`, with a token for that one record.
+
+Rootwell refuses a token that
+
+- can manage other tokens, or
+- may write anything by default, or
+- may write anything but `TXT`, or
+- may write a whole zone that holds something else than proofs.
+
+It says which, and how to make the right one. The token is sealed in the vault, goes only to
+deSEC, and is never shown again. The page says how to tie it to the server's address.
+
+### One renewal
+
+1. **When.** Let's Encrypt says when it wants a certificate renewed (RFC 9773), and Rootwell
+   takes a random moment in that time. Without an answer it is two thirds of the certificate's
+   life. No number of days stands in the code.
+2. **A new key each time,** made in Rootwell, of the kind the old one had where Let's Encrypt
+   takes it, otherwise ECDSA P-256. It is sealed in the vault before anything is asked for it.
+3. **The proof.** Rootwell writes the `TXT` record and waits until every name server of the zone
+   shows it, and five minutes more: deSEC has copies in many places, and Borte's first real
+   order failed without that wait. Where port 53 is closed to the outside, it waits ten minutes.
+4. **The certificate** is taken only when its key is the one just made, its names are exactly
+   those asked for, its dates are sound, and its chain leads to a public root Rootwell already
+   carries (ADR 0118). Until then the old one stays as it is.
+5. **It takes the old one's place** as a renewal by hand does (ADR 0091), and the record goes.
+
+Every step is written into the vault before it is taken. After a crash Rootwell goes on with
+the same order: it does not begin a second one, and it removes a record it left behind. One
+order runs at a time.
+
+### A renewed certificate is not an installed one
+
+This phase ends in the vault. Putting the certificate on the server is Phase 3d, and until then
+a person does it. So the most dangerous mistake here would be silence: Rootwell renews, says
+that all is well, and the website ends with the old certificate. Today an alert forgets a
+certificate the moment a newer one takes its place.
+
+- **The old one's reminders go on** until the new one is in use: at the renewal, and 14 and
+  7 days before the old one ends, and on that day. They say what to do and until when.
+- **Rootwell sees it by itself** where it can: once every watched website that served the old
+  one serves the new one. Elsewhere the person presses "It is installed".
+- **The certificate Rootwell itself is opened with** (ADR 0128) needs nobody. It is the first
+  that renews from end to end.
+
+### When it does not work
+
+- **It tries again** after an hour, then two, up to once a day, and does not hurry after a
+  restart. "Try now" works fifteen minutes after the last try.
+- **What only a person can mend is told at once:** the token was refused, the `CNAME` is
+  missing, a `CAA` record forbids it, the agreement changed. Rootwell never agrees to a new one.
+- **What passes by itself is told after a day.**
+- **The 30-day alert is not sent** for a certificate that renews itself, or it would go out
+  before every single renewal. Those at 14 and 7 days and at the end stay.
+
+The words are Rootwell's own. What Let's Encrypt or deSEC wrote is not shown.
+
+### What needs a fresh code
+
+Agreeing, the token, turning renewal on or off, getting a new certificate, a new account key,
+saying that one is installed, since that ends its reminders, and going on after a restore
+(C111). A session somebody took is not enough for any of them.
+
+### After a restore
+
+Nothing goes out until a person says "Go on with renewals". A backup may be opened for a trial,
+or beside a server that still runs, and two Rootwells would work at the same names. Renewals and
+alerts say that they wait, and the ordinary reminders at 30, 14 and 7 days count meanwhile.
+
+### What goes
+
+The Cloudflare code, the staging-only limits in the protocol code, the two pinned roots of
+Let's Encrypt, and the architecture tests that name files deleted in November. The authority is
+one of two fixed ones, production for people and staging for the tests. No page, file or
+variable can name another.
+
+An ended certificate that Rootwell renewed itself is deleted with its key 30 days after its end.
+With 45 days there would be twelve more keys a year for each name. One that a person added stays.
+
+## What somebody gains who takes
+
+| What | With it | Without |
+|---|---|---|
+| a signed-in session | sees names and dates | cannot change renewals: that needs a fresh code |
+| the deSEC token | may write proofs, so could get certificates for those names | reaches no website, no mail, no other record |
+| a backup, without the recovery code | nothing: the token, the account key and the keys are sealed | |
+| a backup and the recovery code, or the server | the token, the account and every key kept here | |
+
+Against the token alone one more line helps, which the page offers: a `CAA` record that names
+Rootwell's account. With it Let's Encrypt gives nothing to any other account, and where it is
+the only such record, no other authority gives anything. After a stolen server or backup the guide
+says, in this order: delete the token at deSEC, give Rootwell a new account key, renew every
+certificate.
+
+**Every name in a public certificate is public,** in logs that anybody can read. The page says
+so before the first one, since names of inner servers tell something. A wildcard tells less.
+
+## What it does not do
+
+- Put a certificate on a server. That is Phase 3d, and comes next.
+- Other authorities, names that are not in the public DNS, IP addresses, client certificates.
+- More than 25 names in one certificate, or go through a proxy.
+- Revoke a certificate.
+- Tell Let's Encrypt which certificate is replaced (`replaces`, RFC 9773): Go's library cannot
+  send it. A renewal with the same names is free of the limits that matter without it. Five
+  certificates a week for the same names remain, and Rootwell stops at three.
+
+## Alternatives rejected
+
+- **Cloudflare first, as planned.** Its code is here, but the token would open whole domains, and
+  a page can warn and not protect. Whoever has a domain there adds the one `CNAME`, and never
+  gives Rootwell that token.
+- **A plug-in for each provider.** Each one is code that holds a key to somebody's domain. One
+  narrow way serves them all.
+- **Wait for `dns-persist-01`.** Nobody knows when. How a name is proven is kept apart from the
+  rest, so it can become the simplest way later.
+- **Try it with the staging service first.** Staging has other accounts, so a domain whose `CAA`
+  record names the real one would refuse the trial. Rootwell proves the names at the real service
+  instead and stops before the certificate. That uses up none of the week's certificates and
+  writes nothing into the public logs.
+- **A server on port 80.** Rootwell would have to be open to the internet.
+- **Certbot or lego inside.** Many more modules and providers, for a small part of them.
+- **A process of its own for all this,** as Borte has. The token and the keys lie in one vault that
+  `rootwelld` has open, so a second process would keep little from it.
+- **Release it only together with Phase 3d.** Rootwell's own certificate and the reminders are of
+  use at once, and two smaller steps are easier to check than one large one.
+
+## The work
+
+Five pull requests, each finished by itself. No page shows anything before the third.
+
+1. **The connectors.** Let's Encrypt over two fixed addresses, and deSEC, taken from Borte, where
+   real servers have tried it. Cloudflare and the old fences go. Tried against Pebble, Let's
+   Encrypt's own test authority, and a stand-in for deSEC.
+2. **The engine.** The records in the vault, the steps, the waits, and going on after a crash,
+   stopped on purpose between every two steps.
+3. **The pages.** Renewals, the switch on a certificate, the proof at once, a certificate from
+   names alone.
+4. **The reminders,** the watched websites, and Rootwell's own certificate.
+5. **The way back.** Restore, a stolen backup, the guide and the threat model. Then a real domain,
+   a real renewal with nobody signed in, a dry run, and `v0.2.0`.
+
+It is done when a certificate for a real name renews with nobody signed in, when the same works
+after the server was switched off in the middle, and when a person who was not told anything
+sets it up from the page alone.
+
+## Tried, and still to be tried
+
+- Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a
+  `CNAME` that leads to a name without records yet, which is what the first look at a name
+  finds. So Rootwell gets a small reader for that one question, as Borte has.
+- Still open: how long deSEC takes today with 25 names in one order. It takes 300 changes a day for a zone.
+
+## Sources
+
+Read on 30 December 2026: Let's Encrypt on
+[64-day certificates](https://letsencrypt.org/2026/10/07/64-day-certs.html),
+[profiles](https://letsencrypt.org/docs/profiles/),
+[limits](https://letsencrypt.org/docs/rate-limits/),
+[chains](https://letsencrypt.org/certificates/),
+[CAA](https://letsencrypt.org/docs/caa/) and
+[the state of `dns-persist-01`](https://community.letsencrypt.org/t/is-there-a-current-timeline-for-dns-persist-01-in-production/254629);
+[RFC 9773](https://www.rfc-editor.org/rfc/rfc9773.html); deSEC on
+[tokens](https://desec.readthedocs.io/en/latest/auth/tokens.html) and
+[limits](https://desec.readthedocs.io/en/latest/rate-limits.html); Cloudflare on
+[token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
