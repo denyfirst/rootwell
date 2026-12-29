@@ -37,18 +37,18 @@ Cloudflare test, or an independent audit.
 
 [`STATUS.md`](STATUS.md) records each one. In short:
 
-- **Fourteen dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
-  `v0.1.0-rc14`, which are not releases. Each time the workflow built the
+- **Fifteen dry runs of the release procedure**, on the tags `v0.1.0-rc1` to
+  `v0.1.0-rc15`, which are not releases. Each time the workflow built the
   files and pushed the image, which read back anonymously from `ghcr.io` by
   its digest; the maintainer's rebuild on Windows made the same files, and
   only then was `SHA256SUMS` signed. The draft was deleted; the tag stays.
   `v0.1.0-rc6` was the first under the release checks the review of
   16 December added, `v0.1.0-rc7` the first with the signing script and the
   installer as that review left them, `v0.1.0-rc8` the first with the signing
-  and build scripts as ADR 0122 left them, and `v0.1.0-rc9` and `v0.1.0-rc10` the
-  first with the signing script as ADR 0124 and ADR 0125 left it. No release
-  script has changed since; `v0.1.0-rc11` to `v0.1.0-rc14` were made for the
-  owner's test on a rented server.
+  and build scripts as ADR 0122 left them, and `v0.1.0-rc9`, `v0.1.0-rc10` and
+  `v0.1.0-rc15` the first with the signing script as ADR 0124, ADR 0125 and ADR
+  0133 left it. No release script has changed since; `v0.1.0-rc11` to
+  `v0.1.0-rc14` were made for the owner's test on a rented server.
 - **Install, upgrade, going back and removal**, on a new Ubuntu machine on
   30 November 2026, from release builds signed with a throwaway key: the
   upgrade kept everything, going back restored the copy it made, Rootwell

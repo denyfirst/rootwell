@@ -402,7 +402,9 @@ run with what came of it, on `v0.1.0-rc10`, passed the same day (ADR 0125).
 
 The owner then used Rootwell on a rented server, as a new user would, from
 `v0.1.0-rc10` to `v0.1.0-rc14`. What was hard there is changed (ADR 0126, 0127 and
-0129 to 0131). The test ended on 28 December.
+0129 to 0131). The test ended on 28 December. Four AI readers then read all of it (ADR
+0132), and the dry run with the last change of the signing script, on `v0.1.0-rc15`,
+passed on 29 December (ADR 0133).
 
 **Next:** the first release, `v0.1.0`, then renewals (Phase 3c).
 

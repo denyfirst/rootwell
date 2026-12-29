@@ -442,7 +442,12 @@ Renewal through ACME and delivery to servers come after the first release.
     time the same 15 files in all three builds, the signature good for Rootwell
     alone, and the image read back anonymously. Each one's signed files then went
     over the one before on a real Docker, by the guide's own lines, back again,
-    over it once more, and were removed. The drafts were deleted; the tags stay.
+    over it once more, and were removed. The drafts were deleted; the tags stay;
+  - one on 29 December on `v0.1.0-rc15`, because `release.ps1` had changed (ADR
+    0133): the same 15 files in all three builds, the signature good for Rootwell
+    alone, and the image read back anonymously. Its files went over those of
+    `v0.1.0-rc14` on a real Docker, back, and over them once more. The draft was
+    deleted; the tag stays.
 - **Install from a release** ([`install.md`](install.md)): one block of
   lines checks the signed list, `install.sh` and the compose file, then
   root runs `install.sh`. It installs Docker from the system's packages if
