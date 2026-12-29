@@ -27,6 +27,8 @@
   let readController = null;
   // A key that came in the same file as the certificates.
   let fileKey = null;
+  // Files were chosen and are not on the page yet.
+  let opening = false;
 
   const messages = {
     "empty-input": "The file is empty.",
@@ -43,10 +45,22 @@
     fileKey = null;
     keyController?.abort();
     keyController = null;
+    keyCheck.disabled = false;
     readController?.abort();
     readController = null;
     keyStatus.replaceChildren();
     keyPassword.value = "";
+  }
+
+  // Leaving the page or hiding it: it forgets the certificate and any key, and
+  // files it was still waiting to read are not read (ADR 0129).
+  function leave() {
+    const waited = opening;
+    generation++;
+    opening = false;
+    wait.replaceChildren();
+    forget();
+    if (waited) fail("This page was left before the files were open, so none was kept. Choose them again.");
   }
 
   function fail(text) {
@@ -232,6 +246,15 @@
 
   async function open(files) {
     const ticket = ++generation;
+    opening = true;
+    try {
+      await openFiles(files, ticket);
+    } finally {
+      if (ticket === generation) opening = false;
+    }
+  }
+
+  async function openFiles(files, ticket) {
     forget();
     error.hidden = true;
     wait.replaceChildren();
@@ -334,8 +357,9 @@
 
   async function checkKey() {
     const file = keyFile.files && keyFile.files[0];
-    if ((!file && !fileKey) || !certificateBytes) {
-      keyStatus.replaceChildren(ui.el("span", "error-text", "Choose the private key file first."));
+    if (!certificateBytes || (!file && !fileKey)) {
+      keyStatus.replaceChildren(ui.el("span", "error-text", certificateBytes ? "Choose the private key file first." :
+        "This page forgot the certificate when it was left. Open the certificate again, then check the key."));
       return;
     }
     keyController?.abort();
@@ -377,6 +401,7 @@
   ui.dropZone(zone, input, open);
   again.addEventListener("click", () => {
     generation++;
+    opening = false;
     forget();
     result.replaceChildren();
     result.hidden = true;
@@ -387,7 +412,6 @@
     input.click();
   });
   keyCheck.addEventListener("click", checkKey);
-  // Leaving the page or hiding it forgets the certificate and any key.
-  document.addEventListener("visibilitychange", () => { if (document.hidden) forget(); });
-  globalThis.addEventListener("pagehide", forget);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
+  globalThis.addEventListener("pagehide", leave);
 })();

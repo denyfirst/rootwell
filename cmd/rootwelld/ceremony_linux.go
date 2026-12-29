@@ -102,12 +102,22 @@ func printSetupCode(args []string, out io.Writer) error {
 		return openRefused(err, "the vault did not open with this key, or rootwelld is still running; stop it first")
 	}
 	defer v.Close()
-	code, until, err := accountstore.New(v, time.Now).NewSetupCode(name)
+	accounts := accountstore.New(v, time.Now)
+	code, until, err := accounts.NewSetupCode(name)
 	switch {
-	case errors.Is(err, accountstore.ErrRefused) && name == "":
-		return errors.New("an account exists already; to replace how it signs in, add its name: rootwelld setup-code <data-dir> <key-file> <name>")
 	case errors.Is(err, accountstore.ErrRefused):
-		return errors.New("there is no account with that name")
+		// Whoever has the vault and its key may know the name, and a person who
+		// forgot it finds it nowhere else (ADR 0132).
+		names, err := accounts.Names()
+		switch {
+		case err != nil:
+			return errors.New("the setup code could not be saved")
+		case len(names) == 0:
+			return errors.New("there is no account yet: leave the name out to make the first one")
+		case name == "":
+			return fmt.Errorf("an account exists already, with the name %s; to replace how it signs in, add that name: rootwelld setup-code <data-dir> <key-file> %s", names[0], names[0])
+		}
+		return fmt.Errorf("there is no account with that name; this Rootwell's account has the name %s", names[0])
 	case err != nil:
 		return errors.New("the setup code could not be saved")
 	}
@@ -168,13 +178,15 @@ func setServingNames(args []string, out io.Writer) error {
 	defer v.Close()
 	s, err := servingstore.SetNames(v, args[3:], time.Now())
 	switch {
+	case errors.Is(err, servingstore.ErrOwnThere):
+		return errors.New("one of those names has a certificate of your own already: leave it out, or start Rootwell and choose Stop using it on the Installation page first")
 	case errors.Is(err, servingstore.ErrRefused):
 		return errors.New("one of those is not a name Rootwell can serve: give IP addresses, or DNS names with a dot such as rootwell.lan; no wildcards, at most 16 in all")
 	case err != nil:
 		return errors.New("the new certificate authority could not be saved")
 	}
 	names := append([]string{"localhost", "127.0.0.1", "::1"}, s.Added...)
-	_, err = fmt.Fprintf(out, "Rootwell's new certificate authority covers %s. Its SHA-256 fingerprint:\n\n  %s\n\nBrowsers that trusted the old one must trust this one instead: once rootwelld runs again, download /rootwell-ca.pem and compare the fingerprint. To answer on a LAN address, start rootwelld with --listen <address>.\n",
+	_, err = fmt.Fprintf(out, "Rootwell's new certificate authority covers %s. Its SHA-256 fingerprint:\n\n  %s\n\nBrowsers that trusted the old one must trust this one instead: once rootwelld runs again, download /rootwell-ca.pem and compare the fingerprint. On a server set up by install.sh, the file /etc/rootwell/rootwell-ca.pem still holds the old one: docs/install.md, \"Reach Rootwell from another machine\", has the line that writes it anew. To answer on a LAN address, start rootwelld with --listen <address>.\n",
 		strings.Join(names, ", "), s.Fingerprint())
 	return err
 }

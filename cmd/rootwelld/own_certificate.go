@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/certinspect"
@@ -31,13 +32,15 @@ type ownServing struct {
 	chosen      string           // the certificate the person chose
 	fingerprint string           // the one shown: that one, or the one that took its place
 	certificate *tls.Certificate // nil when there is none to show
+	alone       bool             // it was saved without its issuers' certificates
+	newer       string           // why the newest that took its place is not shown, or ""
 }
 
 // certificateFor is the operator's certificate for a client that asks for its
-// name, or nil for Rootwell's own.
+// name, or nil for Rootwell's own, which every name it covers keeps.
 func (g *gate) certificateFor(hello *tls.ClientHelloInfo) *tls.Certificate {
 	own := g.own.Load()
-	if own == nil || !strings.EqualFold(hello.ServerName, own.name) {
+	if own == nil || g.hosts[own.host] || !strings.EqualFold(hello.ServerName, own.name) {
 		return nil
 	}
 	return own.certificate
@@ -77,10 +80,10 @@ func (g *gate) refreshOwn() (bool, error) {
 	if err != nil {
 		return false, err // what is shown stays
 	}
-	if next.fingerprint != "" && next.fingerprint != choice.Fingerprint {
-		if err := servingstore.SaveOwn(g.vault, servingstore.Own{Name: choice.Name, Fingerprint: next.fingerprint}); err != nil {
-			return false, err
-		}
+	// A choice that cannot be written down now, with a full disk say, is shown all
+	// the same: the next look finds the same one, and tries again.
+	if next.fingerprint != "" && next.fingerprint != choice.Fingerprint &&
+		servingstore.SaveOwn(g.vault, servingstore.Own{Name: choice.Name, Fingerprint: next.fingerprint}) == nil {
 		next.chosen = next.fingerprint
 	}
 	g.own.Store(next)
@@ -89,39 +92,84 @@ func (g *gate) refreshOwn() (bool, error) {
 
 // openOwn finds the certificate to show for a choice and opens its key. A
 // chosen one that has ended is still shown: the browser then says what is
-// wrong. One that is gone, or has no key, leaves none.
+// wrong. One that is gone, or has no key, leaves none. Where the newest that
+// fits cannot be opened, the one before it is shown.
 func (g *gate) openOwn(choice servingstore.Own) (*ownServing, error) {
-	own := &ownServing{name: choice.Name, host: choice.Name + ":" + servePort, chosen: choice.Fingerprint}
+again:
 	for range 5 {
 		records, generation, err := g.certificates.List()
 		if err != nil {
 			return nil, err
 		}
-		best := ""
-		for at, steps := choice.Fingerprint, 0; at != "" && steps <= len(records); steps++ {
-			i := slices.IndexFunc(records, func(r publicinventory.Record) bool { return r.Fingerprint == at })
-			if i < 0 {
-				break
+		own := &ownServing{name: choice.Name, host: choice.Name + ":" + servePort, chosen: choice.Fingerprint}
+		fit, newer := ownLine(records, choice, g.now())
+		own.newer = newer
+		for _, r := range slices.Backward(fit) {
+			own.certificate, err = g.ownPair(generation, r.Fingerprint)
+			if err == nil {
+				own.fingerprint, own.alone = r.Fingerprint, len(r.IssuerDER) == 0
+				return own, nil
 			}
-			if err := checkOwn(records[i], choice.Name, g.now()); err == nil || (at == choice.Fingerprint && errors.Is(err, servecert.ErrOwnDates)) {
-				best = at
+			if errors.Is(err, certstore.ErrStale) || errors.Is(err, certstore.ErrNotFound) {
+				continue again // changed between the two reads
 			}
-			at = records[i].ReplacedBy
-		}
-		if best == "" {
-			return own, nil
-		}
-		pair, err := g.ownPair(generation, best)
-		if errors.Is(err, certstore.ErrStale) || errors.Is(err, certstore.ErrNotFound) {
-			continue // changed between the two reads
+			own.newer = "unreadable"
 		}
 		if err != nil {
 			return nil, err
 		}
-		own.fingerprint, own.certificate = best, pair
 		return own, nil
 	}
 	return nil, certstore.ErrStale
+}
+
+// ownLine follows the chosen certificate to those that took its place, one after
+// the other, and returns the ones that can be shown, the newest last. newer says
+// why the newest of all is not among them. One that came without its issuers'
+// certificates does not follow one that has them while that one is valid:
+// browsers that opened Rootwell until then would refuse it (ADR 0132).
+func ownLine(records []publicinventory.Record, choice servingstore.Own, now time.Time) (fit []publicinventory.Record, newer string) {
+	whole := false
+	for at, steps := choice.Fingerprint, 0; at != "" && steps <= len(records); steps++ {
+		i := slices.IndexFunc(records, func(r publicinventory.Record) bool { return r.Fingerprint == at })
+		if i < 0 {
+			break
+		}
+		r, first := records[i], at == choice.Fingerprint
+		at = r.ReplacedBy
+		why := whyNotOwn(r, choice.Name, now)
+		switch {
+		case why == "" && whole && len(r.IssuerDER) == 0:
+			newer = "issuers"
+		case why == "" || (first && why == "dates"):
+			fit, newer, whole = append(fit, r), "", why == "" && len(r.IssuerDER) > 0
+		case !first:
+			newer = why
+		}
+	}
+	return fit, newer
+}
+
+// whyNotOwn is one word for the page on why a kept certificate cannot be shown
+// at name now, or "".
+func whyNotOwn(r publicinventory.Record, name string, now time.Time) string {
+	switch err := checkOwn(r, name, now); {
+	case err == nil:
+		return ""
+	case !r.HasPrivateKey || r.KeyStatus != "matched":
+		return "key"
+	case errors.Is(err, servecert.ErrOwnNotCovered):
+		return "name"
+	case errors.Is(err, servecert.ErrOwnDates):
+		return "dates"
+	}
+	return "kind"
+}
+
+// showsOwn says whether the certificate is the one Rootwell shows.
+func (g *gate) showsOwn(fingerprint string) bool {
+	own := g.own.Load()
+	return own != nil && fingerprint != "" && own.fingerprint == fingerprint
 }
 
 // ownPair opens a kept certificate with its key for the server, and its
@@ -159,8 +207,49 @@ func (g *gate) renewOwn(messages io.Writer) {
 		fmt.Fprintln(messages, "the certificate for a name of your own could not be read; Rootwell tries again in six hours")
 		return
 	}
-	if own := g.own.Load(); changed && own != nil && own.certificate != nil {
-		fmt.Fprintf(messages, "Browsers get your own certificate at %s, until %s.\n", own.name, own.certificate.Leaf.NotAfter.UTC().Format("2006-01-02"))
+	own := g.own.Load()
+	if !changed || own == nil {
+		return
+	}
+	if own.certificate == nil {
+		fmt.Fprintf(messages, "Your own certificate for %s is not kept here any more, or has no key. Choose another on the Installation page, at https://%s.\n", own.name, localHost)
+		return
+	}
+	until := own.certificate.Leaf.NotAfter
+	if !g.now().Before(until) {
+		fmt.Fprintf(messages, "Your own certificate for %s ended on %s. Choose another on the Installation page, at https://%s.\n", own.name, until.UTC().Format("2006-01-02"), localHost)
+		return
+	}
+	fmt.Fprintf(messages, "Browsers get your own certificate at %s, until %s.\n", own.name, until.UTC().Format("2006-01-02"))
+}
+
+// begin makes the gate ready before the server listens: it opens the operator's
+// certificate and says which addresses, besides loopback, to listen on.
+func (g *gate) begin(listen []string, serving servingstore.Serving, said, trouble io.Writer) ([]string, error) {
+	g.renewOwn(said)
+	extra, idle, err := listenAddresses(listen, serving, g.own.Load() != nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, address := range idle {
+		fmt.Fprintln(trouble, "Rootwell does not listen on "+address+": none of its names leads there. Choose a certificate of your own on the Installation page, or add the address with rootwelld serving-names; then start Rootwell again.")
+	}
+	g.listening = extra
+	return extra, nil
+}
+
+// renewServing is the look at both certificates every six hours. Rootwell's own
+// lasts 90 days and is replaced a month early.
+func (g *gate) renewServing(current *atomic.Pointer[tls.Certificate], said, trouble io.Writer) {
+	g.renewOwn(said)
+	next, changed, err := servingstore.Renew(g.vault, g.now())
+	if err != nil {
+		fmt.Fprintln(trouble, "the serving certificate could not be renewed; Rootwell tries again in six hours")
+		return
+	}
+	if changed {
+		current.Store(next.Certificate)
+		fmt.Fprintln(said, "Renewed the serving certificate until "+next.Certificate.Leaf.NotAfter.UTC().Format("2006-01-02")+".")
 	}
 }
 
@@ -184,6 +273,11 @@ type ownOutput struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Issuer      string `json:"issuer,omitempty"`
 	NotAfter    string `json:"not_after,omitempty"`
+	// Alone says that it was saved without its issuers' certificates.
+	Alone bool `json:"alone,omitempty"`
+	// Newer says why the certificate that took its place in Certificates is not
+	// shown: "key", "name", "kind", "dates", "issuers" or "unreadable".
+	Newer string `json:"newer,omitempty"`
 }
 
 type ownChoice struct {
@@ -203,7 +297,7 @@ func (g *gate) ownOutput() *ownOutput {
 	if own == nil {
 		return nil
 	}
-	out := &ownOutput{Name: own.name, State: "gone"}
+	out := &ownOutput{Name: own.name, State: "gone", Alone: own.alone, Newer: own.newer}
 	if own.certificate != nil {
 		leaf := own.certificate.Leaf
 		out.State, out.Fingerprint, out.Issuer, out.NotAfter = "used", own.fingerprint, issuerName(leaf), leaf.NotAfter.UTC().Format(time.RFC3339)
@@ -261,6 +355,12 @@ func (g *gate) ownCertificateEndpoint(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		w.Header().Set("X-Rootwell-Refusal", "own-name")
 		http.Error(w, "a DNS name of at least two labels is needed", http.StatusBadRequest)
+		return
+	}
+	// Its own certificate stays at every name that serving-names gave it: browsers
+	// know Rootwell by that one there, whatever becomes of the chosen one.
+	if g.hosts[name+":"+servePort] {
+		refusal(w, "own-covered", "Rootwell opens at that name with its own certificate already.")
 		return
 	}
 	g.ownMu.Lock()

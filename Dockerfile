@@ -5,6 +5,9 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd ./cmd
 COPY internal ./internal
+# The licences each program carries (ADR 0133).
+COPY licences.go LICENSE ./
+COPY docs/third-party ./docs/third-party
 COPY web/workbench ./web/workbench
 RUN mkdir -p /out && \
     CGO_ENABLED=0 go build -trimpath -o /out/rootwelld ./cmd/rootwelld && \

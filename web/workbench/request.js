@@ -236,13 +236,11 @@
 
   const keyName = (summary) => summary.curve ? summary.algorithm + " " + summary.curve : summary.algorithm === "RSA" ? "RSA " + summary.bits : summary.algorithm;
 
-  async function submit(event) {
-    event.preventDefault();
-    if (busy) return;
-    if (nameInput.value.trim()) { addNames(nameInput.value); nameInput.value = ""; }
-    if (!list.length) return say("bad", "Add the name the certificate is for.");
+  // What the form asks for now, or null once it has said what is missing.
+  function asked() {
+    if (!list.length) return say("bad", "Add the name the certificate is for."), null;
     const country = details.country.value.trim().toUpperCase();
-    if (country && !/^[A-Z]{2}$/.test(country)) return say("bad", "Enter the country as two letters, such as DE or US.");
+    if (country && !/^[A-Z]{2}$/.test(country)) return say("bad", "Enter the country as two letters, such as DE or US."), null;
     const params = {
       dns_names: list.filter((n) => !isAddress(n)),
       ip_addresses: list.filter(isAddress),
@@ -253,9 +251,19 @@
     };
     const kind = keyKind();
     const file = ownFile.files && ownFile.files[0];
-    if (kind === "own" && !file) return say("bad", "Choose your key file.");
-    if (JSON.stringify(params).length > 16384) return say("bad", "The details are too long.");
-    if (kind === "own" && encoder.encode(ownPassword.value).byteLength > 256) return say("bad", "That password is too long.");
+    if (kind === "own" && !file) return say("bad", "Choose your key file."), null;
+    if (JSON.stringify(params).length > 16384) return say("bad", "The details are too long."), null;
+    if (kind === "own" && encoder.encode(ownPassword.value).byteLength > 256) return say("bad", "That password is too long."), null;
+    return { params, kind, file };
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    if (nameInput.value.trim()) { addNames(nameInput.value); nameInput.value = ""; }
+    const first = asked();
+    if (!first) return;
+    const { kind } = first;
     const ticket = ++generation;
     controller?.abort();
     const signal = (controller = new AbortController()).signal;
@@ -263,20 +271,26 @@
     create.disabled = true;
     forgetMade();
     say("busy", kind === "rsa-2048" ? "Making an RSA key takes a few seconds…" : "Making the request…");
-    if (kind !== "own") return keepOnServer(ticket, kind, params);
+    if (kind !== "own") return keepOnServer(ticket, kind, first.params);
     let password = none();
     let input = none();
     let answer = null;
     try {
-      const option = JSON.stringify({ algorithm: "", params: { ...params, common_name: "", organizational_unit: "" }, format: "pem" });
       const engine = await ui.engine(() => { if (ticket === generation) say("busy", ui.gettingReady); }).catch(() => null);
       if (ticket !== generation) return;
       if (!engine) { say("bad", ui.notReady); return; }
+      // The form stays open while the engine comes, and what counts is what it
+      // shows then: another key file, other names, or a key that Rootwell makes,
+      // for which nothing is made before the person asks again (ADR 0132). The
+      // password leaves its field only now: had the engine not come, it would
+      // have to be typed again.
+      const now = asked();
+      if (!now) return;
+      if (now.kind !== "own") { say(); return; }
+      const { params, file } = now;
+      const option = JSON.stringify({ algorithm: "", params: { ...params, common_name: "", organizational_unit: "" }, format: "pem" });
       say("busy", "Making the request…");
-      // Taken now, not before: had the engine not come, it would have to be
-      // typed again.
       password = encoder.encode(ownPassword.value);
-      if (password.byteLength > 256) { say("bad", "That password is too long."); return; }
       ownPassword.value = "";
       if (!file.size || file.size > keyLimit) throw new Error("size");
       input = new Uint8Array(await file.slice(0, keyLimit + 1).arrayBuffer());

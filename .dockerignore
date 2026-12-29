@@ -12,6 +12,10 @@
 # The shared typeface, the file Porch and Keybash pin (OFL-1.1).
 !cmd/rootwelld/auth/schibsted-grotesk.woff2
 !internal/**/*.go
+# The licences the programs carry, and what puts them in (ADR 0133).
+!licences.go
+!LICENSE
+!docs/third-party/*-LICENSE.txt
 # The pinned common-password list the sign-in code embeds (SecLists, MIT).
 !internal/account/password-blocklist.txt
 !web/workbench/certificates.html

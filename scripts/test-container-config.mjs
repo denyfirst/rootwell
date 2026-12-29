@@ -233,6 +233,7 @@ const reviewedSourceIncludes = new Set([
   '!cmd/rootwelld/auth/*.html', '!cmd/rootwelld/auth/*.css', '!cmd/rootwelld/auth/*.js',
   '!cmd/rootwelld/auth/schibsted-grotesk.woff2', '!internal/**/*.go',
   '!internal/account/password-blocklist.txt', '!deploy/ca-certificates.crt',
+  '!licences.go', '!LICENSE', '!docs/third-party/*-LICENSE.txt',
   ...['certificates.html', 'certificates.js', 'inspect.html', 'inspect.js', 'convert.html', 'convert.js',
     'request.html', 'request.js', 'request-keep.js', 'alerts.html', 'alerts.js', 'ui.js', 'rootwell.css', 'theme.js', 'session.js', 'fresh.js', 'favicon.svg',
     'wasm-loader.js', 'private-worker-client.js', 'private-key-worker.js', 'pfx-worker-client.js', 'pfx-worker.js',
@@ -242,7 +243,7 @@ for (const rule of dockerIgnore.filter((line) => line.startsWith('!'))) {
   assert.ok(reviewedSourceIncludes.has(rule) || expectedPublicPEM.has(rule),
     'An unreviewed/broad build-context inclusion is not permitted.');
   // A re-included directory brings every file under it (audit RW-05).
-  assert.ok(!rule.endsWith('/') && !rule.endsWith('**') && /\.[A-Za-z0-9]+$|^!go\.(mod|sum)$/.test(rule),
+  assert.ok(!rule.endsWith('/') && !rule.endsWith('**') && /\.[A-Za-z0-9]+$|^!go\.(mod|sum)$|^!LICENSE$/.test(rule),
     `A build-context exception must name files, not a directory: ${rule}`);
 }
 // Every page file the gate requires and serves must reach the image.

@@ -129,6 +129,9 @@ func TestASetupCodeMakesTheFirstAccountOnce(t *testing.T) {
 	if _, _, err := s.NewSetupCode("bob"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a setup code for an unknown account: %v", err)
 	}
+	if names, err := s.Names(); err != nil || len(names) != 1 || names[0] != "ada" {
+		t.Fatalf("the names: %v %v", names, err)
+	}
 }
 
 func TestASetupCodeStopsWorkingAfterADay(t *testing.T) {

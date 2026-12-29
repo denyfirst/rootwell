@@ -15,12 +15,14 @@ const wasm = fs.readFileSync(wasmPath);
 // fetch is answered by the next of answers.
 function page(answers, prepare = "") {
   const fetches = [];
-  const window = vm.createContext({ crypto, performance, TextEncoder, TextDecoder, setTimeout, clearTimeout, queueMicrotask, AbortSignal,
+  const limits = [];
+  const window = vm.createContext({ crypto, performance, TextEncoder, TextDecoder, setTimeout, clearTimeout, queueMicrotask,
+    AbortSignal: { timeout: (ms) => { limits.push(ms); return AbortSignal.timeout(ms); } },
     fetch: async (url, options) => { fetches.push({ url, options }); return answers.shift()(); } });
   vm.runInContext(prepare, window);
   vm.runInContext(runtime, window, { filename: runtimePath });
   vm.runInContext(source, window, { filename: "wasm-loader.js" });
-  return { window, fetches };
+  return { window, fetches, limits };
 }
 const answer = (status) => () => new Response(wasm, { status, headers: { "Content-Type": "application/wasm" } });
 const whole = answer(200);
@@ -29,7 +31,7 @@ const refused = answer(403);
 const unavailable = { message: "Rootwell local engine unavailable" };
 
 {
-  const { window, fetches } = page([whole]);
+  const { window, fetches, limits } = page([whole]);
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(fetches.length, 0, "a page that opens fetches no engine");
   assert.equal(window.rootwellWasmReady, undefined);
@@ -45,6 +47,9 @@ const unavailable = { message: "Rootwell local engine unavailable" };
   assert.equal(url, "rootwell.wasm");
   assert.deepEqual([options.cache, options.credentials, options.redirect], ["no-cache", "same-origin", "error"]);
   assert.ok(options.signal instanceof AbortSignal, "a line that hangs ends");
+  // Not before the server gives up: a slow line needs its minutes (ADR 0127).
+  const [, minutes] = /downloadTime\s*=\s*(\d+) \* time\.Minute/.exec(fs.readFileSync(new URL("../cmd/rootwelld/static.go", import.meta.url), "utf8"));
+  assert.deepEqual(limits, [Number(minutes) * 60 * 1000]);
   assert.ok(Object.isFrozen(first));
   assert.equal(Object.prototype.toString.call(first.module), "[object WebAssembly.Module]");
   assert.equal(first.maxBytes, 16 * 1024 * 1024);

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/denyfirst/rootwell"
 	"github.com/denyfirst/rootwell/internal/version"
 	"golang.org/x/term"
 )
@@ -24,6 +25,7 @@ const helpText = `usage: rootwell <command>
 commands:
   help             show this help
   version          show the build version
+  licences         show the licences of Rootwell and of what it is built from
   inspect <file>   inspect one X.509 certificate
   inspect --json <file>
                    emit versioned JSON metadata
@@ -96,6 +98,11 @@ func runWithSecretReader(args []string, stdout, stderr io.Writer, readSecret fun
 			return writeDiagnostic(stderr, "invalid arguments\n", ExitUsage)
 		}
 		return writeRequested(stdout, stderr, "rootwell "+version.Value()+"\n")
+	case "licences", "--licences":
+		if len(args) != 1 {
+			return writeDiagnostic(stderr, "invalid arguments\n", ExitUsage)
+		}
+		return writeRequested(stdout, stderr, rootwell.Licences(version.Value()))
 	case "inspect":
 		switch {
 		case len(args) == 2 && args[1] != "--json":

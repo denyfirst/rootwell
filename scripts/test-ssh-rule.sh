@@ -83,8 +83,9 @@ patient=''
 if /usr/sbin/sshd -T | grep -q '^persourcepenalties '; then patient=-oPerSourcePenalties=no; fi
 /usr/sbin/sshd ${patient} -o ListenAddress=127.0.0.1 -p 4180 -o PidFile=/run/rootwell-port.pid
 
-# install.sh's own functions, as it defines them.
-eval "$(awk '/^(connection|person|unanswered|ssh_service|takes_files|blocks|go_by|forwarding|open_ssh)\(\) \{$/ { p = 1 } p { print } p && /^}$/ { p = 0 }' /scripts/install.sh)"
+# install.sh's own functions, as it defines them: every one, so that none that
+# these call is left out.
+eval "$(awk '/^[a-z_]+\(\) \{/ { p = 1 } p { print } /^\}$/ || /^[a-z_]+\(\) \{.* \}$/ { p = 0 }' /scripts/install.sh)"
 
 failed=0
 ok() { echo "ok    $1"; }

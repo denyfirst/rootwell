@@ -90,6 +90,17 @@ rest does not protect against them. The running service holds the instance
 key, so a compromised live host reveals every key. This is not end-to-end
 encryption or multi-user RBAC.
 
+Computers that open Rootwell trust its own certificate authority (C112, C127,
+C128). Whoever has that authority's key, through root on the server or a copy of
+the vault with its instance key, can answer as `localhost` and as every name it
+covers on each of those computers, for ten years, and there is no revocation. It
+can answer as no other website. `key-rotate` does not change that;
+`serving-names`, and removing the old authority from the computers, does. A person
+who trusts the authorities of two servers gets no warning when one of them answers
+in the other's place, whatever browser profile is used. The authority's file on the
+server is public and root's; a person who trusts it over SSH trusts root there,
+as for everything else Rootwell does.
+
 ## Controls and refusal paths
 
 - Signed-in sessions only. The one account is made with a setup code printed
@@ -171,8 +182,9 @@ encryption or multi-user RBAC.
   `rootwelld key-rotate` moves the vault to a new instance key in one
   transaction, after its new recovery code is confirmed as saved; the vault
   then refuses the old key. `key-export` prints the key's recovery code
-  again. All three need an interactive terminal, and `key-rotate` and
-  `key-export` refuse while the service holds the vault (`RECOVERY.md`).
+  again. `key-rotate` and `key-export` need an interactive terminal, and so does
+  `restore` where it asks for the recovery code; the first two refuse while the
+  service holds the vault (`RECOVERY.md`).
 
 ## Requests kept with their key — ADR 0091
 

@@ -110,9 +110,9 @@ go run ./cmd/rootwelld serve "$HOME/rootwell-data" "$HOME/rootwell-key/instance.
    phone. A passkey added on the Account page can stand in for the code
    ([recovery](docs/RECOVERY.md#passkeys)).
 
-The menu has eight pages: **Certificates** (the home page), **Website
-check**, **Inspect**, **Convert**, **Request**, **Alerts**, **Account** and
-**Installation**. Inspect, Convert and Request work on files only inside the
+The menu has nine pages: **Certificates** (the home page), **Website
+check**, **Watched sites**, **Inspect**, **Convert**, **Request**, **Alerts**,
+**Account** and **Installation**. Inspect, Convert and Request work on files only inside the
 browser ([the pages](web/workbench/README.md)).
 
 The service speaks only HTTPS, with TLS 1.3, on port 4180 of this host's
@@ -144,7 +144,7 @@ checked as Porch's are: [releasing](docs/releasing.md) and
 
 ## Licence
 
-AGPL-3.0, as Porch and Keybash. See [`LICENSE`](LICENSE). The Schibsted
-Grotesk typeface the pages use is under the SIL Open Font License 1.1. The
-public roots in `deploy/ca-certificates.crt` are Mozilla's list from the CCADB,
-under the [Community Data License Agreement, Permissive, 2.0](docs/third-party/ccadb-LICENSE.txt).
+AGPL-3.0, as Porch and Keybash. See [`LICENSE`](LICENSE). What Rootwell is built
+from besides its own code, and the licence of each part, is in
+[docs/third-party](docs/third-party/README.md). Every program of a release carries
+all of these texts and prints them: `rootwell licences`.

@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/rootwell"
 	"github.com/denyfirst/rootwell/internal/accountstore"
 	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/loglimit"
@@ -35,7 +36,7 @@ import (
 
 const localHost = "localhost:4180"
 
-const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld authority <private-data-dir> <instance-key-file> | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version"
+const usage = "usage: rootwelld init <private-data-dir> <instance-key-file> [--no-setup-code] | rootwelld serve <private-data-dir> <instance-key-file> <workbench-assets-dir> [--listen <address>]... | rootwelld serving-names <private-data-dir> <instance-key-file> [name]... | rootwelld authority <private-data-dir> <instance-key-file> | rootwelld setup-code <private-data-dir> <instance-key-file> [account-name] | rootwelld key-restore <private-data-dir> <instance-key-file> | rootwelld key-export <private-data-dir> <instance-key-file> | rootwelld key-rotate <private-data-dir> <instance-key-file> | rootwelld restore <backup-file> <empty-private-data-dir> <instance-key-file> | rootwelld --version | rootwelld licences"
 
 var errLinuxOnly = errors.New("rootwelld keeps keys only on Linux; run it there, or in its container")
 
@@ -46,8 +47,8 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if line, ok := versionLine(args); ok {
-		fmt.Print(line)
+	if said, ok := aboutItself(args); ok {
+		fmt.Print(said)
 		return 0
 	}
 	if isOfflineCommand(args) {
@@ -80,13 +81,20 @@ func run(args []string) int {
 	return 2
 }
 
-// versionLine answers `rootwelld --version` and `rootwelld version` with the
+// aboutItself answers `rootwelld --version` and `rootwelld version` with the
 // release scripts/build.sh linked in, or "development" for any other build.
 // It is covered by the hash in SHA256SUMS, so a renamed file still says what
-// it is (docs/verify.md).
-func versionLine(args []string) (string, bool) {
-	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
+// it is (docs/verify.md). `rootwelld licences` gives the licences of Rootwell
+// and of what it is built from (ADR 0133).
+func aboutItself(args []string) (string, bool) {
+	if len(args) != 1 {
+		return "", false
+	}
+	switch args[0] {
+	case "--version", "version":
 		return "rootwelld " + version.Value() + "\n", true
+	case "--licences", "licences":
+		return rootwell.Licences(version.Value()), true
 	}
 	return "", false
 }
@@ -460,15 +468,10 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 		return err
 	}
 	defer gate.Close()
-	gate.renewOwn(os.Stdout)
-	extra, idle, err := listenAddresses(listen, serving, gate.own.Load() != nil)
+	extra, err := gate.begin(listen, serving, os.Stdout, os.Stderr)
 	if err != nil {
 		return err
 	}
-	for _, address := range idle {
-		fmt.Fprintln(os.Stderr, "Rootwell does not listen on "+address+": none of its names leads there. Choose a certificate of your own on the Installation page, or add the address with rootwelld serving-names; then start Rootwell again.")
-	}
-	gate.listening = extra
 	var current atomic.Pointer[tls.Certificate]
 	current.Store(serving.Certificate)
 	server := newServer(gate, &current, os.Stderr, time.Now)
@@ -498,18 +501,8 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 		fmt.Fprintln(os.Stdout, "No account yet: open the setup link that rootwelld init or rootwelld setup-code printed.")
 	}
 	go func() {
-		// The server certificate lasts 90 days and is replaced a month early.
 		for range time.Tick(6 * time.Hour) {
-			gate.renewOwn(os.Stdout)
-			next, changed, err := servingstore.Renew(v, time.Now())
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "the serving certificate could not be renewed; Rootwell tries again in six hours")
-				continue
-			}
-			if changed {
-				current.Store(next.Certificate)
-				fmt.Fprintln(os.Stdout, "Renewed the serving certificate until "+next.Certificate.Leaf.NotAfter.UTC().Format("2006-01-02")+".")
-			}
+			gate.renewServing(&current, os.Stdout, os.Stderr)
 		}
 	}()
 	go func() {
