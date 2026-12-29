@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/rootwell"
 	"github.com/denyfirst/rootwell/internal/limits"
 )
 
@@ -268,6 +269,10 @@ func TestProbeHelpAndVersionAreOffline(t *testing.T) {
 		if code := run([]string{input}, &stdout, &stderr); code != 0 || stderr.Len() != 0 || stdout.Len() == 0 {
 			t.Fatalf("%s: code=%d stdout=%q stderr=%q", input, code, stdout.String(), stderr.String())
 		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--licences"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 || stdout.String() != rootwell.Licences("development") {
+		t.Fatalf("--licences: code=%d stdout=%.80q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
 

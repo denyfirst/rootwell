@@ -407,8 +407,9 @@ Nobody can move or delete a `v*` tag, only an
 administrator can create a tag, of any name, and a published release cannot change
 (repository settings). The statement in `docs/releasing.md` that makes a release's
 tag does so only when everything that runs on `main` by itself is green on that
-commit: CI, and in the last day known vulnerabilities, the public roots and every fuzz
-target (ADR 0123). The tag goes on the commit that was asked about, and the statement
+commit: CI, CodeQL, and in the last day known vulnerabilities, the public roots and every
+fuzz target (ADR 0123). A run that was cancelled before any job began, and CodeQL switched
+off, are not green (ADR 0133). The tag goes on the commit that was asked about, and the statement
 that pushes it stops where it is on another, or where CI has not passed that commit on
 `main` itself (ADR 0124). The workflow that watches `main` fetches the branch by its
 full name, which no tag can take.

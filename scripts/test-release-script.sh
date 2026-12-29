@@ -15,14 +15,20 @@
 #     with that branch's name, and a tag the check refuses is where it ends;
 #   - a program put into the checkout while it runs is not run;
 #   - a draft is not signed when its record, its list or one of its files is
-#     not the tag's;
+#     not the tag's, or when it has no list or no record;
 #   - a draft that matches is rebuilt, compared and signed for Rootwell
 #     releases, and the signature verifies; one by a key the tag does not name
-#     is taken away;
+#     is taken away, and so is one for a tag that names no release key;
 #   - the lines of docs/releasing.md sign in a folder of the tag's own, from a
 #     folder that would be refused, and take the new one away again.
 #
 #   sh scripts/test-release-script.sh
+#
+# Six of its 25 stops have no case here (ADR 0133). Four are for what cannot be
+# brought about from outside: a machine without bash, a git that fails once, and
+# a list or a build script that changes while it runs. The other two stop what
+# another check stops as well: a git that cannot list the tag's files, and a
+# record without one of its fields.
 #
 # What needs a draft needs Windows, where a release is signed: release.ps1
 # reads git's bytes through cmd there. Elsewhere they are skipped, and say
@@ -119,16 +125,17 @@ list() { # writes the list of the draft in $1
 }
 list "${draft}"
 
-# Stands in for gh. A release download gives the draft, or nothing; with
-# GH_STUB=dirty it also adds a file to the checkout, and with GH_STUB=planted
-# a program called git, as anything running beside the script could.
+# Stands in for gh. A release download gives the draft, or nothing, and with
+# GH_STUB=dropped there is a release all the same; with GH_STUB=dirty it also
+# adds a file to the checkout, and with GH_STUB=planted a program called git, as
+# anything running beside the script could.
 cat >"${tmp}/gh-stub.sh" <<'EOF'
 case "$1 $2" in
 'release download') ;;
-'release view') exit 1 ;;
+'release view') [ "${GH_STUB}" = dropped ] && exit 0 || exit 1 ;;
 *) exit 2 ;;
 esac
-[ "${GH_STUB}" != none ] || exit 1
+case "${GH_STUB}" in none | dropped) exit 1 ;; esac
 dir=
 while [ "$#" -gt 0 ]; do
 	[ "$1" = --dir ] && dir=$2
@@ -182,6 +189,23 @@ signature="${repo}/dist/${tag}/SHA256SUMS.sig"
 sh "${tmp}/check" "${tag}" refs/remotes/origin/main >"${tmp}/out" 2>&1 || wrong "the default branch's copy did not pass the tag"
 ran_main || wrong "the default branch's copy left no mark"
 git fetch -q origin main
+
+key=nowhere
+run none
+if [ "${status}" = 0 ] || ! has 'No signing key at' || has 'Checking the tag'; then
+	wrong 'it went on without a key to sign with'
+else
+	echo 'ok    without a key to sign with, it stops before anything runs'
+fi
+key=release
+released=${tag} tag=v9.9.8
+run none
+if [ "${status}" = 0 ] || ! has 'Tag v9.9.8 does not exist locally' || has 'HEAD is'; then
+	wrong 'it went on without the tag, or did not say in its own words that it is missing'
+else
+	echo 'ok    without the tag, it says so and stops before anything runs'
+fi
+tag=${released}
 
 : >stray.go
 run none
@@ -384,6 +408,13 @@ else
 	echo "ok    the tag's own check runs, and nothing of the default branch's; folders of notes and of an editor git ignores may stay"
 fi
 
+run dropped
+if [ "${status}" = 0 ] || ! has "The release for ${tag} is there, but downloading it failed" || has 'No release found'; then
+	wrong 'it took a download that failed for a release that is not there'
+else
+	echo 'ok    a download that failed is not taken for a release that is not there'
+fi
+
 if [ "${windows}" = no ]; then
 	echo 'skip  the rebuild and the signature: release.ps1 reads git through cmd, which this machine lacks'
 else
@@ -430,6 +461,10 @@ else
 	unsigned 'a draft with a file the tag does not build' "rootwell_${tag}_linux_amd64 (not rebuilt here)"
 	printf 'one more\n' >"${tmp}/other/extra"
 	unsigned 'a draft with a file its list does not name' 'does not say exactly what the draft holds' 'Build record'
+	rm "${tmp}/other/SHA256SUMS"
+	unsigned 'a draft without a list' 'The draft has no SHA256SUMS' 'Checking the list'
+	rm "${tmp}/other/BUILD"
+	unsigned 'a draft without a record' 'The draft has no BUILD record' 'Checking the list'
 	sed '6p' "${draft}/BUILD" >"${tmp}/other/BUILD"
 	list "${tmp}/other"
 	unsigned 'a draft whose record names two build scripts' 'not the eight lines' 'Build record'
@@ -440,14 +475,51 @@ else
 	list "${tmp}/other"
 	unsigned 'a draft built by another script' "was not built by ${tag}'s own scripts/build.sh" 'Rebuilding locally'
 
+	# Tags that are wrong themselves, each with the draft a good one would have.
+	released=${tag}
+	candidate() { # $1 its number; what is wrong with it is changed in the checkout
+		tag="${released}-rc$1"
+		signature="${repo}/dist/${tag}/SHA256SUMS.sig"
+		git commit -q -a -m "${tag}"
+		git push -q --force origin HEAD:refs/heads/main
+		git -c user.signingkey="${tmp}/maintainer" tag -s -m "${tag}" "${tag}"
+		rm -rf "${tmp}/other"
+		git show "${released}:scripts/build.sh" >"${tmp}/good-build"
+		bash "${tmp}/good-build" "${tag}" "${tmp}/other"
+		sed "s/^tag .*/tag ${tag}/; s/^commit .*/commit $(git rev-parse HEAD)/; s/^buildscript .*/buildscript $(git show "${tag}:scripts/build.sh" | sha256sum | cut -c1-64)/" \
+			"${draft}/BUILD" >"${tmp}/other/BUILD"
+		list "${tmp}/other"
+	}
+	echo 'exit 1' >>scripts/build.sh
+	candidate 1
+	unsigned 'a draft of a tag that does not build here' 'The local rebuild failed' ' identical, '
+	git checkout -q --detach "${released}"
+	git rm -q .allowed_signers
+	candidate 2
+	unsigned 'a draft of a tag that names no release key' '.allowed_signers is missing from the tag' 'Signed.'
+	git push -q --force origin "${trusting}:refs/heads/main"
+	tag=${released}
+	signature="${repo}/dist/${tag}/SHA256SUMS.sig"
+	git checkout -q --detach "${tag}"
+	git tag -d "${tag}-rc1" "${tag}-rc2" >/dev/null
+
+	# What a person's own check would refuse is not left there to upload.
 	key=maintainer
 	run draft
-	key=release
 	if [ "${status}" = 0 ] || ! has '5 identical, 0 different' || ! has 'did not verify against .allowed_signers' ||
 		has 'Signed.' || [ -e "${signature}" ]; then
 		wrong 'a signature by a key the tag does not name was left, or called one'
 	else
 		echo 'ok    a signature by a key the tag does not name is taken away, and nothing is called signed'
+	fi
+	key=gitconfig # an empty file
+	run draft
+	key=release
+	if [ "${status}" = 0 ] || ! has '5 identical, 0 different' || ! has 'Signing failed.' ||
+		has 'Verifying the signature' || [ -e "${signature}" ]; then
+		wrong 'it went on where the key signed nothing'
+	else
+		echo 'ok    where the key signs nothing, it stops there and leaves nothing'
 	fi
 
 	run draft

@@ -127,7 +127,9 @@ runs use those same versions.
   encryption schemes.
 - Prefer mature standard-library functionality where it is sufficient.
 - A third-party dependency requires a written review of maintenance,
-  vulnerabilities, transitive dependencies, license, and parser limits.
+  vulnerabilities, transitive dependencies, license, and parser limits. Its
+  licence goes into `docs/third-party`, and with it into every program
+  (ADR 0133): `licences_test.go` fails until it is there.
 - Every version is pinned, and one that is behind is told once a week in an
   issue. Move it in a pull request that says what changed, or hold it in
   `scripts/pins-held.json` with the reason and the day to look again (ADR 0117).

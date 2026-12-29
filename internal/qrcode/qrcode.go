@@ -7,7 +7,10 @@
 //
 // It is Keybash's in-tree encoder, copied unchanged: it reproduces the
 // third-party encoder Keybash once used module for module, and its corpus test
-// below proves the copy draws exactly what Keybash draws.
+// below proves the copy draws exactly what Keybash draws. The steps that draw
+// the format and version information, place the codewords and compute their
+// error correction are those of Project Nayuki's QR Code generator, whose
+// licence is in docs/third-party.
 package qrcode
 
 import "errors"

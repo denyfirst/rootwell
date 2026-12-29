@@ -23,6 +23,8 @@ planted=(
   internal/websitechain/planted.key
   internal/websitechain/testdata-planted.json
   deploy/planted.crt
+  docs/planted.txt
+  docs/third-party/planted.key
   planted.env
 )
 for path in "${planted[@]}"; do
@@ -34,7 +36,8 @@ docker build --target context --output "type=local,dest=$work/context" "$work/so
 status=0
 while IFS= read -r file; do
   case "$file" in
-    go.mod | go.sum) ;;
+    go.mod | go.sum | licences.go | LICENSE) ;;
+    docs/third-party/*-LICENSE.txt) ;;
     cmd/*.go | internal/*.go) ;;
     cmd/rootwelld/auth/*.html | cmd/rootwelld/auth/*.css | cmd/rootwelld/auth/*.js) ;;
     cmd/rootwelld/auth/schibsted-grotesk.woff2) ;;
@@ -63,7 +66,7 @@ for path in "${planted[@]}"; do
     status=1
   fi
 done
-for required in go.mod cmd/rootwelld/main.go web/workbench/certificates.html web/workbench/rootwell.css web/workbench/csr-worker.js internal/acmecertificate/staging-roots.pem deploy/ca-certificates.crt; do
+for required in go.mod cmd/rootwelld/main.go web/workbench/certificates.html web/workbench/rootwell.css web/workbench/csr-worker.js internal/acmecertificate/staging-roots.pem deploy/ca-certificates.crt licences.go LICENSE docs/third-party/go-LICENSE.txt; do
   if [[ ! -f "$work/context/$required" ]]; then
     echo "required file is missing from the build context: $required" >&2
     status=1
