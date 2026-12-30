@@ -1,5 +1,8 @@
 # ADR 0050 — Opt-in staging directory reachability, not enrollment
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-08. Development boundary; independent release audit outstanding.
 Porch is excluded. Amended on 24 December 2026 by
 [ADR 0118](0118-the-public-roots-come-from-mozilla.md): the roots of both

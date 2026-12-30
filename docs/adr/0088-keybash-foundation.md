@@ -15,7 +15,7 @@ and the offline inventory commands were removed before their replacements
 landed, not as each one lands. Nothing has been released, there are no users,
 the page was hidden, and keeping them would have meant moving them to the
 vault only to delete them in Phase 3c. The ACME protocol packages stay for
-Phase 3c. Until 3b brings `key-export` and `key-rotate`, the recovery code
+Phase 3c (they were replaced on 30 December 2026, ADR 0135). Until 3b brings `key-export` and `key-rotate`, the recovery code
 `init` prints is used by `rootwelld key-restore <data-dir> <key-file>`, which
 rebuilds a lost key file, with the service stopped, once the code opens the
 vault in that data directory. The access-file commands stay until part 3; they
@@ -287,7 +287,8 @@ These follow Keybash:
   is retried once with a fresh nonce (RW-06).
 - **Reused code:** the protocol pieces of `acmestaging` (directory,
   registration, order, certificate, Cloudflare and ARI), each with one fixed
-  CA host per profile.
+  CA host per profile. Replaced on 30 December 2026 by
+  [ADR 0135](0135-certificates-that-renew-themselves.md), with one host.
 
 ### Delivery (Phase 3d)
 

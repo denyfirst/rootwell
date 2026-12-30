@@ -1,5 +1,8 @@
 # ADR 0059 — Bounded same-order staging certificate protocol connector
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-12. Issuance wave, internal network-component increment.
 
 Implement and exercise the maintained pinned x/crypto ACME client behind a

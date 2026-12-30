@@ -1,5 +1,8 @@
 # ADR 0081 — Fixed environments and independent production receipt trust
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-29. Foundation for the authorised production stage; production
 enrolment/custody/UI remains closed until the next integration gate is complete.
 

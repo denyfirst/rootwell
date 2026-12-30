@@ -223,8 +223,9 @@ Renewal through ACME and delivery to servers come next.
 - The staging-only ACME automation and its hidden Renewals page were removed
   on 23 November 2026: test accounts, DNS orders, issuance, manual renewal,
   the session renewal job and the production account key.
-- Real renewal comes back in Phase 3c, built on the ACME protocol packages
-  that stay.
+- Renewals that need nobody are being built (Phase 3c, ADR 0135). The parts that
+  speak to Let's Encrypt, to deSEC and to the DNS are here and tested; no program
+  uses them yet.
 
 **HTTPS (Linux only)**
 - `rootwelld` answers only over HTTPS, with TLS 1.3, on port 4180. Plain HTTP

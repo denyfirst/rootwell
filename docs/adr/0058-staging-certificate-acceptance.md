@@ -1,5 +1,8 @@
 # ADR 0058 — Offline acceptance gate for a staging-issued certificate
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-12. Issuance wave, receipt-validation increment only.
 
 Before enabling finalize or pair storage, add an independently testable offline

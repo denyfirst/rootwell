@@ -10,8 +10,8 @@ import { keep, title } from './pins-issue.mjs';
 // so that none leaves the weekly look without somebody saying so.
 const real = readPins(repository);
 assert.deepEqual(real.map((pin) => pin.name), ['Go', 'github.com/youmark/pkcs8', 'go.etcd.io/bbolt', 'golang.org/x/crypto',
-  'golang.org/x/term', 'software.sslmate.com/src/go-pkcs12', 'golang.org/x/sys', 'actionlint', 'gosec', 'govulncheck',
-  'staticcheck', 'Public roots']);
+  'golang.org/x/net', 'golang.org/x/term', 'software.sslmate.com/src/go-pkcs12', 'golang.org/x/sys', 'actionlint', 'gosec', 'govulncheck',
+  'pebble', 'pebble-challtestsrv', 'staticcheck', 'Public roots']);
 readHeld(repository, real, new Date().toISOString().slice(0, 10));
 
 // A small repository, and an upstream where everything is current.

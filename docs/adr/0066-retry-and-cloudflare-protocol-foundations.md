@@ -1,5 +1,8 @@
 # ADR 0066 — Retry policy and bounded Cloudflare TXT protocol foundations
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-14. Development component gate, not enabled automation.
 The user requested both retry rules and DNS automation and explicitly chose
 Cloudflare as the first provider. Porch remains excluded.
