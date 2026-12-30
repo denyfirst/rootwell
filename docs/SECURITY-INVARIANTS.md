@@ -8,6 +8,42 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C131 — A DNS key that can write more than proofs is not used (ADR 0135)
+
+Amazon Route 53, Azure DNS and a DNS server of one's own do not say what a key may do. Rootwell asks
+each for something that changes nothing, to take away what is not there, and refuses a key that may
+change `TXT` records or addresses at a name that is not for proofs, or addresses at the name of a
+proof. Only a plain refusal counts as one: whatever else comes back, the key is not used. It is asked
+when a key is given and each time it is used. In a zone whose own name is one for proofs, any key will
+do, for nothing else can stand there.
+
+Whatever the key, a value is written only at a name that begins with `_acme-challenge`, or in such a
+zone, and only when it has the form of a proof. Other values at that name stay, also those that
+somebody writes at the same moment: a set is put in another's place only while it is the one that was
+read.
+
+An answer to a DNS update says that something was done only with the key's own signature over it and
+over the question. Without one it can refuse, and nothing else.
+
+A new key for a place is taken only when it is for the same zone, so what was written with the old one
+can still be taken out.
+
+What it does not see is a right to one more name or type that a person gave on purpose. Amazon and
+Azure themselves have not been tried.
+
+Guarded by `TestAKeyIsHeldToProofs`, `TestWhatAKeyIsAskedFor`, `TestAZoneForProofsTakesAnyKey`,
+`TestOnlyProofsAreWritten`, `TestAZoneThatIsNotOneIsRefused`, `TestSignatureIsAmazons`,
+`TestRoute53KeyIsHeldToProofs`, `TestRoute53ChangesOnlyItsOwnValues`,
+`TestRoute53LosesNoValueOfAnother`, `TestRoute53LeavesSetsItCannotKeep`,
+`TestRoute53RefusalsAndFailures`, `TestAzureApplicationIsHeldToProofs`,
+`TestAzureChangesOnlyItsOwnValues`, `TestAzureLosesNoValueOfAnother`,
+`TestAzureRefusalsAndFailures`, `TestUpdateKeyIsHeldToProofs`,
+`TestUpdatesChangeOnlyTheirOwnValues`, `TestAnAnswerNobodySignedSaysNothing`,
+`TestUpdateRefusalsAndFailures`, `TestAPlaceIsOneOfThoseThereAre`,
+`TestANewKeyIsForTheSamePlace`, `FuzzRoute53Answer`, `FuzzAzureAnswer` and `FuzzUpdateAnswer`;
+and, where the servers are installed, by `TestRealServersHoldAKeyToProofs` and
+`TestBINDProvesANameFromEndToEnd`.
+
 ## C130 — A renewal goes on where it stopped, takes back what it wrote, and hides no failure (ADR 0135)
 
 **It goes on.** Each step is in the vault before it is taken. Stopped at any point, by a crash, a
@@ -54,17 +90,20 @@ Guarded by `TestACertificateRenewsWithNobodySignedIn`,
 
 ## C129 — The renewal connectors reach their own hosts, write only proofs, and take only the certificate asked for (ADR 0135)
 
-**Where they reach.** Let's Encrypt's address and deSEC's are part of the code. Each client
-sends its requests, over HTTPS and to a server the public roots vouch for, to that host
-alone: through no proxy, after no redirect, and to no address on another host that an answer
-names. A name server is asked only at an address of the internet. Only a test can point a
-connector elsewhere, and no program holds one yet: their engine (C130) runs in none.
+**Where they reach.** The addresses of Let's Encrypt, deSEC, Amazon Route 53 and Azure are part
+of the code. Each client sends its requests, over HTTPS and to a server the public roots vouch
+for, to its own hosts alone: through no proxy, after no redirect, and to no address on another
+host that an answer names. A name server is asked only at an address of the internet. A DNS
+server that takes updates is the one a person named, at port 53, on the internet or in the
+network Rootwell is in, and never on this machine or where a cloud keeps its secrets. Only a
+test can point a connector elsewhere, and no program holds one yet: their engine (C130) runs
+in none.
 
 **What may be written.** A deSEC token is refused, before anything is written with it, when it
 can manage tokens, may write by default, may write another type than `TXT` or in every zone,
 or may write in a zone that holds something else than proofs at names that are not for them.
 Only a value that has the form of a proof is written or removed, and only that value: what
-else stands at the same name stays.
+else stands at the same name stays. What holds the other keys to this is C131.
 
 **What is taken.** A certificate is returned only when its key is the one the request was made
 with, its names are exactly those asked for, counting the kinds Go passes over, it is for
@@ -80,6 +119,10 @@ An agreement is agreed to only when it is still the one a person was shown.
 Guarded by `TestConnectorsReachTheirOwnHostsAlone`, `TestWhatIsForTestsStaysInTests`,
 `TestWorkbenchHasNoNetworkOrProcessImports`, `TestEveryAddressIsOnTheAuthoritysOwnHost`,
 `TestRequestsGoToOneHostAloneAndAnswersEnd`, `TestTheClientOfTheRealAuthority`,
+`TestPlacesAreReachedDirectly`, `TestCallsReadWhatEndsAndFollowNothing`,
+`TestCallsWaitAsAskedAndNoLonger`, `TestUpdatesGoToServersOneMayReach`,
+`TestRoute53TakesOnlyWhatItCanSend`, `TestAzureTakesOnlyWhatItCanSend`,
+`TestAzureLetsTheApplicationIn`, `TestUpdatesTakeOnlyWhatTheyCanSend`,
 `TestDeSECClientTakesOnlyWhatItCanSend`, `TestRecordsOfAnotherNameAreNotTheAnswer`,
 `TestTheServersOfAZoneAreOnTheInternet`, `TestDeSECTokenMayWriteProofsAndNothingElse`,
 `TestDeSECZoneForProofsHoldsNothingElse`, `TestDeSECTokenThatIsNotOneIsRefused`,

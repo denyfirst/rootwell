@@ -253,7 +253,7 @@ These follow Keybash:
 | 3b+ — Certificate lifecycle | Renewal by hand, with the new key kept in Rootwell and the new certificate taking the old one's place (ADR 0091); alerts by e-mail and Telegram; watched websites; downloads for the server | A renewal made from a sheet finishes with its key and replaces the old certificate; a test alert arrives; a watched site that changes certificate raises one |
 | 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; one block of install lines that checks the release and runs its `install.sh`, the Mohur way; upgrade, going back and removal documented | Install on a clean host from a release build is verified (done 30 November 2026) |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
-| 3c — Renewals, after the first release | Let's Encrypt, an unattended scheduler, DNS-01 through deSEC (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
+| 3c — Renewals, after the first release | Let's Encrypt, an unattended scheduler, DNS-01 through deSEC, Amazon Route 53, Azure DNS or a DNS server of one's own (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
 | 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
 
 **Phase 3a, where it stands** (ADR 0088):

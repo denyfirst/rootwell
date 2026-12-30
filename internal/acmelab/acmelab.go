@@ -82,18 +82,47 @@ func (o *output) String() string {
 // write what policies say.
 func Start(t testing.TB, zones []string, policies []desectest.Policy) *Lab {
 	t.Helper()
+	l, start := begin(t)
+	dns, manage := freePort(t), freePort(t)
+	l.DNS = netip.MustParseAddrPort(at(dns))
+	l.manage = "http://" + at(manage)
+	start("pebble-challtestsrv", []string{
+		"-dnsserver", at(dns), "-management", at(manage), "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
+		"-defaultIPv4", "127.0.0.1", "-defaultIPv6", "",
+	})
+	l.pebbles(start)
+	l.DeSEC = desectest.Start(t, &desectest.DeSEC{Token: Token, ID: TokenID, Zones: zones, Policies: policies, Changed: l.mirror})
+	l.wait(func() error { return l.change("clear-txt", map[string]string{"host": "ready.test."}) })
+	return l
+}
+
+// StartAt runs Pebble alone until the test ends. It looks for proofs at dns, a DNS
+// server of the test's own.
+func StartAt(t testing.TB, dns netip.AddrPort) *Lab {
+	t.Helper()
+	l, start := begin(t)
+	l.DNS = dns
+	l.pebbles(start)
+	l.wait(func() error { return nil })
+	return l
+}
+
+type starter func(name string, args []string, env ...string)
+
+// begin returns a lab without anything in it, and what starts its programs.
+func begin(t testing.TB) (*Lab, starter) {
+	t.Helper()
 	bin := os.Getenv("ROOTWELL_PEBBLE")
 	if bin == "" {
 		t.Skip("ROOTWELL_PEBBLE is not set: the lab needs Pebble")
 	}
-	l := &Lab{t: t}
 	out := &output{}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the lab wrote:\n%s", out)
 		}
 	})
-	start := func(name string, args []string, env ...string) {
+	return &Lab{t: t}, func(name string, args []string, env ...string) {
 		path, err := exec.LookPath(filepath.Join(bin, name))
 		if err != nil {
 			t.Fatal(err)
@@ -105,15 +134,12 @@ func Start(t testing.TB, zones []string, policies []desectest.Policy) *Lab {
 		}
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	}
+}
 
-	dns, manage := freePort(t), freePort(t)
-	l.DNS = netip.MustParseAddrPort(at(dns))
-	l.manage = "http://" + at(manage)
-	start("pebble-challtestsrv", []string{
-		"-dnsserver", at(dns), "-management", at(manage), "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
-		"-defaultIPv4", "127.0.0.1", "-defaultIPv6", "",
-	})
-
+// pebbles starts Pebble, which asks l.DNS.
+func (l *Lab) pebbles(start starter) {
+	t := l.t
+	t.Helper()
 	dir := t.TempDir()
 	roots := serveCertificate(t, dir)
 	acme, pebble := freePort(t), freePort(t)
@@ -132,13 +158,10 @@ func Start(t testing.TB, zones []string, policies []desectest.Policy) *Lab {
 	}
 	// No sleeping before it looks, no answers refused at random, and proofs asked
 	// for anew.
-	start("pebble", []string{"-config", filepath.Join(dir, "pebble.json"), "-dnsserver", at(dns)},
+	start("pebble", []string{"-config", filepath.Join(dir, "pebble.json"), "-dnsserver", l.DNS.String()},
 		"PEBBLE_VA_NOSLEEP=1", "PEBBLE_WFE_NONCEREJECT=0", "PEBBLE_AUTHZREUSE=0")
 	l.Directory, l.pebble = "https://"+at(acme)+"/dir", "https://"+at(pebble)
 	l.client = &http.Client{Timeout: 10 * time.Second, Transport: &withTerms{&http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}}
-	l.DeSEC = desectest.Start(t, &desectest.DeSEC{Token: Token, ID: TokenID, Zones: zones, Policies: policies, Changed: l.mirror})
-	l.wait()
-	return l
 }
 
 func at(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
@@ -242,15 +265,15 @@ func (l *Lab) mirror(changes []desectest.Change) error {
 	return nil
 }
 
-// wait returns once both programs answer.
-func (l *Lab) wait() {
+// wait returns once Pebble answers, and so does what also asks.
+func (l *Lab) wait(also func() error) {
 	l.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		res, err := l.client.Get(l.Directory)
 		if err == nil {
 			_ = res.Body.Close()
-			if err = l.change("clear-txt", map[string]string{"host": "ready.test."}); err == nil && res.StatusCode == http.StatusOK {
+			if err = also(); err == nil && res.StatusCode == http.StatusOK {
 				return
 			}
 		}

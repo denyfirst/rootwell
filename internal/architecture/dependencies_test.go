@@ -107,12 +107,16 @@ var reaching = map[string][]string{
 	"internal/alerts/email.go":    {"net", "net/mail", "net/netip", "net/smtp"},
 	"internal/alerts/telegram.go": {"net", "net/http"},
 
-	// Renewals, to Let's Encrypt, deSEC and the DNS alone (ADR 0135).
+	// Renewals, to Let's Encrypt, the places for proofs and the DNS alone (ADR 0135).
 	"internal/letsencrypt/letsencrypt.go": {"net/http", "net/url"},
 	"internal/letsencrypt/renewal.go":     {"net/http"},
+	"internal/dnsplace/calls.go":          {"net/http"},
 	"internal/desec/desec.go":             {"net/http", "net/url"},
+	"internal/route53/route53.go":         {"net/http", "net/url"},
+	"internal/azuredns/azuredns.go":       {"net/http", "net/url"},
+	"internal/dnsupdate/dnsupdate.go":     {"net", "net/netip"},
 	"internal/dnslook/dnslook.go":         {"net", "net/netip"},
-	// Their engine calls through these three alone, and holds addresses as values.
+	// Their engine calls through these alone, and holds addresses as values.
 	"internal/renewal/engine.go": {"net/netip"},
 	"internal/renewal/order.go":  {"net/netip"},
 
@@ -142,8 +146,13 @@ var onlyFrom = map[string][]string{
 	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go"},
 	"golang.org/x/net/dns/dnsmessage": {"internal/dnslook/dnslook.go"},
 	// The engine of the renewals alone uses these.
-	module + "internal/letsencrypt":   {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
-	module + "internal/desec":         {"internal/renewal/places.go", "internal/renewal/reasons.go", "internal/renewal/records.go"},
+	module + "internal/letsencrypt": {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
+	module + "internal/desec":       {"internal/renewal/places.go", "internal/renewal/reasons.go"},
+	module + "internal/route53":     {"internal/renewal/places.go"},
+	module + "internal/azuredns":    {"internal/renewal/places.go"},
+	module + "internal/dnsupdate":   {"internal/renewal/places.go"},
+	module + "internal/dnsplace": {"internal/desec/desec.go", "internal/route53/route53.go", "internal/azuredns/azuredns.go",
+		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
 	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
 	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go", "internal/renewal/engine.go"},
 	// The service will be the one that runs it. Until its pages are here, no program
@@ -192,18 +201,27 @@ func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
 // Each connector can be pointed at a server of a test's own, by NewAt. No program
 // may do so: where a key, a token or a question goes is not a setting.
 func TestConnectorsReachTheirOwnHostsAlone(t *testing.T) {
+	// What New gives NewAt first, in each: who is asked. The one for the DNS is given
+	// the servers a domain names, and calls nothing by itself.
+	hosts := map[string][]string{
+		"internal/letsencrypt": {"Directory"}, "internal/desec": {"Endpoint"}, "internal/route53": {"Endpoint"},
+		"internal/azuredns": {"Login", "Manager"}, "internal/dnsupdate": {"Port"}, "internal/dnslook": nil,
+	}
 	calls := map[string]int{}
 	sources(t, func(name string, file *ast.File) {
 		ast.Inspect(file, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "NewAt" {
-				if pkg, ok := s.X.(*ast.Ident); ok && slices.Contains([]string{"letsencrypt", "desec", "dnslook"}, pkg.Name) {
-					t.Errorf("%s points a connector at a host of its own", name)
+				if pkg, ok := s.X.(*ast.Ident); ok {
+					if _, connector := hosts["internal/"+pkg.Name]; connector {
+						t.Errorf("%s points a connector at a host of its own", name)
+					}
 				}
 			}
 			return true
 		})
 		at := name[:strings.LastIndexByte(name, '/')]
-		if !slices.Contains([]string{"internal/letsencrypt", "internal/desec", "internal/dnslook"}, at) {
+		want, connector := hosts[at]
+		if !connector {
 			return
 		}
 		for _, declared := range file.Decls {
@@ -213,20 +231,27 @@ func TestConnectorsReachTheirOwnHostsAlone(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "NewAt" {
+				id, ok := call.Fun.(*ast.Ident)
+				if ok && id.Name == "newClient" && (fn == nil || fn.Name.Name != "NewAt") {
+					t.Errorf("%s makes a client beside NewAt", name)
+				}
+				if !ok || id.Name != "NewAt" {
 					return true
 				}
 				calls[at]++
-				own, _ := call.Args[0].(*ast.Ident)
-				if fn == nil || fn.Name.Name != "New" || own == nil || own.Name != "Directory" && own.Name != "Endpoint" {
-					t.Errorf("%s calls NewAt with something else than its own host", name)
+				for i, host := range want {
+					if own, _ := call.Args[i].(*ast.Ident); fn == nil || fn.Name.Name != "New" || own == nil || own.Name != host {
+						t.Errorf("%s calls NewAt with something else than its own host", name)
+					}
 				}
 				return true
 			})
 		}
 	})
-	if calls["internal/letsencrypt"] != 1 || calls["internal/desec"] != 1 || len(calls) != 2 {
-		t.Errorf("NewAt is called %v times; update this guard", calls)
+	for at, want := range hosts {
+		if n := min(len(want), 1); calls[at] != n {
+			t.Errorf("%s calls NewAt %d times, not %d; update this guard", at, calls[at], n)
+		}
 	}
 }
 

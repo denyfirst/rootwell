@@ -22,6 +22,8 @@ var (
 	ErrNoPlace = errors.New("no DNS key is given")
 	// ErrPlaces says that there is no room for one more DNS key.
 	ErrPlaces = errors.New("too many DNS keys")
+	// ErrOtherPlace says that the new key is not for the zone the old one was for.
+	ErrOtherPlace = errors.New("the DNS key is for another place")
 	// ErrAlready says that the certificate, or one with the same names, renews by
 	// itself already.
 	ErrAlready = errors.New("it renews by itself already")
@@ -184,12 +186,12 @@ func retry(t *vault.Tx, reasons ...Reason) error {
 	return nil
 }
 
-// SetDeSEC keeps a deSEC token, once deSEC said that it may write proofs and nothing
+// SetPlace keeps a DNS key, once it is known that it may write proofs and nothing
 // else. With the ID of a place it is that place's new key, and with "" a new place.
 // What waited for it goes on.
-func (e *Engine) SetDeSEC(ctx context.Context, id, tokenID, token string) (Place, error) {
-	p := Place{ID: id, Kind: DeSEC, Added: e.now(), TokenID: tokenID}
-	at, err := e.place(p, placeKey{Token: token})
+func (e *Engine) SetPlace(ctx context.Context, id string, where At, secret string) (Place, error) {
+	p, k := Place{ID: id, Added: e.now(), At: where}, placeKey{secret}
+	at, err := e.place(p, k)
 	if err != nil {
 		return Place{}, err
 	}
@@ -211,12 +213,15 @@ func (e *Engine) SetDeSEC(ctx context.Context, id, tokenID, token string) (Place
 			if at < 0 {
 				return ErrNotFound
 			}
+			if !all[at].serves(where) {
+				return ErrOtherPlace
+			}
 			p.Added = all[at].Added
 		}
 		if err := put(t, kindPlace, p.ID, p); err != nil {
 			return err
 		}
-		if err := put(t, kindPlaceKey, p.ID, placeKey{Token: token}); err != nil {
+		if err := put(t, kindPlaceKey, p.ID, k); err != nil {
 			return err
 		}
 		left, err := e.proofs(t)

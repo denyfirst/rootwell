@@ -214,7 +214,7 @@ func TestWhatCannotRenewIsNotTurnedOn(t *testing.T) {
 	if _, err := e.TurnOn(good); !errors.Is(err, ErrNoPlace) {
 		t.Errorf("without a DNS key: %v", err)
 	}
-	if _, err := e.SetDeSEC(ctx, "", tokenID, token); err != nil {
+	if _, err := e.SetPlace(ctx, "", atToken(tokenID), token); err != nil {
 		t.Fatal(err)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -512,31 +512,37 @@ func TestDNSKeysAreCheckedKeptAndForgotten(t *testing.T) {
 	w := newWorld(t)
 	e, ctx := w.engine(), context.Background()
 	w.wide = desec.ErrOpen
-	if _, err := e.SetDeSEC(ctx, "", tokenID, token); !errors.Is(err, desec.ErrOpen) || len(w.state(e).Places) != 0 {
+	if _, err := e.SetPlace(ctx, "", atToken(tokenID), token); !errors.Is(err, desec.ErrOpen) || len(w.state(e).Places) != 0 {
 		t.Errorf("a key that may write anything: %v", err)
 	}
 	w.wide = nil
-	if _, err := e.SetDeSEC(ctx, "", tokenID, token+"x"); !errors.Is(err, desec.ErrToken) || len(w.state(e).Places) != 0 {
+	if _, err := e.SetPlace(ctx, "", atToken(tokenID), token+"x"); !errors.Is(err, desec.ErrToken) || len(w.state(e).Places) != 0 {
 		t.Errorf("a wrong key: %v", err)
 	}
-	if _, err := e.SetDeSEC(ctx, newID(), tokenID, token); !errors.Is(err, ErrNotFound) {
+	if _, err := e.SetPlace(ctx, newID(), atToken(tokenID), token); !errors.Is(err, ErrNotFound) {
 		t.Errorf("for a place that is not there: %v", err)
 	}
-	first, err := e.SetDeSEC(ctx, "", tokenID, token)
-	if err != nil || first.Kind != DeSEC || !slices.Equal(first.Grants, []Grant{{Zone: proofsZone}}) {
+	first, err := e.SetPlace(ctx, "", atToken(tokenID), token)
+	if err != nil || first.DeSEC == nil || !slices.Equal(first.Grants, []Grant{{Zone: proofsZone}}) {
 		t.Fatalf("a good key: %+v %v", first, err)
 	}
 	w.now = w.now.Add(day)
-	again, err := e.SetDeSEC(ctx, first.ID, tokenID, token)
+	again, err := e.SetPlace(ctx, first.ID, atToken(tokenID), token)
 	if err != nil || again.ID != first.ID || !again.Added.Equal(first.Added) || len(w.state(e).Places) != 1 {
 		t.Errorf("a new key for it: %+v %v", again, err)
 	}
+	was := e.place
+	e.place = func(Place, placeKey) (place, error) { return service{w}, nil } // it would be taken
+	if p, err := e.SetPlace(ctx, first.ID, At{Own: &someOwn}, token); !errors.Is(err, ErrOtherPlace) || p.ID != "" || w.state(e).Places[0].DeSEC == nil {
+		t.Errorf("a key for another place: %+v %v", p, err)
+	}
+	e.place = was
 	for range maxPlaces - 1 {
-		if _, err := e.SetDeSEC(ctx, "", tokenID, token); err != nil {
+		if _, err := e.SetPlace(ctx, "", atToken(tokenID), token); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.SetDeSEC(ctx, "", tokenID, token); !errors.Is(err, ErrPlaces) {
+	if _, err := e.SetPlace(ctx, "", atToken(tokenID), token); !errors.Is(err, ErrPlaces) {
 		t.Errorf("one too many: %v", err)
 	}
 	if err := e.RemovePlace(first.ID); err != nil {
@@ -567,7 +573,7 @@ func TestOnlyWhatWasMendedIsTriedAtOnce(t *testing.T) {
 	}
 	w.run(e, w.troubled(e))
 	next := w.only(e).Next
-	if _, err := e.SetDeSEC(context.Background(), w.state(e).Places[0].ID, tokenID, token); err != nil {
+	if _, err := e.SetPlace(context.Background(), w.state(e).Places[0].ID, atToken(tokenID), token); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Agree(context.Background(), agreement); err != nil {

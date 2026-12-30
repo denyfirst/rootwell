@@ -3,21 +3,30 @@ package renewal
 import (
 	"context"
 	"errors"
+	"strings"
 
+	"github.com/denyfirst/rootwell/internal/azuredns"
 	"github.com/denyfirst/rootwell/internal/desec"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
+	"github.com/denyfirst/rootwell/internal/dnsupdate"
+	"github.com/denyfirst/rootwell/internal/route53"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
 // value is one proof to be shown: Value, in a TXT record at Record.
-type value struct{ Record, Value string }
+type value = dnsplace.Proof
 
-// place is a DNS service, opened with its key.
+// Grant is where a DNS key may write proofs: at Record, or in Zone when Record is
+// empty.
+type Grant = dnsplace.Grant
+
+// place is where proofs are written, opened with its key.
 type place interface {
-	// Grants returns what the key may write, and refuses one that may write more than
+	// Grants returns where the key may write, and refuses one that may write more than
 	// proofs.
 	Grants(ctx context.Context) ([]Grant, error)
-	// Zone returns the zone that holds record, when Grants lets the key write there.
-	// desec.ErrElsewhere and desec.ErrNoZone say that it is not for this place.
+	// Zone returns the zone that holds record, when the key may write there.
+	// dnsplace.ErrElsewhere and dnsplace.ErrNoZone say that it is not for this place.
 	Zone(ctx context.Context, record string) (string, error)
 	// Add shows values in zone, and Remove takes them out. A value that is there
 	// already, or is gone, is no error, and every other one stays.
@@ -25,67 +34,105 @@ type place interface {
 	Remove(ctx context.Context, zone string, values []value) error
 }
 
-// openPlace opens a place with its key. Nothing is asked yet.
-func openPlace(p Place, k placeKey) (place, error) {
-	c, err := desec.New(p.TokenID, k.Token)
+// At is where proofs are written: one of these, and the others are nil. None holds a
+// secret.
+type At struct {
+	DeSEC   *DeSEC          `json:"desec,omitempty"`
+	Route53 *route53.Zone   `json:"route53,omitempty"`
+	Azure   *azuredns.Zone  `json:"azure,omitempty"`
+	Own     *dnsupdate.Zone `json:"own,omitempty"` // a DNS server of one's own
+}
+
+// DeSEC names a token at deSEC.
+type DeSEC struct {
+	TokenID string `json:"token_id"`
+}
+
+// valid reports whether a is exactly one place that can be asked for.
+func (a At) valid() bool {
+	n, ok := 0, true
+	if a.DeSEC != nil {
+		n, ok = n+1, ok && desec.ValidID(a.DeSEC.TokenID)
+	}
+	if a.Route53 != nil {
+		n, ok = n+1, ok && a.Route53.Valid()
+	}
+	if a.Azure != nil {
+		n, ok = n+1, ok && a.Azure.Valid()
+	}
+	if a.Own != nil {
+		n, ok = n+1, ok && a.Own.Valid()
+	}
+	return n == 1 && ok
+}
+
+// open opens the place with its key. Nothing is asked yet.
+func (a At) open(secret string) (place, error) {
+	switch {
+	case !a.valid():
+		return nil, dnsplace.ErrInput
+	case a.Route53 != nil:
+		return held(route53.New(*a.Route53, secret))
+	case a.Azure != nil:
+		return held(azuredns.New(*a.Azure, secret))
+	case a.Own != nil:
+		return held(dnsupdate.New(*a.Own, secret))
+	}
+	c, err := desec.New(a.DeSEC.TokenID, secret)
 	if err != nil {
 		return nil, err
 	}
-	return &atDeSEC{c: c}, nil
+	return &atDeSEC{Client: c}, nil
 }
+
+func held(p *dnsplace.Place, err error) (place, error) {
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// serves reports whether a key for b may take the place of one for a: what was
+// written with the old one has to be taken out with the new.
+func (a At) serves(b At) bool {
+	switch {
+	case a.Route53 != nil && b.Route53 != nil:
+		return a.Route53.ID == b.Route53.ID
+	case a.Azure != nil && b.Azure != nil:
+		return strings.EqualFold(a.Azure.ID, b.Azure.ID)
+	case a.Own != nil && b.Own != nil:
+		return a.Own.Name == b.Own.Name // its server may have moved
+	}
+	return a.DeSEC != nil && b.DeSEC != nil // it does not say whose a token is
+}
+
+// openPlace opens a place with its key.
+func openPlace(p Place, k placeKey) (place, error) { return p.At.open(k.Secret) }
 
 // atDeSEC is deSEC with one token.
 type atDeSEC struct {
-	c      *desec.Client
+	*desec.Client
 	looked bool
-	grants []desec.Grant
+	grants []Grant
 	err    error
 }
 
-func (d *atDeSEC) look(ctx context.Context) ([]desec.Grant, error) {
+func (d *atDeSEC) Grants(ctx context.Context) ([]Grant, error) {
 	if !d.looked {
-		d.grants, d.err = d.c.Grants(ctx)
+		d.grants, d.err = d.Client.Grants(ctx)
 		d.looked = true
 	}
 	return d.grants, d.err
 }
 
-func (d *atDeSEC) Grants(ctx context.Context) ([]Grant, error) {
-	all, err := d.look(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Grant, len(all))
-	for i, g := range all {
-		out[i] = Grant{Zone: g.Zone, Record: g.Record}
-	}
-	return out, nil
-}
-
 // Zone asks deSEC first what the token may write: a person may have widened it
 // since it was given, and then it is refused.
 func (d *atDeSEC) Zone(ctx context.Context, record string) (string, error) {
-	all, err := d.look(ctx)
+	all, err := d.Grants(ctx)
 	if err != nil {
 		return "", err
 	}
-	return d.c.Zone(ctx, all, record)
-}
-
-func proofsAt(values []value) []desec.Proof {
-	out := make([]desec.Proof, len(values))
-	for i, v := range values {
-		out[i] = desec.Proof{Record: v.Record, Value: v.Value}
-	}
-	return out
-}
-
-func (d *atDeSEC) Add(ctx context.Context, zone string, values []value) error {
-	return d.c.Add(ctx, zone, proofsAt(values))
-}
-
-func (d *atDeSEC) Remove(ctx context.Context, zone string, values []value) error {
-	return d.c.Remove(ctx, zone, proofsAt(values))
+	return d.Client.Zone(ctx, all, record)
 }
 
 // opened is a place with its ID.
@@ -119,7 +166,7 @@ func (e *Engine) openPlaces() ([]opened, error) {
 
 // home finds the place that takes a proof at record, and the zone there.
 func home(ctx context.Context, all []opened, record string) (opened, string, error) {
-	reason := desec.ErrElsewhere
+	reason := dnsplace.ErrElsewhere
 	for _, p := range all {
 		zone, err := p.Zone(ctx, record)
 		if err == nil {
@@ -130,7 +177,7 @@ func home(ctx context.Context, all []opened, record string) (opened, string, err
 		}
 		// Another place may take it. When none does, a place that failed says more than
 		// one the record is not for.
-		if !errors.Is(err, desec.ErrElsewhere) && !errors.Is(err, desec.ErrNoZone) {
+		if !errors.Is(err, dnsplace.ErrElsewhere) && !errors.Is(err, dnsplace.ErrNoZone) {
 			reason = err
 		}
 	}

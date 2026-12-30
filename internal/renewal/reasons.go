@@ -8,6 +8,7 @@ import (
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/dnslook"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
 	"github.com/denyfirst/rootwell/internal/letsencrypt"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 )
@@ -35,6 +36,9 @@ const (
 	KeyRefused Reason = "dns-key"
 	// KeyTooWide is a DNS key that may write more than proofs.
 	KeyTooWide Reason = "dns-key-wide"
+	// ClockWrong is a DNS key that was refused because this server's clock, or that of
+	// the place, is wrong.
+	ClockWrong Reason = "clock"
 	// ListFull is a list of certificates with no place for one more.
 	ListFull Reason = "full"
 	// NotTaken is a request Let's Encrypt refused, or a certificate Rootwell did: not
@@ -66,7 +70,7 @@ const (
 // needPerson are the reasons that do not pass.
 var needPerson = map[Reason]bool{
 	NoAccount: true, NewTerms: true, NameRefused: true, Forbidden: true, Elsewhere: true, Circle: true,
-	KeyRefused: true, KeyTooWide: true, ListFull: true, NotTaken: true,
+	KeyRefused: true, KeyTooWide: true, ClockWrong: true, ListFull: true, NotTaken: true,
 }
 
 // NeedsPerson reports whether only a person can mend it: such a reason is told at
@@ -103,16 +107,18 @@ var known = []struct {
 	{letsencrypt.ErrRequest, NotTaken, true},
 	{letsencrypt.ErrCertificate, NotTaken, true},
 
-	{desec.ErrToken, KeyRefused, false},
+	{dnsplace.ErrKey, KeyRefused, false},
 	{desec.ErrTokenID, KeyRefused, false},
+	{dnsplace.ErrClock, ClockWrong, false},
+	{dnsplace.ErrWide, KeyTooWide, false},
 	{desec.ErrManages, KeyTooWide, false},
 	{desec.ErrOpen, KeyTooWide, false},
-	{desec.ErrWide, KeyTooWide, false},
 	{desec.ErrUsed, KeyTooWide, false},
-	{desec.ErrElsewhere, Elsewhere, false},
-	{desec.ErrNoZone, Elsewhere, false},
-	{desec.ErrBusy, DNSDown, false},
-	{desec.ErrDown, DNSDown, false},
+	{dnsplace.ErrElsewhere, Elsewhere, false},
+	{dnsplace.ErrNoZone, Elsewhere, false},
+	{dnsplace.ErrPrivate, Elsewhere, false},
+	{dnsplace.ErrBusy, DNSDown, false},
+	{dnsplace.ErrDown, DNSDown, false},
 
 	{dnslook.ErrNoResolver, Unanswered, false},
 	{dnslook.ErrNoAnswer, Unanswered, false},
@@ -140,6 +146,6 @@ func explain(err error) *refusal {
 	if errors.As(err, &f) {
 		r.wait, r.names = f.Wait, f.Names
 	}
-	r.wait = max(r.wait, desec.Wait(err))
+	r.wait = max(r.wait, dnsplace.Wait(err))
 	return r
 }

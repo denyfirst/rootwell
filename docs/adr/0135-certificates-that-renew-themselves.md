@@ -69,8 +69,8 @@ nothing but such proofs: a free name under `dedyn.io`, or a small zone of the pe
 One token is enough for every name, and the real domains stay out of its reach. A name whose
 own domain is at deSEC can do without the `CNAME`, with a token for that one record.
 
-The same measure holds for the other three: a key that can do more than write the proofs is
-refused where the provider lets Rootwell see it, and where it does not, the page says so.
+The same measure holds for the other three. They do not say what a key may do, so Rootwell finds
+out by asking (see "What the places settled").
 
 Rootwell refuses a token that
 
@@ -265,6 +265,69 @@ the vault: against a stand-in for the outside, and again, through the real conne
 Pebble. Each time one new certificate came, and no proof, key or order was left. The same was done
 with every write failing, every request failing, every answer lost, and a person coming in between.
 
+## What the places settled
+
+The third part adds `route53`, `azuredns` and `dnsupdate` (RFC 2136, for a DNS server of one's
+own). What all places share, deSEC with them, is in `dnsplace`.
+
+**A key is asked for something that changes nothing.** Amazon, Azure and a DNS server look at the
+rights of a key first, and only then at what it asks for. So Rootwell asks to take away a record that
+is not there, under a name nobody has. A refusal says that the key has no right to it; "it is not
+there" says that it has one. A key is refused when it may change
+
+- a `TXT` record at a name that is not for proofs,
+- an address at such a name, or
+- an address at the very name of a proof.
+
+Only a plain refusal counts as one. Any other answer is no answer, and the key is not used. This is
+asked when a key is given and again each time it is used, since a person may widen it later. A key
+that is too wide writes nothing any more, but what Rootwell wrote with it is still taken out.
+
+**What this does not see** is a right to one more name or one more type, which a person gave on
+purpose: Rootwell would have to guess it. Whoever reads the log of the place finds the questions
+there, as refused requests with `rootwell-check` in them.
+
+**A zone whose own name begins with `_acme-challenge`** holds nothing but proofs, so a key for all of
+it is as narrow as one can be. That is the way for a server that gives a key a whole zone or nothing,
+as PowerDNS does without a script of its own.
+
+**The rights a key needs:**
+
+| Place | Rights | For |
+|---|---|---|
+| Route 53 | `GetHostedZone`, `ListResourceRecordSets` | the hosted zone |
+| Route 53 | `ChangeResourceRecordSets` | the hosted zone, with conditions: these names, type `TXT` |
+| Azure DNS | `Microsoft.Network/dnszones/TXT/read` and `write` | each record set by itself |
+| BIND | `grant <key> name <record> TXT;` in `update-policy` | each record |
+| Knot DNS | an `acl` with the key, `update-type: TXT` and the names, matched as equal | the zone |
+
+**No value of anybody else is lost.** A DNS update names single values. Amazon and Azure keep all
+values of a record as one set, and change it as a whole. Rootwell names the set it read when it puts
+another in its place, and both refuse that when somebody changed it meanwhile. Then it reads again.
+A set at Amazon that answers by weight, place or alias is left as it is.
+
+**At Azure an empty set stays** when the last proof goes, and the DNS does not show it. Azure ties a
+role to the record set, and says nothing about what becomes of it when the set is deleted.
+
+**An answer from a DNS server counts only with the key's signature.** Without one it can refuse and
+nothing else. Knot DNS says the same, unsigned, of a key it does not know and of one without a right,
+so a key is first asked to change nothing at all: every key the server knows may do that, and gets a
+signed answer.
+
+**A clock that is wrong is told by itself:** Amazon and a DNS server refuse a good key then, and it
+would look like a wrong one. PowerDNS says only that it refuses.
+
+**A DNS server of one's own** may stand in the network Rootwell is in. It is not asked on Rootwell's
+own machine, nor where a cloud keeps its secrets, whatever its name leads to.
+
+Tried with BIND 9.18, Knot DNS 3.2 and PowerDNS 4.7, each with a narrow key, keys that are too wide,
+an unknown one, a wrong secret and a clock an hour behind; and from an order to the certificate with
+BIND as the DNS of the name and Pebble as the authority. Those tests run where the servers are
+installed, which CI does not do. **Amazon and Azure themselves were not tried:** there was no account
+to try them with. Their connectors are held to what the two document by strict stand-ins, and the
+signature for Amazon to the examples Amazon publishes. The page has to say so until somebody has tried
+them.
+
 ## Tried, and still to be tried
 
 - Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a
@@ -285,3 +348,15 @@ Read on 30 December 2026: Let's Encrypt on
 [tokens](https://desec.readthedocs.io/en/latest/auth/tokens.html) and
 [limits](https://desec.readthedocs.io/en/latest/rate-limits.html); Cloudflare on
 [token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+
+For the places, on the same day: Amazon on
+[changing record sets](https://docs.aws.amazon.com/Route53/latest/APIReference/API_ChangeResourceRecordSets.html),
+[limits by name and type](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html) and
+[signatures](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html);
+Azure on [record sets](https://learn.microsoft.com/en-us/rest/api/dns/record-sets/create-or-update) and
+[roles for one of them](https://learn.microsoft.com/en-us/azure/dns/dns-protect-zones-recordsets);
+[RFC 2136](https://www.rfc-editor.org/rfc/rfc2136.html) and
+[RFC 8945](https://www.rfc-editor.org/rfc/rfc8945.html); and the guides of
+[BIND](https://bind9.readthedocs.io/en/latest/reference.html),
+[Knot DNS](https://www.knot-dns.cz/docs/latest/html/reference.html) and
+[PowerDNS](https://doc.powerdns.com/authoritative/dnsupdate.html).
