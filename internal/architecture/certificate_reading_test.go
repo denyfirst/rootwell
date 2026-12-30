@@ -40,7 +40,6 @@ var boundedReaders = []boundedReader{
 	{"crypto/x509", "ParsePKCS8PrivateKey", map[string]int{
 		"internal/keymatch/match.go":                  1,
 		"internal/browserprivateconvert/encrypted.go": 1, // after keymatch.CheckPKCS8Size
-		"internal/acmecertrequest/request.go":         1, // at most 512 bytes, made here
 		"internal/certstore/requests.go":              1, // at most 64 KiB, made here
 		"internal/servingstore/store.go":              2, // made here, read from the vault
 	}},

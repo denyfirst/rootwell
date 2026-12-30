@@ -221,7 +221,7 @@ These follow Keybash:
 ## 6. Renewal and delivery
 
 - **CAs:**
-  - Let's Encrypt production and staging, as fixed profiles;
+  - Let's Encrypt, at the one address that is part of the code (ADR 0135);
   - later, any ACME CA with external account binding.
 - **Challenges:**
   - DNS-01 through deSEC, Amazon Route 53, Azure DNS or a DNS server of one's
@@ -253,7 +253,7 @@ These follow Keybash:
 | 3b+ — Certificate lifecycle | Renewal by hand, with the new key kept in Rootwell and the new certificate taking the old one's place (ADR 0091); alerts by e-mail and Telegram; watched websites; downloads for the server | A renewal made from a sheet finishes with its key and replaces the old certificate; a test alert arrives; a watched site that changes certificate raises one |
 | 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; one block of install lines that checks the release and runs its `install.sh`, the Mohur way; upgrade, going back and removal documented | Install on a clean host from a release build is verified (done 30 November 2026) |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
-| 3c — Renewals, after the first release | Production and staging, an unattended scheduler, DNS-01 through deSEC (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
+| 3c — Renewals, after the first release | Let's Encrypt, an unattended scheduler, DNS-01 through deSEC (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
 | 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
 
 **Phase 3a, where it stands** (ADR 0088):
@@ -294,8 +294,8 @@ session-bound ACME automation, the old encrypted store and its offline
 commands. ADR 0088 planned to remove them as their replacements land. They
 went now because nothing has been released, there are no users, the page was
 hidden, and keeping them would have meant moving them to the vault only to
-delete them in Phase 3c. Renewal comes back in Phase 3c, built on the ACME
-protocol packages that stay (section 8).
+delete them in Phase 3c. Renewal comes back in Phase 3c, on new connectors
+(ADR 0135).
 
 **Passkeys** followed Phase 3a, on 24 November 2026 (ADR 0088, invariant
 C113). A passkey added on the Account page stands in for the phone code at
@@ -432,12 +432,9 @@ version people install until then.
   `csrworkbench` and `secretfile`;
 - the browser packages;
 - website checks: `websiteprobe` and `websitechain`;
-- ACME and DNS: the protocol pieces of `acmestaging` (directory,
-  registration, order, certificate, Cloudflare and renewal information), with
-  `acmeplan`, `acmeorder`, `acmeprofile`, `acmecertificate`,
-  `acmecertrequest`, `renewalpolicy`, `renewalrecord`, `cloudflareconfig`,
-  `dnsrecord` and `providerretry`. They have no caller in the service until
-  Phase 3c makes them general over fixed profiles.
+- ACME: the rules for when to renew (`renewalpolicy`). The rest of the protocol code,
+  kept at first, was replaced on 30 December 2026 by `letsencrypt`, `desec` and
+  `dnslook` (ADR 0135).
 
 **Replaced on 24 November 2026**, in Phase 3a part 3:
 - the password-derived unlock and its ceremonies (`instanceaccess`), with the

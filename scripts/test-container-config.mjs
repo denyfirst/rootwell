@@ -212,22 +212,13 @@ const secretEnvironment = structuredClone(valid);
 secretEnvironment.services.maintenance.environment = { RECOVERY_CODE: 'test-only' };
 assert.throws(() => checkContainerConfig(secretEnvironment));
 
-// Fail closed on packaging drift: broad PEM inclusions must not replace the
-// reviewed public receipt-root exceptions. The real Docker CI build
-// exercises Docker's matcher and go:embed, not a home-grown glob emulator.
+// Fail closed on packaging drift. The real Docker CI build exercises Docker's
+// matcher and go:embed, not a home-grown glob emulator.
 const dockerIgnore = (await readFile(new URL('../.dockerignore', import.meta.url), 'utf8'))
   .split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
-const rootAsset = '!internal/acmecertificate/staging-roots.pem';
-const productionRootAsset = '!internal/acmecertificate/production-roots.pem';
 assert.equal(dockerIgnore[0], '**', 'Build context must deny unknown inputs by default.');
-assert.ok(dockerIgnore.lastIndexOf(rootAsset) > dockerIgnore.lastIndexOf('**/*.pem')
-  && dockerIgnore.includes('**/*.pem'), 'Public staging trust needs its exact final build-context exception.');
-assert.ok(dockerIgnore.lastIndexOf(productionRootAsset) > dockerIgnore.lastIndexOf('**/*.pem'),
-  'Public production trust needs its separate exact final build-context exception.');
-const expectedPublicPEM = new Set([
-  rootAsset,
-  productionRootAsset,
-]);
+assert.ok(dockerIgnore.includes('**/*.pem') && !dockerIgnore.some((line) => /^!.*pem/i.test(line)),
+  'No PEM file belongs in the build context.');
 const reviewedSourceIncludes = new Set([
   '!go.mod', '!go.sum', '!cmd/**/*.go',
   '!cmd/rootwelld/auth/*.html', '!cmd/rootwelld/auth/*.css', '!cmd/rootwelld/auth/*.js',
@@ -240,7 +231,7 @@ const reviewedSourceIncludes = new Set([
     'csr-worker-client.js', 'csr-worker.js', 'file-worker-client.js', 'file-worker.js'].map((name) => `!web/workbench/${name}`),
 ]);
 for (const rule of dockerIgnore.filter((line) => line.startsWith('!'))) {
-  assert.ok(reviewedSourceIncludes.has(rule) || expectedPublicPEM.has(rule),
+  assert.ok(reviewedSourceIncludes.has(rule),
     'An unreviewed/broad build-context inclusion is not permitted.');
   // A re-included directory brings every file under it (audit RW-05).
   assert.ok(!rule.endsWith('/') && !rule.endsWith('**') && /\.[A-Za-z0-9]+$|^!go\.(mod|sum)$|^!LICENSE$/.test(rule),
@@ -268,7 +259,5 @@ function gateServedFiles(source) {
   assert.ok(map, 'The gate maps the page files it serves.');
   return new Set([...map[1].matchAll(/"[^"]+": "([^"]+)"/g)].map((match) => match[1]));
 }
-assert.deepEqual(new Set(dockerIgnore.filter((line) => line.startsWith('!') && /\.pem$/i.test(line))),
-  expectedPublicPEM, 'Only the exact reviewed public PEM assets may be included.');
 
-console.log('Container configuration positive/sabotage and exact public trust packaging checks passed.');
+console.log('Container configuration positive/sabotage and build context checks passed.');

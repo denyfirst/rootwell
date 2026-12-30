@@ -474,10 +474,20 @@ jobs:
       - name: Smoke test PFX preparation and certificate custody in the vault
         run: go test -race -run '^TestPreparePreservesPublicCollectionAndOnlyEncryptsMatchingKey$|^TestPrepareRefusesWrongPasswordTamperAndUnrelatedWithoutPartialMaterial$|^TestPrepareOpensLegacyWindowsAndPasswordlessPFX$|^TestLinuxCertificatesLiveInTheVaultAndSurviveARestart$|^TestPFXImportPreparationHasNoNetworkOrCustodyAuthority$' -count=1 -timeout=8m ./internal/browserpfximport ./cmd/rootwelld ./internal/architecture
 
-      - name: Smoke test the ACME protocol pieces kept for renewal
-        # The session-bound automation is gone; Phase 3c rebuilds renewal on
-        # these pieces. Fail a broken ARI reading early.
-        run: go test -race -run '^TestARI' -count=1 -timeout=2m ./internal/acmestaging ./internal/renewalpolicy
+      # Renewals are tried against Let's Encrypt's own test authority (ADR 0135).
+      # Where it is missing, those tests skip themselves; here none may.
+      - name: Try the renewal connectors against Pebble
+        run: |
+          set -eu
+          export GOBIN="${RUNNER_TEMP}/pebble"
+          go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
+          go install github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
+          echo "ROOTWELL_PEBBLE=${GOBIN}" >> "$GITHUB_ENV"
+          ROOTWELL_PEBBLE="${GOBIN}" go test -race -run '^TestLab' -count=1 -timeout=5m -v ./internal/letsencrypt > lab.log 2>&1 \
+            || { cat lab.log; exit 1; }
+          grep -E '^--- ' lab.log
+          test "$(grep -c '^--- PASS: TestLab' lab.log)" = "$(grep -c '^func TestLab' internal/letsencrypt/lab_test.go)"
+          rm lab.log
 
       - name: Test with race detector
         # Real password/KDF and recovery tests retain production iterations.

@@ -97,36 +97,22 @@ jobs:
             package: ./internal/csrworkbench
           - target: FuzzPublicComparison
             package: ./internal/publicinventory
-          - target: FuzzProviderRetryAfter
-            package: ./internal/providerretry
           - target: FuzzARIInformation
             package: ./internal/renewalpolicy
           - target: FuzzARICertificateID
             package: ./internal/renewalpolicy
           - target: FuzzRenewalSelection
             package: ./internal/renewalpolicy
-          - target: FuzzStagingARIURI
-            package: ./internal/acmestaging
-          - target: FuzzFixedACMEProfileURLs
-            package: ./internal/acmeprofile
-          - target: FuzzCloudflareRecordResponse
-            package: ./internal/acmestaging
+          - target: FuzzCertificateChain
+            package: ./internal/letsencrypt
+          - target: FuzzDeSECAnswer
+            package: ./internal/desec
+          - target: FuzzDNSAnswer
+            package: ./internal/dnslook
           - target: FuzzVersionValue
             package: ./internal/version
-          - target: FuzzStagingDirectory
-            package: ./internal/acmestaging
-          - target: FuzzStagingRegistrationResponse
-            package: ./internal/acmestaging
-          - target: FuzzManualDNSCAResponse
-            package: ./internal/acmestaging
-          - target: FuzzCertificateRequestBinding
-            package: ./internal/acmecertrequest
-          - target: FuzzStagingCertificateReceipt
-            package: ./internal/acmecertificate
-          - target: FuzzCertificateCAResponse
-            package: ./internal/acmestaging
     steps:
-      # Fifty-two jobs ask at once, and one is refused now and then: by GitHub on
+      # Forty-five jobs ask at once, and one is refused now and then: by GitHub on
       # 11 December 2026, by Go's checksum database on the 15th. What gave no
       # answer is asked for again, twice, and what is wrong three times is red.
       - name: Check out the default branch, and fetch Go and the modules

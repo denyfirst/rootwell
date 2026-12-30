@@ -1,5 +1,8 @@
 # ADR 0073 — Internal pinned staging ARI reads
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-26. Development protocol component; no runtime consumer. Continues
 the session-bound automation wave. Porch and real CA/DNS/customer data excluded.
 

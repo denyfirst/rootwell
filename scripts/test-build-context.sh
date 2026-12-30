@@ -41,7 +41,6 @@ while IFS= read -r file; do
     cmd/*.go | internal/*.go) ;;
     cmd/rootwelld/auth/*.html | cmd/rootwelld/auth/*.css | cmd/rootwelld/auth/*.js) ;;
     cmd/rootwelld/auth/schibsted-grotesk.woff2) ;;
-    internal/acmecertificate/staging-roots.pem | internal/acmecertificate/production-roots.pem) ;;
     internal/account/password-blocklist.txt) ;;
     deploy/ca-certificates.crt) ;;
     web/workbench/certificates.html | web/workbench/certificates.js | web/workbench/inspect.html | web/workbench/inspect.js) ;;
@@ -66,7 +65,7 @@ for path in "${planted[@]}"; do
     status=1
   fi
 done
-for required in go.mod cmd/rootwelld/main.go web/workbench/certificates.html web/workbench/rootwell.css web/workbench/csr-worker.js internal/acmecertificate/staging-roots.pem deploy/ca-certificates.crt licences.go LICENSE docs/third-party/go-LICENSE.txt; do
+for required in go.mod cmd/rootwelld/main.go web/workbench/certificates.html web/workbench/rootwell.css web/workbench/csr-worker.js deploy/ca-certificates.crt licences.go LICENSE docs/third-party/go-LICENSE.txt; do
   if [[ ! -f "$work/context/$required" ]]; then
     echo "required file is missing from the build context: $required" >&2
     status=1

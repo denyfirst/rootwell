@@ -7,375 +7,24 @@ import (
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
+const module = "github.com/denyfirst/rootwell/"
+
+// sources calls look with every Go file of Rootwell that is not a test, parsed,
+// under the name it has in the repository.
+func sources(t *testing.T, look func(name string, file *ast.File)) {
+	t.Helper()
+	_, current, _, ok := runtime.Caller(0)
 	if !ok {
-		t.Fatal("could not locate architecture test")
+		t.Fatal("could not locate the architecture test")
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	for _, directory := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-				return nil
-			}
-
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-			if err != nil {
-				return err
-			}
-			for _, imported := range file.Imports {
-				importPath, err := strconv.Unquote(imported.Path.Value)
-				if err != nil {
-					return err
-				}
-				relative, relErr := filepath.Rel(root, path)
-				if relErr != nil {
-					relative = path
-				}
-				allowedProbe := filepath.ToSlash(relative) == "cmd/rootwell-probe/main.go" &&
-					(importPath == "net" || strings.HasPrefix(importPath, "net/"))
-				allowedLoopbackServer := (filepath.ToSlash(relative) == "cmd/rootwelld/main.go" &&
-					(importPath == "net" || importPath == "net/http")) ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/gate.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/inventory_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/certificate_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/acme_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/acme_directory_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/acme_account_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/cloudflare_config_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/dns_operation_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/automation_status_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/renewal_timing_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/timing_watch_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/renewal_job_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/provider_wait.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/acme_registration_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/acme_order_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/inventory_lifecycle.go" && importPath == "net/http")
-				allowedLoopbackServer = allowedLoopbackServer || (filepath.ToSlash(relative) == "cmd/rootwelld/history_archive_api.go" && importPath == "net/http")
-				// Sign-in: its endpoints, its known browsers, and the request's address,
-				// parsed for the per-source failure count; and the pages' own files, as
-				// they are sent. No sockets.
-				allowedLoopbackServer = allowedLoopbackServer || (filepath.ToSlash(relative) == "cmd/rootwelld/account_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/passkey_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/installation_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/own_certificate.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/request_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/device.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/page_key.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/static.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/session.go" && (importPath == "net" || importPath == "net/http" || importPath == "net/netip"))
-				// netip only parses immutable address values; it has no DNS/socket API.
-				allowedAddressParser := (filepath.ToSlash(relative) == "internal/csrworkbench/request.go" || filepath.ToSlash(relative) == "internal/netpolicy/policy.go") && importPath == "net/netip"
-				allowedDirectoryConnector := (filepath.ToSlash(relative) == "internal/acmestaging/directory.go" || filepath.ToSlash(relative) == "internal/acmestaging/registration.go" || filepath.ToSlash(relative) == "internal/acmestaging/order.go" || filepath.ToSlash(relative) == "internal/acmestaging/validation.go" || filepath.ToSlash(relative) == "internal/acmestaging/certificate.go") &&
-					(importPath == "net" || importPath == "net/http" || importPath == "net/netip" || importPath == "net/url")
-				allowedDNSCore := filepath.ToSlash(relative) == "internal/acmestaging/cloudflare.go" && (importPath == "net/http" || importPath == "net/url")
-				// Address values and IPNet for the local CA's name constraints; no sockets.
-				allowedServeCert := filepath.ToSlash(relative) == "internal/servecert/servecert.go" && (importPath == "net" || importPath == "net/netip")
-				allowedARIRead := filepath.ToSlash(relative) == "internal/acmestaging/renewal_info.go" && (importPath == "net/http" || importPath == "net")
-				allowedWebsite := (filepath.ToSlash(relative) == "internal/websiteprobe/probe.go" && (importPath == "net" || importPath == "net/netip")) ||
-					(filepath.ToSlash(relative) == "internal/websiteprobe/target.go" && (importPath == "net/url" || importPath == "net/netip")) ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/website_check_api.go" && importPath == "net/http")
-				// Alerts reach the person's mail server and Telegram only (ADR 0092).
-				allowedAlerts := (filepath.ToSlash(relative) == "internal/alerts/email.go" && (importPath == "net" || importPath == "net/mail" || importPath == "net/netip" || importPath == "net/smtp")) ||
-					(filepath.ToSlash(relative) == "internal/alerts/telegram.go" && (importPath == "net" || importPath == "net/http")) ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/alerts_api.go" && importPath == "net/http") ||
-					(filepath.ToSlash(relative) == "cmd/rootwelld/watch_api.go" && importPath == "net/http")
-				// The release tool publishes and reads back the image (ADR 0094);
-				// nothing the service runs imports it.
-				allowedReleaseRegistry := filepath.ToSlash(relative) == "internal/ociimage/registry.go" && (importPath == "net" || importPath == "net/http" || importPath == "net/url")
-				if forbiddenImport(importPath) && !allowedProbe && !allowedLoopbackServer && !allowedAddressParser && !allowedDirectoryConnector && !allowedDNSCore && !allowedARIRead && !allowedWebsite && !allowedServeCert && !allowedAlerts && !allowedReleaseRegistry {
-					t.Errorf("forbidden Workbench import %q in %s", importPath, relative)
-				}
-				if importPath == "github.com/denyfirst/rootwell/internal/ociimage" && filepath.ToSlash(relative) != "internal/ociimage/rootwell-image/main.go" {
-					t.Errorf("the release image tool imported outside the release command: %s", relative)
-				}
-				if importPath == "github.com/denyfirst/rootwell/internal/websiteprobe" && filepath.ToSlash(relative) != "cmd/rootwelld/website_check_api.go" {
-					t.Errorf("website network capability outside authenticated explicit endpoint: %s", relative)
-				}
-				if importPath == "github.com/denyfirst/rootwell/internal/browserpfximport" && filepath.ToSlash(relative) != "cmd/rootwell-browser/pfx_import_js.go" {
-					t.Errorf("PFX library decoder outside the browser bridge: %s", relative)
-				}
-				if importPath == "github.com/denyfirst/rootwell/internal/acmestaging" && filepath.ToSlash(relative) != "cmd/rootwelld/renewal_job_operations.go" && filepath.ToSlash(relative) != "cmd/rootwelld/timing_watch.go" && filepath.ToSlash(relative) != "cmd/rootwelld/renewal_timing_api.go" && filepath.ToSlash(relative) != "cmd/rootwelld/dns_operation_api.go" && filepath.ToSlash(relative) != "cmd/rootwelld/acme_directory_api.go" && filepath.ToSlash(relative) != "cmd/rootwelld/acme_registration_api.go" && filepath.ToSlash(relative) != "cmd/rootwelld/acme_order_api.go" && filepath.ToSlash(relative) != "internal/instanceaccess/acme_certificate_linux.go" && filepath.ToSlash(relative) != "internal/instanceaccess/acme_certificate_other.go" ||
-					importPath == "golang.org/x/crypto/acme" && filepath.ToSlash(relative) != "internal/acmestaging/directory.go" && filepath.ToSlash(relative) != "internal/acmestaging/registration.go" && filepath.ToSlash(relative) != "internal/acmestaging/order.go" && filepath.ToSlash(relative) != "internal/acmestaging/validation.go" && filepath.ToSlash(relative) != "internal/acmestaging/certificate.go" {
-					t.Errorf("ACME network authority outside reviewed directory connector: %s", relative)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("scan %s: %v", directory, err)
-		}
-	}
-}
-
-func TestCloudflareProtocolHasOnlyReviewedFreshAuthConsumer(t *testing.T) {
-	_, current, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "internal/acmestaging/cloudflare.go" {
-			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.IsExported() && fn.Name.Name != "CloudflareTXT" {
-					t.Error("DNS protocol exported before custody", fn.Name.Name)
-				}
-			}
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "CloudflareTXT" && rel != "cmd/rootwelld/dns_operation_api.go" && rel != "cmd/rootwelld/renewal_job_operations.go" {
-				t.Error("DNS connector outside fresh-auth transaction", rel)
-			}
-			if id, ok := node.(*ast.Ident); ok {
-				switch id.Name {
-				case "cloudflareRecord", "dnsRecordScope", "dnsRecordState", "dnsCommit", "cfSession", "cfDecodeRecord":
-					if rel != "internal/acmestaging/cloudflare.go" {
-						t.Error("unreviewed DNS protocol consumer", rel, id.Name)
-					}
-				case "pinnedTransportTo":
-					if rel != "internal/acmestaging/cloudflare.go" && rel != "internal/acmestaging/directory.go" {
-						t.Error("unreviewed fixed-host transport consumer", rel)
-					}
-				}
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Local key preparation remains covered separately. Only this new route gains
-// the reviewed staging terms/register/find capability, never orders or URLs.
-func TestStagingRegistrationHasOnlyReviewedAccountClientMethods(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	for path, methods := range map[string]map[string]bool{
-		"internal/acmestaging/directory.go":    {"Discover": true},
-		"internal/acmestaging/registration.go": {"Discover": true, "Register": true, "GetReg": true},
-		"internal/acmestaging/order.go":        {"Discover": true, "AuthorizeOrder": true, "GetOrder": true, "GetAuthorization": true, "DNS01ChallengeRecord": true},
-		"internal/acmestaging/validation.go":   {"Discover": true, "GetOrder": true, "GetAuthorization": true, "DNS01ChallengeRecord": true, "Accept": true},
-		"internal/acmestaging/certificate.go":  {"Discover": true, "GetOrder": true, "GetAuthorization": true, "CreateOrderCert": true, "FetchCert": true},
-	} {
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			id, ok := selector.X.(*ast.Ident)
-			if ok && id.Name == "client" && !methods[selector.Sel.Name] {
-				t.Errorf("unreviewed account client operation: %s in %s", selector.Sel.Name, path)
-			}
-			return true
-		})
-	}
-}
-
-func forbiddenImport(path string) bool {
-	return path == "net" || strings.HasPrefix(path, "net/") || path == "os/exec" || path == "plugin" || path == "unsafe" ||
-		path == "golang.org/x/crypto/openpgp" || strings.HasPrefix(path, "golang.org/x/crypto/openpgp/")
-}
-
-func TestCloudflareCredentialCannotEscapeConfigurationBoundary(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
-		ast.Inspect(file, func(n ast.Node) bool {
-			id, ok := n.(*ast.Ident)
-			if ok && (id.Name == "cloudflarePayload" || id.Name == "cloudflareConfigKey") && relative != "internal/inventorystore/cloudflare_config.go" {
-				t.Errorf("credential handling outside configuration boundary: %s", relative)
-			}
-			if ok && id.Name == "openCloudflareConfig" && relative != "internal/inventorystore/cloudflare_config.go" && relative != "internal/inventorystore/manifest.go" && relative != "internal/inventorystore/dns_plan.go" && relative != "internal/inventorystore/dns_operation.go" {
-				t.Errorf("credential borrower before reviewed DNS lease: %s", relative)
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestDNSPlanCustodyHasOnlyReviewedLockedConsumers(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	allowed := map[string]bool{"internal/inventorystore/dns_plan.go": true, "internal/instanceaccess/dns_plan_linux.go": true, "internal/instanceaccess/dns_plan_other.go": true}
-	allowed["internal/inventorystore/dns_operation.go"] = true
-	allowed["internal/instanceaccess/dns_operation_linux.go"] = true
-	allowed["internal/instanceaccess/dns_operation_other.go"] = true
-	allowed["cmd/rootwelld/dns_operation_api.go"] = true
-	allowed["cmd/rootwelld/renewal_job_operations.go"] = true // separate scoped grant; transaction-only fence below
-	exports := map[string]bool{"ReadStagingDNSPlan": true, "PrepareStagingDNSPlan": true, "BeginStagingDNSAttempt": true, "DeferStagingDNSAttempt": true}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
-		metadataOnly := relative == "internal/inventorystore/dns_plan.go"
-		cleared := map[*ast.SelectorExpr]bool{}
-		if metadataOnly {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if ok && fn.Name.IsExported() && !exports[fn.Name.Name] {
-					t.Errorf("DNS plan exposes unreviewed authority: %s", fn.Name.Name)
-				}
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				id, ok := call.Fun.(*ast.Ident)
-				if ok && id.Name == "clear" && len(call.Args) == 1 {
-					if s, ok := call.Args[0].(*ast.SelectorExpr); ok && s.Sel.Name == "Token" {
-						cleared[s] = true
-					}
-				}
-				return true
-			})
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if id.Name == "executeStagingDNSAttemptAt" && relative != "internal/inventorystore/dns_operation.go" || (id.Name == "beginDNSOperationAt" || id.Name == "deferStagingDNSAttemptAt") && relative != "internal/inventorystore/dns_plan.go" && relative != "internal/inventorystore/dns_operation.go" {
-					t.Error("runtime DNS clock override", relative)
-				}
-				if (id.Name == "BeginStagingDNSOperation" || id.Name == "ExecuteStagingDNSAttempt") && relative != "internal/inventorystore/dns_operation.go" && relative != "internal/instanceaccess/dns_operation_linux.go" {
-					t.Error("DNS route bypasses locked transaction", relative)
-				}
-				if (id.Name == "RunStagingDNS" || id.Name == "RunOperatorDNSMaintenance") && relative != "internal/instanceaccess/dns_operation_linux.go" && relative != "internal/instanceaccess/dns_operation_other.go" && relative != "cmd/rootwelld/dns_operation_api.go" && !(relative == "cmd/rootwelld/renewal_job_operations.go" && id.Name == "RunStagingDNS") {
-					t.Error("unreviewed DNS transaction consumer", relative)
-				}
-				if relative == "cmd/rootwelld/dns_operation_api.go" && (id.Name == "DNSAttempt" || id.Name == "PrepareStagingDNSPlan" || id.Name == "BeginStagingDNSAttempt" || id.Name == "DeferStagingDNSAttempt") {
-					t.Error("DNS API invokes unlocked custody step", id.Name)
-				}
-			}
-			if id, ok := n.(*ast.Ident); ok && (exports[id.Name] || id.Name == "DNSAttempt") && !allowed[relative] {
-				t.Errorf("DNS intent wired before explicit reviewed route: %s", relative)
-			}
-			if s, ok := n.(*ast.SelectorExpr); ok && metadataOnly && s.Sel.Name == "Token" && !cleared[s] {
-				t.Error("planning consumes a credential instead of only clearing validation bytes")
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestCertificateConnectorFixedStagingBoundary(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		connector := filepath.ToSlash(relative) == "internal/acmestaging/certificate.go"
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && connector && fn.Recv == nil && fn.Name.IsExported() && fn.Name.Name != "Certificate" {
-				t.Errorf("live exported certificate capability before custody integration: %s", fn.Name.Name)
-			}
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			id, ok := n.(*ast.Ident)
-			if ok && !connector && (id.Name == "certificateOrder" || id.Name == "certificateTransport") {
-				t.Errorf("certificate connector wired outside reviewed boundary: %s", relative)
-			}
-			if selector, ok := n.(*ast.SelectorExpr); ok && selector.Sel.Name == "Certificate" {
-				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "acmestaging" && filepath.ToSlash(relative) != "cmd/rootwelld/acme_order_api.go" && filepath.ToSlash(relative) != "cmd/rootwelld/renewal_job_operations.go" {
-					t.Errorf("certificate transport outside fresh-auth route: %s", relative)
-				}
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestIssuanceExecutionReviewedBoundaries(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	allowed := map[string]bool{"internal/inventorystore/issuance.go": true, "internal/inventorystore/completion.go": true, "internal/instanceaccess/acme_completion_linux.go": true, "internal/instanceaccess/acme_completion_other.go": true, "internal/instanceaccess/acme_issuance_linux.go": true, "internal/instanceaccess/acme_issuance_other.go": true}
-	allowed["internal/instanceaccess/acme_certificate_linux.go"] = true
-	allowed["internal/instanceaccess/acme_certificate_other.go"] = true
-	allowed["cmd/rootwelld/acme_order_api.go"] = true
-	names := map[string]bool{"RunStagingIssuance": true, "WithStagingIssuance": true, "BeginStagingIssuance": true, "ObserveStagingIssuance": true, "FinishStagingIssuance": true, "finishStagingIssuance": true, "CompleteStagingIssuance": true}
-	names["RunStagingCertificate"], names["runStagingCertificate"] = true, true
-	names["ConstrainStagingIssuance"] = true
+	files := 0
 	for _, directory := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -384,133 +33,218 @@ func TestIssuanceExecutionReviewedBoundaries(t *testing.T) {
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				return err
-			}
 			relative, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
-			relative = filepath.ToSlash(relative)
-			if allowed[relative] && relative != "cmd/rootwelld/acme_order_api.go" {
-				for _, imp := range file.Imports {
-					p, err := strconv.Unquote(imp.Path.Value)
-					if err != nil || forbiddenImport(p) || (p == "github.com/denyfirst/rootwell/internal/acmestaging" && relative != "internal/instanceaccess/acme_certificate_linux.go" && relative != "internal/instanceaccess/acme_certificate_other.go") || p == "golang.org/x/crypto/acme" {
-						t.Errorf("live network authority in intent custody: %s", relative)
-					}
-				}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				return err
 			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if ok && names[id.Name] && !allowed[relative] && !(relative == "cmd/rootwelld/renewal_job_operations.go" && id.Name == "RunStagingCertificate") {
-					t.Errorf("intent execution wired before pair/receipt/UI review: %s", relative)
-				}
-				if ok && names[id.Name] && relative == "cmd/rootwelld/acme_order_api.go" && id.Name != "RunStagingCertificate" {
-					t.Errorf("route bypasses the locked transaction: %s", id.Name)
-				}
-				if ok && id.Name == "runStagingCertificate" && relative != "internal/instanceaccess/acme_certificate_linux.go" {
-					t.Errorf("runtime receipt checker override: %s", relative)
-				}
-				if ok && id.Name == "finishStagingIssuance" && relative != "internal/inventorystore/completion.go" {
-					t.Errorf("runtime pinned trust override: %s", relative)
-				}
-				return true
-			})
+			files++
+			look(filepath.ToSlash(relative), file)
 			return nil
 		})
+		if err != nil {
+			t.Fatalf("scan %s: %v", directory, err)
+		}
+	}
+	if files < 100 {
+		t.Fatalf("only %d files were read", files)
+	}
+}
+
+// imports are the packages file imports.
+func imports(t *testing.T, file *ast.File) []string {
+	t.Helper()
+	var all []string
+	for _, i := range file.Imports {
+		path, err := strconv.Unquote(i.Path.Value)
 		if err != nil {
 			t.Fatal(err)
 		}
+		all = append(all, path)
+	}
+	return all
+}
+
+// reaching are the files that import something with which a program can reach a
+// network or another program, and what each imports. net/netip only reads
+// addresses, and net/url only their written form.
+var reaching = map[string][]string{
+	// A probe of its own, which the person runs.
+	"cmd/rootwell-probe/main.go": {"net"},
+
+	// The service: the address it listens on, and what it answers. None of these
+	// calls anywhere, but for website_check_api.go, on a person's word.
+	"cmd/rootwelld/main.go":              {"net", "net/http"},
+	"cmd/rootwelld/gate.go":              {"net/http"},
+	"cmd/rootwelld/session.go":           {"net", "net/http", "net/netip"},
+	"cmd/rootwelld/static.go":            {"net/http"},
+	"cmd/rootwelld/page_key.go":          {"net/http"},
+	"cmd/rootwelld/device.go":            {"net/http"},
+	"cmd/rootwelld/account_api.go":       {"net/http"},
+	"cmd/rootwelld/passkey_api.go":       {"net/http"},
+	"cmd/rootwelld/installation_api.go":  {"net/http"},
+	"cmd/rootwelld/own_certificate.go":   {"net/http"},
+	"cmd/rootwelld/inventory_api.go":     {"net/http"},
+	"cmd/rootwelld/certificate_api.go":   {"net/http"},
+	"cmd/rootwelld/request_api.go":       {"net/http"},
+	"cmd/rootwelld/alerts_api.go":        {"net/http"},
+	"cmd/rootwelld/watch_api.go":         {"net/http"},
+	"cmd/rootwelld/website_check_api.go": {"net/http"},
+
+	// Addresses as values, with no socket.
+	"internal/csrworkbench/request.go": {"net/netip"},
+	"internal/netpolicy/policy.go":     {"net/netip"},
+	"internal/servecert/servecert.go":  {"net", "net/netip"},
+
+	// Website check (ADR 0090).
+	"internal/websiteprobe/probe.go":  {"net", "net/netip"},
+	"internal/websiteprobe/target.go": {"net/netip", "net/url"},
+
+	// Alerts, to the person's mail server and Telegram alone (ADR 0092).
+	"internal/alerts/email.go":    {"net", "net/mail", "net/netip", "net/smtp"},
+	"internal/alerts/telegram.go": {"net", "net/http"},
+
+	// Renewals, to Let's Encrypt, deSEC and the DNS alone (ADR 0135).
+	"internal/letsencrypt/letsencrypt.go": {"net/http", "net/url"},
+	"internal/letsencrypt/renewal.go":     {"net/http"},
+	"internal/desec/desec.go":             {"net/http", "net/url"},
+	"internal/dnslook/dnslook.go":         {"net", "net/netip"},
+
+	// The release tool publishes and reads back the image (ADR 0094). Nothing the
+	// service runs imports it.
+	"internal/ociimage/registry.go": {"net", "net/http", "net/url"},
+
+	// For tests alone (TestWhatIsForTestsStaysInTests).
+	"internal/desec/desectest/desectest.go": {"net/http", "net/http/httptest"},
+	"internal/acmelab/acmelab.go":           {"net", "net/http", "net/netip", "os/exec"},
+}
+
+func reaches(path string) bool {
+	return path == "net" || strings.HasPrefix(path, "net/") || path == "os/exec" || path == "plugin" || path == "unsafe" ||
+		path == "golang.org/x/crypto/openpgp" || strings.HasPrefix(path, "golang.org/x/crypto/openpgp/") ||
+		path == "golang.org/x/net" || strings.HasPrefix(path, "golang.org/x/net/")
+}
+
+// onlyFrom are packages that only the files named may import. One with no file is
+// for nobody yet.
+var onlyFrom = map[string][]string{
+	module + "internal/ociimage":         {"internal/ociimage/rootwell-image/main.go"},
+	module + "internal/websiteprobe":     {"cmd/rootwelld/website_check_api.go"},
+	module + "internal/browserpfximport": {"cmd/rootwell-browser/pfx_import_js.go"},
+	// The Go team's ACME client, and their reader of DNS messages, stay where what
+	// they are given and give back is held to Rootwell's own rules.
+	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go"},
+	"golang.org/x/net/dns/dnsmessage": {"internal/dnslook/dnslook.go"},
+	// The engine of the renewals will be the one that uses these three. Until it is
+	// here, no program reaches Let's Encrypt or anybody's DNS.
+	module + "internal/letsencrypt":   nil,
+	module + "internal/desec":         nil,
+	module + "internal/dnslook":       nil,
+	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go"},
+}
+
+func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {
+	used := map[string]bool{}
+	sources(t, func(name string, file *ast.File) {
+		for _, path := range imports(t, file) {
+			if files, held := onlyFrom[path]; held {
+				if !slices.Contains(files, name) {
+					t.Errorf("%s imports %s, which is not for it", name, path)
+				}
+				used[name+" "+path] = true
+				continue
+			}
+			if !reaches(path) {
+				continue
+			}
+			if !slices.Contains(reaching[name], path) {
+				t.Errorf("%s imports %s and is not on the list of files that may", name, path)
+			}
+			used[name+" "+path] = true
+		}
+	})
+	// A line for a file that is gone, or no longer needs it, would let a later one
+	// of that name through unread.
+	for name, paths := range reaching {
+		for _, path := range paths {
+			if !used[name+" "+path] {
+				t.Errorf("%s no longer imports %s; take it off the list", name, path)
+			}
+		}
+	}
+	for path, files := range onlyFrom {
+		for _, name := range files {
+			if !used[name+" "+path] {
+				t.Errorf("%s no longer imports %s; take it off the list", name, path)
+			}
+		}
 	}
 }
 
-func TestClosedRequestHistoryCannotBecomeNetworkOrRuntimeAuthority(t *testing.T) {
-	_, current, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
-	allowedClose := map[string]bool{"internal/inventorystore/closed_requests.go": true, "internal/instanceaccess/acme_new_request_linux.go": true, "internal/instanceaccess/acme_new_request_other.go": true, "cmd/rootwelld/acme_order_api.go": true}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		ast.Inspect(file, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok {
-				if (ident.Name == "CloseStagingRequest" || ident.Name == "ReadNewStagingRequest") && !allowedClose[rel] && !(rel == "cmd/rootwelld/renewal_job_operations.go" && ident.Name == "CloseStagingRequest") {
-					t.Errorf("unreviewed closed scope consumer: %s", rel)
+// Each connector can be pointed at a server of a test's own, by NewAt. No program
+// may do so: where a key, a token or a question goes is not a setting.
+func TestConnectorsReachTheirOwnHostsAlone(t *testing.T) {
+	calls := map[string]int{}
+	sources(t, func(name string, file *ast.File) {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "NewAt" {
+				if pkg, ok := s.X.(*ast.Ident); ok && slices.Contains([]string{"letsencrypt", "desec", "dnslook"}, pkg.Name) {
+					t.Errorf("%s points a connector at a host of its own", name)
 				}
-				if (ident.Name == "closedScope" || ident.Name == "openClosedRequest" || ident.Name == "closeStagingRequestAt") && rel != "internal/inventorystore/closed_requests.go" && !(ident.Name == "openClosedRequest" && rel == "internal/inventorystore/renewal.go") {
-					t.Errorf("historical scope exported outside validator: %s", rel)
-				}
-				if ident.Name == "beginStagingOrderAt" && rel != "internal/inventorystore/orders.go" {
-					t.Errorf("runtime new-order clock override: %s", rel)
-				}
-			}
-			if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "historical" && rel != "internal/inventorystore/closed_requests.go" && rel != "internal/inventorystore/issuance.go" && rel != "internal/inventorystore/dns_plan.go" && rel != "internal/inventorystore/dns_operation.go" {
-				t.Errorf("historical flag outside bound validator: %s", rel)
 			}
 			return true
 		})
-		return nil
+		at := name[:strings.LastIndexByte(name, '/')]
+		if !slices.Contains([]string{"internal/letsencrypt", "internal/desec", "internal/dnslook"}, at) {
+			return
+		}
+		for _, declared := range file.Decls {
+			fn, _ := declared.(*ast.FuncDecl)
+			ast.Inspect(declared, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "NewAt" {
+					return true
+				}
+				calls[at]++
+				own, _ := call.Args[0].(*ast.Ident)
+				if fn == nil || fn.Name.Name != "New" || own == nil || own.Name != "Directory" && own.Name != "Endpoint" {
+					t.Errorf("%s calls NewAt with something else than its own host", name)
+				}
+				return true
+			})
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
+	if calls["internal/letsencrypt"] != 1 || calls["internal/desec"] != 1 || len(calls) != 2 {
+		t.Errorf("NewAt is called %v times; update this guard", calls)
 	}
 }
 
-func TestManualRenewalConsumersStayInsideReviewedCustodyAndGate(t *testing.T) {
-	_, current, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
-	allowed := map[string]map[string]bool{
-		"BeginStagingRenewal":      {"internal/inventorystore/renewal.go": true, "internal/instanceaccess/acme_order_linux.go": true},
-		"ReadStagingRenewalSource": {"internal/inventorystore/renewal.go": true, "internal/instanceaccess/acme_renewal_linux.go": true, "internal/instanceaccess/acme_renewal_other.go": true, "cmd/rootwelld/acme_order_api.go": true},
-		"ReadStagingRenewalResult": {"internal/inventorystore/renewal_result.go": true, "internal/instanceaccess/acme_renewal_linux.go": true, "internal/instanceaccess/acme_renewal_other.go": true, "cmd/rootwelld/acme_order_api.go": true},
-		"RunStagingRenewalOrder":   {"internal/instanceaccess/acme_order_linux.go": true, "internal/instanceaccess/acme_order_other.go": true, "cmd/rootwelld/acme_order_api.go": true, "cmd/rootwelld/renewal_job_operations.go": true},
-		"runStagingOrder":          {"internal/instanceaccess/acme_order_linux.go": true},
-		"renewalSource":            {"internal/inventorystore/renewal.go": true, "internal/inventorystore/renewal_cycle.go": true},
-		"completedRenewalSources":  {"internal/inventorystore/renewal.go": true, "internal/inventorystore/automation_status.go": true, "internal/inventorystore/renewal_timing.go": true, "internal/inventorystore/renewal_timing_operation.go": true},
-		"checkRenewalBinding":      {"internal/inventorystore/renewal.go": true, "internal/inventorystore/closed_requests.go": true},
-		"renewalKeyFingerprint":    {"internal/inventorystore/renewal.go": true, "internal/inventorystore/closed_requests.go": true},
-	}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+// What is for tests alone runs programs, makes weak keys or stands in for somebody
+// else. No program may hold it.
+func TestWhatIsForTestsStaysInTests(t *testing.T) {
+	packages := map[string]bool{"internal/pfxfixture": false, "internal/acmelab": false, "internal/desec/desectest": false}
+	sources(t, func(name string, file *ast.File) {
+		at := name[:strings.LastIndexByte(name, '/')]
+		if _, forTests := packages[at]; forTests {
+			packages[at] = true
+			return // one may use another
 		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		ast.Inspect(file, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok {
-				if files, guarded := allowed[ident.Name]; guarded && !files[rel] {
-					t.Errorf("unreviewed renewal consumer: %s (%s)", rel, ident.Name)
-				}
+		for _, path := range imports(t, file) {
+			if _, forTests := packages[strings.TrimPrefix(path, module)]; forTests {
+				t.Errorf("%s holds %s, which is for tests alone", name, path)
 			}
-			return true
-		})
-		return nil
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
+	for name, found := range packages {
+		if !found {
+			t.Errorf("%s moved; update this guard", name)
+		}
 	}
 }
 
@@ -545,93 +279,4 @@ func TestPFXImportPreparationHasNoNetworkOrCustodyAuthority(t *testing.T) {
 		}
 		return true
 	})
-}
-
-// The PFX fixture builder derives PKCS#12 keys for tests only. No binary may
-// link it.
-func TestPFXFixtureBuilderIsTestOnly(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	found := false
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		for _, imported := range file.Imports {
-			if value, _ := strconv.Unquote(imported.Path.Value); value == "github.com/denyfirst/rootwell/internal/pfxfixture" {
-				t.Errorf("%s links the test-only PFX fixture builder", path)
-			}
-		}
-		if file.Name.Name == "pfxfixture" {
-			found = true
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !found {
-		t.Fatal("the PFX fixture builder moved; update this guard")
-	}
-}
-
-func TestStagingReceiptHasNoNetworkStorageOrSigningAuthority(t *testing.T) {
-	_, currentFile, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
-	allowed := map[string]bool{"bytes": true, "crypto/rsa": true, "crypto/sha256": true, "crypto/x509": true,
-		"embed": true, "encoding/asn1": true, "encoding/hex": true, "errors": true, "slices": true, "strings": true, "time": true,
-		"github.com/denyfirst/rootwell/internal/acmecertrequest": true,
-		"github.com/denyfirst/rootwell/internal/certinspect":     true, "github.com/denyfirst/rootwell/internal/certverify": true}
-	for _, path := range []string{"internal/acmecertificate/check.go", "internal/acmecertificate/trust.go"} {
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, imported := range file.Imports {
-			value, err := strconv.Unquote(imported.Path.Value)
-			if err != nil || !allowed[value] || (imported.Name != nil && !(value == "embed" && imported.Name.Name == "_")) {
-				t.Errorf("unreviewed receipt import in %s: %s", path, imported.Path.Value)
-			}
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			s, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			id, ok := s.X.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			switch id.Name {
-			case "acmecertrequest":
-				if s.Sel.Name != "Check" {
-					t.Errorf("receipt gained key generation/signing: %s", s.Sel.Name)
-				}
-			case "x509":
-				if s.Sel.Name != "ParseCertificateRequest" && s.Sel.Name != "NewCertPool" {
-					t.Errorf("unreviewed X.509 receipt operation: %s", s.Sel.Name)
-				}
-			case "certverify":
-				if s.Sel.Name != "CheckCertificatePolicy" && s.Sel.Name != "ParseTrustAnchors" {
-					t.Errorf("unreviewed receipt trust operation: %s", s.Sel.Name)
-				}
-			case "asn1":
-				if s.Sel.Name != "Unmarshal" {
-					t.Errorf("receipt gained ASN.1 generation: %s", s.Sel.Name)
-				}
-			}
-			return true
-		})
-	}
 }

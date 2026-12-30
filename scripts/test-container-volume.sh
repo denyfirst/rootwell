@@ -68,16 +68,16 @@ fi
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --env ROOTWELL_CA_TRUST_DRILL=1 rootwell-ca-trust-drill:ci \
-  -test.run '^TestStagingContainerSystemTrustWithoutNetwork$' -test.v
+  -test.run '^TestThePublicRootsOfTheContainerAreFound$' -test.v
 # Availability sabotage in a separate offline process: hide both root sources.
 if trust_failure="$(docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --env ROOTWELL_CA_TRUST_DRILL=1 \
   --env SSL_CERT_FILE=/missing/rootwell-ca.pem --env SSL_CERT_DIR=/missing/rootwell-certs \
-  rootwell-ca-trust-drill:ci -test.run '^TestStagingContainerSystemTrustWithoutNetwork$' -test.v 2>&1)"; then
+  rootwell-ca-trust-drill:ci -test.run '^TestThePublicRootsOfTheContainerAreFound$' -test.v 2>&1)"; then
   echo "missing-root sabotage was not detected" >&2
   exit 1
 fi
-if ! grep -Fq 'serving trust-base has no loadable system roots' <<< "$trust_failure"; then
+if ! grep -Fq 'the serving image has no public roots' <<< "$trust_failure"; then
   echo "missing-root drill failed for an unexpected reason" >&2
   exit 1
 fi

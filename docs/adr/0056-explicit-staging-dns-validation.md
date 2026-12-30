@@ -1,5 +1,8 @@
 # ADR 0056 — Explicit staging DNS validation and read-only reconciliation
 
+> **Superseded on 30 December 2026** by [ADR 0135](0135-certificates-that-renew-themselves.md):
+> the code this record speaks of is gone. It stays as history.
+
 Date: 2026-10-11. First increment of the approved validation → issuance/pair
 storage → renewal → DNS automation wave. Linux single-operator development.
 Porch, offline Workbench, production CA and DNS provider credentials unchanged.

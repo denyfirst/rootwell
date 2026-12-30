@@ -8,6 +8,47 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C129 — The renewal connectors reach their own hosts, write only proofs, and take only the certificate asked for (ADR 0135)
+
+**Where they reach.** Let's Encrypt's address and deSEC's are part of the code. Each client
+sends its requests, over HTTPS and to a server the public roots vouch for, to that host
+alone: through no proxy, after no redirect, and to no address on another host that an answer
+names. A name server is asked only at an address of the internet. Only a test can point a
+connector elsewhere, and no program holds one yet: the engine that comes next will.
+
+**What may be written.** A deSEC token is refused, before anything is written with it, when it
+can manage tokens, may write by default, may write another type than `TXT` or in every zone,
+or may write in a zone that holds something else than proofs at names that are not for them.
+Only a value that has the form of a proof is written or removed, and only that value: what
+else stands at the same name stays.
+
+**What is taken.** A certificate is returned only when its key is the one the request was made
+with, its names are exactly those asked for, counting the kinds Go passes over, it is for
+servers, it is valid now, every certificate that came is signed by the next, and they lead to
+a public root.
+
+**What is said.** A failure is one of a few reasons of Rootwell's own, with how long to wait
+and which of the person's names it is about. No word of an answer, and no token, is in it.
+Answers are bounded, and a wait that is asked for is passed on when it is long.
+
+An agreement is agreed to only when it is still the one a person was shown.
+
+Guarded by `TestConnectorsReachTheirOwnHostsAlone`, `TestWhatIsForTestsStaysInTests`,
+`TestWorkbenchHasNoNetworkOrProcessImports`, `TestEveryAddressIsOnTheAuthoritysOwnHost`,
+`TestRequestsGoToOneHostAloneAndAnswersEnd`, `TestTheClientOfTheRealAuthority`,
+`TestDeSECClientTakesOnlyWhatItCanSend`, `TestRecordsOfAnotherNameAreNotTheAnswer`,
+`TestTheServersOfAZoneAreOnTheInternet`, `TestDeSECTokenMayWriteProofsAndNothingElse`,
+`TestDeSECZoneForProofsHoldsNothingElse`, `TestDeSECTokenThatIsNotOneIsRefused`,
+`TestDeSECChangesOnlyItsOwnValues`, `TestDeSECRefusesWhatIsNoProof`,
+`TestDeSECAnswersThatCannotBeReadRefuse`, `TestOnlyTheCertificateAskedForIsTaken`,
+`TestACertificateForSomebodyElseIsNotReturned`, `TestOnlyARequestForTheOrdersNamesIsSent`,
+`TestAnOrderIsForTheNamesAskedFor`, `TestAFailureIsAReasonAndNeverTheAuthoritysWords`,
+`TestAProofThatIsNotFoundNamesItsName`, `TestAnswersAreBoundedAndReadable`,
+`TestTheAgreementIsTheOneAPersonAgreedTo`, `TestThePublicRootsOfTheContainerAreFound`,
+`FuzzCertificateChain`, `FuzzDeSECAnswer` and `FuzzDNSAnswer`; and against Let's Encrypt's
+own test authority by `TestLabCertificateFromEndToEnd`, `TestLabFailuresSayWhatFailed` and
+`TestLabAccountKeyIsChanged`.
+
 ## C128 — What a computer comes to trust is the vault's own authority, taken over SSH (ADR 0131)
 
 `rootwelld authority` writes the certificate of the authority in the vault, the one that
@@ -2285,7 +2326,7 @@ Guarded by `TestInspectModernPFXPublicOnly`,
 `TestPreflightRefusesUnsupportedLayoutsBeforePassword`,
 `TestOpenLendsOnlyTheMatchingKeyAndRefusesNoCallback`,
 `TestCodeNamesEachRefusal`, `TestBuilderAgreesWithPinnedDecoder`,
-`TestPFXFixtureBuilderIsTestOnly`,
+`TestWhatIsForTestsStaysInTests`,
 `TestInspectModernOpenSSLGeneratedPFX`,
 `FuzzPFXPreflight`, `TestPFXInspectShowsOnlyPublicSummary`, and
 `TestPFXInspectRefusesNonTTYAndWrongPasswordWithoutPartialOutput`, and
@@ -2503,28 +2544,8 @@ return with renewal in Phase 3c, as sealed vault records (C107).
 
 ## C101 — A production profile cannot promote staging identity or test trust
 
-ADR0081 supplies two immutable fixed-environment descriptions and separate
-offline production receipt trust. Zero/unknown profiles never choose a default
-or endpoint. Account/order/resource identities cannot cross origins, account
-bindings, aliases, credentials or unbounded/normalised paths. Existing runtime
-validators explicitly select staging only. The catalog cannot connect, derive
-keys, mutate state or grant authority.
-
-Production receipt checking uses only embedded pinned ISRG X1/X2 and all exact
-key/CSR/name/usage/expiry/bounded-chain constraints. Staging roots never enter
-that pool; response-provided/changed/duplicate/substituted roots are refused.
-Only successful checking produces non-test evidence; failures have no partial
-result. No host trust or fetching. No production runtime route/consumer may be
-added before separate authenticated environment custody and grant review.
-
-Guards: `TestFixedACMEProfilesSeparateOriginsAccountsAndNamespaces`,
-`TestFixedACMEProfilesUnknownAndMalformedNeverSelectDefault`,
-`TestLegacyOrderValidationCannotSelectProduction`,
-`TestProductionReceiptTrustIsFixedIndependentAndNeverIncludesStaging`,
-`TestProductionReceiptUsesAllBindingConstraintsWithoutRuntimeRootOverride`,
-`TestFixedACMEProfilesCannotBecomeRuntimePromotionOrTrustConfiguration`,
-`FuzzFixedACMEProfileURLs`. These are layered synthetic/offline proofs, not a
-real CA issuance, live DNS interoperability or independent release audit claim.
+Retired on 30 December 2026 (ADR 0135): there is one authority and one address, and both
+are part of the code (C129). The two fixed profiles are gone.
 
 ## C100 — A complete renewal borrows only its original ready session
 
@@ -2561,28 +2582,12 @@ the provider wait across every CA route is gone with those routes.
 
 Retired on 23 November 2026 with the session-bound ACME automation (ADR 0088):
 the saved renewal timing is gone. The offline ARI policy and protocol stay
-under C92 and C93.
+under C92.
 
 ## C93 — Staging ARI protocol cannot gain credentials or arbitrary endpoints
 
-ADR0073 permits an internal two-GET fixed staging component only. Validate bounded
-public non-replaced/current certificate before DNS; missing directory support
-sends no certificate ID. Exact advertised resource, public DNS/numeric pin/TLS,
-8s total, bounded headers/body/JSON, no proxy/redirect/retry/compression, one-use
-budget and repeated permission/expiry checks. Fixed errors carry only bounded
-wait hints, no raw body/URL/metadata. No signer/token/key, exported live function,
-runtime consumer, saved state or UI authority before source-bound custody review.
-
-Guards: `TestARIProtocolTwoPinnedPublicGETsNoCredentialsOrRedirects`,
-`TestARIProtocolMissingAdvertisementDoesNotFetchCertificateID`,
-`TestARIProtocolSourcePermissionAndExpiryRefuseBeforeDNS`,
-`TestARIProtocolUntrustedResponsesCannotAddNetworkOrPartialInformation`,
-`TestARIProtocolRevocationAndDeadlineCannotPublishLateResult`,
-`TestARIProtocolOneUseURIAndRequestBudget`,
-`TestARIProtocolUnsafeDNSAndPreSendRevocationCannotDiscloseID`,
-`FuzzStagingARIURI`, `TestRenewalPolicyCannotAcquireRuntimeOrNetworkAuthority` and inherited pinned
-transport/ARI parser/identifier/fuzz guards. Actual compiling two-way sabotage
-is recorded in ADR0073; fake TLS is not live interoperability or production audit.
+Retired on 30 December 2026 (ADR 0135): the staging protocol is gone. Its question is asked
+again by `internal/letsencrypt`, unsigned and without an account (C129).
 
 ## C92 — Offline ARI policy cannot become renewal authority
 
@@ -2607,27 +2612,14 @@ Guards: `TestARIInformationStrictBoundsCanonicalMeaningAndNoURLAuthority`,
 ## C70 — ACME setup checking grants no network, storage or issuance authority
 
 Retired on 23 November 2026 with the session-bound ACME automation
-(ADR 0088): the staging setup route and its page are gone. The syntax check
-in `internal/acmeplan` stays for Phase 3c and still grants no capability
-(`TestACMEPlanChecksSyntaxWithoutGrantingCapabilities`).
+(ADR 0088): the staging setup route and its page are gone. The syntax check that
+stayed behind them went on 30 December 2026 (ADR 0135).
 
 ## C71 — Staging directory reachability cannot become enrollment or arbitrary egress
 
 Retired on 23 November 2026 with the session-bound ACME automation (ADR 0088):
-the directory route, its consent and its page are gone. The directory client
-in `internal/acmestaging` stays for Phase 3c with no runtime caller. It
-still makes one pinned, secret-free TLS GET to a fixed host, dials public
-addresses only, follows no proxy, redirect or retry, and parses a bounded
-answer (`TestDirectoryDiscoveryUsesOnePinnedTLSGETWithoutSecrets`,
-`TestDirectoryRefusesPrivateMixedDNSAndRevokedConsentBeforeDial`,
-`TestDirectorySpecialAddressesAreDenied`,
-`TestDirectoryResponseRefusalsNeverRetryOrReflect`,
-`TestDirectoryStrictBoundedParser`,
-`TestDirectoryTransportCannotFollowEndpointsOrSendTwice`,
-`TestStagingLivePlatformBoundary`,
-`TestStagingContainerSystemTrustWithoutNetwork`,
-`FuzzStagingDirectory`). The offline Workbench still cannot import it
-(`TestWorkbenchHasNoNetworkOrProcessImports`).
+the directory route, its consent and its page are gone. The directory client that
+stayed went on 30 December 2026 (ADR 0135); C129 holds the one that took its place.
 
 ## C72 — Local staging account-key custody is not CA registration
 
@@ -2638,18 +2630,9 @@ image. Account keys return in Phase 3c, as sealed vault records (C107).
 ## C73 — Same-key registration cannot become issuance or a blind retry
 
 Retired on 23 November 2026 with the session-bound ACME automation
-(ADR 0088): the registration route, its pending intent and the saved
-account are gone. The registration client in `internal/acmestaging`
-stays for Phase 3c with no runtime caller. It still sends only the
-same-key JWS in at most three pinned requests, and refuses changed
-terms, malformed or foreign answers and lost authority without a retry
-(`TestRegistrationUsesRealSameKeyJWSAndOnlyThreePinnedRequests`,
-`TestRegistrationTermsMismatchRefusesBeforeNonceAndPOST`,
-`TestRegistrationStrictAbsentReconciliationNeverCreates`,
-`TestRegistrationRefusesMalformedForeignAndUncertainAccountWithoutRetry`,
-`TestRegistrationRefusesUnsafeDirectoryNonceAndLostAuthority`,
-`TestRegistrationParentDeadlineBoundsStalledAccountBody`,
-`FuzzStagingRegistrationResponse`).
+(ADR 0088): the registration route, its pending intent and the saved account are
+gone. The registration client that stayed went on 30 December 2026 (ADR 0135); C129
+holds the one that took its place.
 
 ## C69 — Saved-key attachment never overwrites or silently transfers a secret
 
@@ -2737,103 +2720,32 @@ C108–C111. See ADR 0055. VM assertions are not browser visual QA.
 ## C75 — Manual DNS instructions cannot recreate an uncertain order or claim verification
 
 Retired on 23 November 2026 with the session-bound ACME automation (ADR 0088):
-the manual DNS order route, its saved order and its page are gone. The order
-model in `internal/acmeorder` and the order client in `internal/acmestaging`
-stay for Phase 3c with no runtime caller. Names and digests are still bounded
-and canonical; only account-bound order requests go to the fixed staging
-origin; unsafe locations, unapproved methods and late revocation are refused
-without a retry (`TestManualDNSNamesURLsAndDigestAreBoundedCanonical`,
-`TestManualDNSOrderUsesAccountBoundJWSAndPreservesBothTXTValues`,
-`TestManualDNSOrderCheckpointsBeforeStalledOrMalformedBody`,
-`TestManualDNSOrderRefusesUnsafeLocationFailedCheckpointAndAuthzWithoutRetry`,
-`TestManualDNSOrderPreflightAndLateRevocationRefuseAuthority`,
-`TestManualDNSJWSGuardRejectsWritePayloadAndUnapprovedDestination`,
-`TestManualDNSTransportRefusesUnapprovedMethodsPathsAndBudgetBeforeIO`,
-`FuzzManualDNSCAResponse`).
+the manual DNS order route, its saved order and its page are gone. The order client
+that stayed went on 30 December 2026 (ADR 0135); C129 holds the one that took its
+place.
 
 ## C76 — CA DNS validation is explicit, complete and never blindly replayed
 
 Retired on 23 November 2026 with the session-bound ACME automation
-(ADR 0088): the DNS validation route and its saved intent are
-gone. The validation code stays for Phase 3c with no runtime caller. A
-verdict still needs a ready order and every authorization valid,
-and Accept is sent only for the complete acknowledged scope, never
-replayed (`TestValidationVerdictRequiresReadyAndEveryAuthorization`,
-`TestDNSValidationAcceptsOnlyCompleteAcknowledgedScopeAndRefreshNeverWrites`,
-`TestDNSValidationRejectsChangedOrPartialScopeBeforeAnyAccept`,
-`TestDNSValidationMalformedAcceptClosesAuthorityWithoutRetryOrPartialOutput`,
-`TestValidationChallengeParserNeverReflectsErrorsOrFollowsURLs`,
-`TestValidationTransportRestrictsAcceptPayloadDestinationAndBudget`,
-`TestDNSValidationLateRevocationAndCancellationReleaseNoResult`).
+(ADR 0088): the DNS validation route and its saved intent are gone. The validation
+code that stayed went on 30 December 2026 (ADR 0135); C129 holds what took its place.
 
 ## C77 — Certificate request custody is bound, recoverable and not issuance
 
 Retired on 23 November 2026 with the session-bound ACME automation
-(ADR 0088): the saved certificate request and its route are
-gone. The request builder in `internal/acmecertrequest` stays
-for Phase 3c: exact names, a separate new key and strict refusal
-(`TestCertificateRequestExactNamesSeparateKeyAndStrictRefusal`,
-`FuzzCertificateRequestBinding`).
+(ADR 0088): the saved certificate request and its route are gone. The request builder
+that stayed went on 30 December 2026 (ADR 0135).
 
 ## C79 — Certificate protocol cannot poll, replay finalize or grant receipt trust
 
-The internal staging connector rechecks exact prepared key/CSR and canonical
-names before I/O and rejects account signer reuse. A current ready same-account
-order plus COMPLETE all-valid authorization mapping precedes one finalize with
-only that exact CSR. Refresh is POST-as-GET only, never finalize/new order/Accept.
-Processing stops the maintained client's internal polling before even nonce
-I/O; failed/lost replies yield zero observation and fixed refusal, not retries.
-Every POST endpoint is single-use; failures close the operation. Twenty-second
-and 23-request bounds, earliest expiry, fixed TLS/public-DNS numeric pinning,
-no proxies/redirects/alternate/retry and live-permission checks apply. Unsafe
-URLs, changed names/finalize/authz set, JWS scope, ambiguous JSON, headers and
-mixed/duplicate/malformed/trailing/oversize public PEM refuse. Public PEM is
-limited to five certificates, 48 KiB each, 256 KiB DER, 352 KiB wire before the
-upstream parser; exact first envelope prevents garbage-skipping. A parsed receipt
-is NOT trust or storage evidence: ADR 0058 plus locked atomic custody remains
-mandatory. ADR 0062's live entry was retired on 23 November 2026 (C82); the
-connector has no runtime caller until Phase 3c. No automatic
-restart replay, live CA interoperability or audit claim.
-
-Evidence: `TestCertificateConnectorExactCSRAccountJWSAndReadOnlyReconciliation`,
-`TestCertificateConnectorProcessingNeverPollsOrRefinalizes`,
-`TestCertificateGuardExactCSRAndDenyByDefault`,
-`TestCertificateConnectorMaximumNamesFitExactRequestBudget`,
-`TestCertificatePEMChainCountBoundary`, `FuzzCertificateCAResponse` and
-`TestCertificateConnectorFixedStagingBoundary`. Synthetic TLS verifies
-actual upstream JWS, including max-name 23-request success, read-only refresh,
-lost finalize and no-poll processing; real receipt checker rejects its untrusted
-test issuer. Two-direction sabotage and final gates are recorded in ADR 0059.
+Retired on 30 December 2026 (ADR 0135): the staging connector is gone. An order is
+finished step by step by `internal/letsencrypt`, which can take each step again
+(C129).
 
 ## C78 — Staging receipt acceptance cannot manufacture trust or widen a CSR
 
-ADR 0058 adds only an offline internal gate, not finalize/issuance/storage/UI.
-The exact bounded prepared P-256 key/CSR and canonical DNS set must match the
-non-CA returned leaf. No extra/duplicate DNS, other SAN types (even types ignored
-by crypto/x509), unknown key-usage bits, missing explicit signature/server usage,
-unhandled critical extensions, algorithm/time/constraint failures or partial
-results. Every bounded ordered response member must participate in the verified
-path. Unknown, reordered, extraneous, duplicate or missing members refuse.
-Trust comes only from four reviewed embedded, hash-checked self-signed staging
-roots; no response/system root fallback, network or automatic root update.
-RSA response keys above 8192 bits refuse before signature/path arithmetic;
-bounded DER size alone is not a work-factor bound. Existing key floors remain.
-Optional terminal root must be independently trusted, not merely self-signed.
-Exact canonical wildcard SAN equality uses no synthetic hostname. Standard
-X.509 verifies all SAN constraints and signatures. Result is public/test-only,
-not order ownership, revocation, CT, deployment or ordinary browser trust.
-Caller inputs are unchanged. Network/custody/UI integration and independent
-production audit remain future work; can_issue is still false.
-
-Guarded by `TestStagingReceiptExactBindingIndependentTrustAndNoInputMutation`,
-`TestStagingReceiptRejectsAlteredNamesKeysUsageTimeAndSAN`,
-`TestStagingReceiptRejectsTamperUntrustedExtraneousChainAndResourceAbuse`,
-`TestStagingReceiptEnforcesEveryIssuerPolicyAndNameConstraints`,
-`TestStagingReceiptDirectRootCrossSignedPathAndResponseBudget`,
-`TestStagingReceiptCapsRSAIssuerWorkBeforeSignatureVerification`,
-`TestStagingRootsExactOfficialAssetsAndNoFallback`,
-`TestStagingReceiptHasNoNetworkStorageOrSigningAuthority` and
-`FuzzStagingCertificateReceipt`; inherited request/policy/architecture tests.
+Retired on 30 December 2026 (ADR 0135): the staging receipt and its embedded test roots
+are gone. What a certificate has to be before it is taken is in C129.
 
 ## C81 — Atomic completion preserves the exact key and test-only origin
 
@@ -2849,8 +2761,8 @@ before it is taken (ADR 0088).
 ## C82 — Interactive issuance cannot bypass durable exact-key custody
 
 Retired on 23 November 2026 with the session-bound ACME automation (ADR 0088):
-the interactive issuance route is gone. The certificate protocol stays
-under C78 and C79, with no runtime caller until Phase 3c.
+the interactive issuance route is gone, and the certificate protocol behind it since
+30 December 2026 (C129).
 
 ## C83 — A new request never revives or discards prior custody
 
@@ -2869,30 +2781,9 @@ the renewal result view is gone.
 
 ## C86 — Retry and DNS components cannot silently gain replay or cleanup authority
 
-ADR 0066 only introduces testable components, not runtime automation. Retry
-policy consumes a bounded attempt before I/O, rounds waits up, preserves longer
-provider hints and refuses malformed clocks/state/hints or exhausted counts.
-It cannot authorize CA creation/finalize replay. Cloudflare is unexported and
-architecture-blocked before custody/UI. Fixed TLS/public DNS pinning, no proxy/
-redirect/retry, exact one-zone TXT and intent-before-single-write; borrowed,
-changed/foreign/ambiguous records cannot become cleanup-owned. Lost creation
-only reads; 404 alone cannot fabricate absence. Concurrent provider edits are
-not an atomic CAS guarantee. No new persisted field, route or runtime scheduler.
-
-Guards: `TestRetryBudgetIntentBackoffProviderWaitAndExhaustion`,
-`TestRetryPolicyRejectsMalformedClockHintsAndPartialState`,
-`TestRetryDelayRoundsUpAndRejectsYearOverflow`, `FuzzProviderRetryAfter`,
-`TestCloudflareTXTIntentBeforeWriteOwnExactRecordAndCleanup`,
-`TestCloudflareExistingBorrowedAndUncertainCreateNeverBlindlyRetry`,
-`TestCloudflareRefusesForeignChangedAmbiguousAndBareAbsence`,
-`TestCloudflareCleanupAbsenceRequiresCompleteMatchingListAndNoDelete`,
-`TestCloudflareRecordAliasesAndIncompletePaginationRefuseWithoutWrite`,
-`TestCloudflareRevocationAfterIntentNeverTransmitsMutation`,
-`TestCloudflareRefusesUnsafeScopePermitCommitTransportAndMalformedResponse`,
-`TestCloudflareRateLimitHintNeverRetriesOrEchoesProviderBody`,
-`FuzzCloudflareRecordResponse`,
-`TestCloudflareProtocolHasOnlyReviewedFreshAuthConsumer` and inherited
-fixed TLS/DNS/refusal tests. Actual two-way sabotage is recorded in ADR 0066/PR.
+Retired on 30 December 2026 (ADR 0135): Rootwell writes at deSEC and not at Cloudflare,
+and C129 holds what it may write there. The retry policy goes with them; when a
+renewal is tried again is decided by the engine that comes next.
 
 ## C87 — DNS credential custody does not grant DNS or disclosure authority
 
@@ -2908,8 +2799,8 @@ the saved DNS plan is gone.
 ## C89 — Explicit Cloudflare operations retain exact owned scope and uncertainty
 
 Retired on 23 November 2026 with the session-bound ACME automation (ADR 0088):
-the Cloudflare DNS operations route is gone. The Cloudflare client stays
-under C86, with no runtime caller until Phase 3c.
+the Cloudflare DNS operations route is gone, and the client behind it since
+30 December 2026 (ADR 0135).
 
 ## C91 — Renewal readiness cannot manufacture renewal or recovery authority
 

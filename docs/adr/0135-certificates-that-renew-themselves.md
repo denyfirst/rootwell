@@ -141,10 +141,15 @@ alerts say that they wait, and the ordinary reminders at 30, 14 and 7 days count
 
 ### What goes
 
-The Cloudflare code, the staging-only limits in the protocol code, the two pinned roots of
-Let's Encrypt, and the architecture tests that name files deleted in November. The authority is
-one of two fixed ones, production for people and staging for the tests. No page, file or
-variable can name another.
+All the protocol code of November, and not only Cloudflare's: it was made for single steps that
+a signed-in person takes against the staging service, and for two pinned roots. Three small
+packages take its place, one for each place Rootwell speaks to: `letsencrypt`, `desec` and
+`dnslook`, the last two after Borte's. What counts when to renew (`renewalpolicy`) stays. The
+architecture tests that name files deleted in November go too.
+
+There is one authority, at one address, and both are part of the code. No page, file or variable
+can name another. The tests have an authority of their own, and an architecture test holds every
+program to the real one.
 
 An ended certificate that Rootwell renewed itself is deleted with its key 30 days after its end.
 With 45 days there would be twelve more keys a year for each name. One that a person added stays.
@@ -207,8 +212,8 @@ Seven pull requests, each finished by itself, and one release at the end, `v0.2.
 `v0.1.0` stays the version people install. Nothing of this work is reachable before the sixth, so
 until then a fix for `v0.1.0` can go out from `main` on any day.
 
-1. **The connectors.** Let's Encrypt over two fixed addresses, and deSEC, taken from Borte, where
-   real servers have tried it. Cloudflare and the old fences go. Tried against Pebble, Let's
+1. **The connectors:** Let's Encrypt, deSEC, and a reader for the DNS, after Borte's, which real
+   servers have tried. The old protocol code and its fences go. Tried against Pebble, Let's
    Encrypt's own test authority, and a stand-in for deSEC.
 2. **The engine.** The records in the vault, the steps, the waits, and going on after a crash,
    stopped on purpose between every two steps.
