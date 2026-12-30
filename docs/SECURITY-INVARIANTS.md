@@ -8,13 +8,57 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C130 — A renewal goes on where it stopped, takes back what it wrote, and hides no failure (ADR 0135)
+
+**It goes on.** Each step is in the vault before it is taken. Stopped at any point, by a crash, a
+full disk or an answer that never came, Rootwell goes on with the same order: one new certificate
+comes, and a second is not asked for. Its key is sealed before Let's Encrypt is asked for anything,
+and the certificate, its key and the end of the order are one write.
+
+**It takes back.** A proof is on the list of what has to go before it is in the DNS, and leaves the
+list only once it is out. The key of a try that failed is deleted with it.
+
+**It asks for little.** One order runs at a time. Rootwell asks for at most three certificates a week
+with the same names, and after a failure it waits an hour, then longer, up to a day.
+
+**It hides nothing.** A try that failed says why, for which names, and since when it has been
+failing. What only a person can mend is told apart from what passes. A vault that cannot be read
+stops every renewal and is said in the server's log.
+
+**A person decides.** Nothing goes out before a person agreed to the agreement they were shown, nor
+after a restore until they say so. A certificate a person put in the old one's place is not replaced
+by a try that ran meanwhile. A renewed certificate is deleted 30 days after its end, once a newer one
+has its place and Rootwell does not use it; one a person added never is.
+
+**What is shown holds no key.** The account's key, the DNS keys and the key of a certificate that is
+not here yet stand in records of their own, which nothing that lists or shows opens. A DNS key that
+was widened after it was given is refused at its next use.
+
+The engine is in no program yet: `TestWorkbenchHasNoNetworkOrProcessImports` holds that.
+
+Guarded by `TestACertificateRenewsWithNobodySignedIn`,
+`TestARenewalGoesOnAfterItWasSwitchedOffAnywhere`, `TestARenewalGoesOnAfterAWriteThatFailed`,
+`TestARenewalGoesOnAfterAnythingThatWentOutFailed`, `TestAPersonComesInTheMiddle`,
+`TestEveryTroubleIsSaidAndMended`, `TestEveryReasonIsTold`, `TestTheTriesThinOut`,
+`TestACertificateWhoseAnswerIsLostIsAskedForAgain`, `TestNoMoreThanThreeCertificatesAWeek`,
+`TestAClockThatJumpsHoldsNothingUp`, `TestServersThatDoNotAnswerAreWaitedOut`,
+`TestAProofThatCannotBeTakenOutIsTriedAgain`, `TestNothingGoesOutWhileItIsHeld`,
+`TestOneAccountIsOpenedWhateverHappens`, `TestOnlyTheAgreementAPersonReadIsAgreedTo`,
+`TestTheAccountsKeyChangesWhateverHappens`, `TestWhatCannotRenewIsNotTurnedOn`,
+`TestARenewalFollowsWhatAPersonDid`, `TestDNSKeysAreCheckedKeptAndForgotten`,
+`TestDeSECAsAPlace`, `TestOneOrderAtATime`, `TestTheSameNamesWaitForTheirOrder`,
+`TestOldCertificatesGo`, `TestRecordsAreStrictAndHoldNoKey`, `TestRun`,
+`TestACertificateRootwellGotTakesTheOldOnesPlace` and
+`TestOnlyWhatRootwellGotAndReplacedIsForgotten`; and against Let's Encrypt's own test authority by
+`TestLabRenewalFromEndToEnd` and `TestLabRenewalGoesOnAfterItWasSwitchedOff`.
+
 ## C129 — The renewal connectors reach their own hosts, write only proofs, and take only the certificate asked for (ADR 0135)
 
 **Where they reach.** Let's Encrypt's address and deSEC's are part of the code. Each client
 sends its requests, over HTTPS and to a server the public roots vouch for, to that host
 alone: through no proxy, after no redirect, and to no address on another host that an answer
 names. A name server is asked only at an address of the internet. Only a test can point a
-connector elsewhere, and no program holds one yet: the engine that comes next will.
+connector elsewhere, and no program holds one yet: their engine (C130) runs in none.
 
 **What may be written.** A deSEC token is refused, before anything is written with it, when it
 can manage tokens, may write by default, may write another type than `TXT` or in every zone,

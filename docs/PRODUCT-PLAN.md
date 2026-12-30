@@ -434,7 +434,7 @@ version people install until then.
 - website checks: `websiteprobe` and `websitechain`;
 - ACME: the rules for when to renew (`renewalpolicy`). The rest of the protocol code,
   kept at first, was replaced on 30 December 2026 by `letsencrypt`, `desec` and
-  `dnslook` (ADR 0135).
+  `dnslook`, and by `renewal`, their engine (ADR 0135).
 
 **Replaced on 24 November 2026**, in Phase 3a part 3:
 - the password-derived unlock and its ceremonies (`instanceaccess`), with the

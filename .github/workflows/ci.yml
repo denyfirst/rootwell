@@ -476,17 +476,17 @@ jobs:
 
       # Renewals are tried against Let's Encrypt's own test authority (ADR 0135).
       # Where it is missing, those tests skip themselves; here none may.
-      - name: Try the renewal connectors against Pebble
+      - name: Try the renewals against Pebble
         run: |
           set -eu
           export GOBIN="${RUNNER_TEMP}/pebble"
           go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
           go install github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
           echo "ROOTWELL_PEBBLE=${GOBIN}" >> "$GITHUB_ENV"
-          ROOTWELL_PEBBLE="${GOBIN}" go test -race -run '^TestLab' -count=1 -timeout=5m -v ./internal/letsencrypt > lab.log 2>&1 \
+          ROOTWELL_PEBBLE="${GOBIN}" go test -race -run '^TestLab' -count=1 -timeout=5m -v ./internal/letsencrypt ./internal/renewal > lab.log 2>&1 \
             || { cat lab.log; exit 1; }
           grep -E '^--- ' lab.log
-          test "$(grep -c '^--- PASS: TestLab' lab.log)" = "$(grep -c '^func TestLab' internal/letsencrypt/lab_test.go)"
+          test "$(grep -c '^--- PASS: TestLab' lab.log)" = "$(cat internal/*/lab_test.go | grep -c '^func TestLab')"
           rm lab.log
 
       - name: Test with race detector

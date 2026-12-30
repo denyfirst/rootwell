@@ -112,6 +112,9 @@ var reaching = map[string][]string{
 	"internal/letsencrypt/renewal.go":     {"net/http"},
 	"internal/desec/desec.go":             {"net/http", "net/url"},
 	"internal/dnslook/dnslook.go":         {"net", "net/netip"},
+	// Their engine calls through these three alone, and holds addresses as values.
+	"internal/renewal/engine.go": {"net/netip"},
+	"internal/renewal/order.go":  {"net/netip"},
 
 	// The release tool publishes and reads back the image (ADR 0094). Nothing the
 	// service runs imports it.
@@ -138,12 +141,14 @@ var onlyFrom = map[string][]string{
 	// they are given and give back is held to Rootwell's own rules.
 	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go"},
 	"golang.org/x/net/dns/dnsmessage": {"internal/dnslook/dnslook.go"},
-	// The engine of the renewals will be the one that uses these three. Until it is
-	// here, no program reaches Let's Encrypt or anybody's DNS.
-	module + "internal/letsencrypt":   nil,
-	module + "internal/desec":         nil,
-	module + "internal/dnslook":       nil,
-	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go"},
+	// The engine of the renewals alone uses these.
+	module + "internal/letsencrypt":   {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
+	module + "internal/desec":         {"internal/renewal/places.go", "internal/renewal/reasons.go", "internal/renewal/records.go"},
+	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
+	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go", "internal/renewal/engine.go"},
+	// The service will be the one that runs it. Until its pages are here, no program
+	// reaches Let's Encrypt or anybody's DNS.
+	module + "internal/renewal": nil,
 }
 
 func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {

@@ -229,6 +229,42 @@ It is done when a certificate for a real name renews and is served with nobody s
 the same works after the server was switched off in the middle, and when a person who was not
 told anything sets it up from the page alone.
 
+## What the engine settled
+
+The second part is `internal/renewal`. It holds to the plan above. What the plan left open is
+decided so:
+
+- **Nothing it needs is in memory.** At each turn it reads the vault and does the one thing that
+  comes next. A stop is therefore no special case, and a step that is taken twice does no harm.
+- **Only the order itself can be asked for twice,** when Rootwell stops before the answer is kept.
+  Let's Encrypt gives the same order again while that one waits for its proofs, and another costs
+  nothing.
+- **A certificate whose answer was lost is asked for again** in the same order, with the same key,
+  for a day. It may have been made, and a second one would count against the week. Meanwhile other
+  certificates renew, but for one with the same names: Let's Encrypt could give it this very order.
+- **Every name is looked at before anything is written,** so a person hears of all the names that
+  lead nowhere at once, and not of one a day.
+- **A proof is on the list of what has to go before it is written.** What no order needs is taken
+  out of the DNS, and off the list only then. That a DNS service is out of reach delays no
+  certificate.
+- **Ten minutes are enough only when nobody disagrees.** A name server that answers and lacks the
+  proof is waited for. After an hour the try has failed, and Let's Encrypt was not sent to look.
+- **A wait is as long as Let's Encrypt or deSEC asks,** and at most a week and an hour. A later time
+  was written by a clock that was wrong, and is not waited for.
+- **A person's hand counts more.** A certificate they put in the old one's place is the one that
+  renews from then on, and its names are proven again when they are others. Whoever deletes the
+  certificate, or puts one there that Let's Encrypt cannot give, ends the renewal. An order that
+  runs ends with it.
+- **"Try now" repeats what failed.** After a proof that failed it proves again, and costs no
+  certificate. On a renewal that is well it gets the next certificate early, as after a stolen key.
+- **One damaged record stops all renewals,** and the server's log says so. What was changed by
+  somebody else is not passed over.
+
+It was switched off on purpose before and after everything that goes out and after every write into
+the vault: against a stand-in for the outside, and again, through the real connectors, against
+Pebble. Each time one new certificate came, and no proof, key or order was left. The same was done
+with every write failing, every request failing, every answer lost, and a person coming in between.
+
 ## Tried, and still to be tried
 
 - Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a

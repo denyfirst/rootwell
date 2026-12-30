@@ -33,7 +33,7 @@ func TestAnOrderIsTakenStepByStepToItsCertificate(t *testing.T) {
 	if err != nil || terms != agreement {
 		t.Fatalf("Terms = %q, %v", terms, err)
 	}
-	if err := c.Account(ctx); !errors.Is(err, ErrAccount) {
+	if _, err := c.Account(ctx); !errors.Is(err, ErrAccount) {
 		t.Fatalf("a key nobody registered has an account: %v", err)
 	}
 	if err := c.Register(ctx, terms); err != nil {
@@ -41,6 +41,9 @@ func TestAnOrderIsTakenStepByStepToItsCertificate(t *testing.T) {
 	}
 	if got := a.payloads["/account"]; got != `{"onlyReturnExisting": true}` && got != `{"onlyReturnExisting":true}` {
 		t.Errorf("the account was not read back: %s", got)
+	}
+	if address, err := c.Account(ctx); err != nil || address != a.srv.URL+"/account/1" {
+		t.Errorf("the account's address: %q %v", address, err)
 	}
 	at, err := c.Place(ctx, testNames)
 	if err != nil || at != a.srv.URL+"/order" {
@@ -397,7 +400,7 @@ func TestAKeyKeepsTheAccountItHas(t *testing.T) {
 	for _, state := range []string{"deactivated", "revoked", ""} {
 		a, c := startAuthority(t)
 		a.account, a.accountIs = true, state
-		if err := c.Account(ctx); !errors.Is(err, ErrAccount) {
+		if _, err := c.Account(ctx); !errors.Is(err, ErrAccount) {
 			t.Errorf("an account that is %q: %v", state, err)
 		}
 		if err := c.Register(ctx, agreement); !errors.Is(err, ErrAccount) {

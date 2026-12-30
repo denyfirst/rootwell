@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func TestLabCertificateFromEndToEnd(t *testing.T) {
 	account := labKey(t)
 	c := labClient(t, l, account)
 
-	if err := c.Account(ctx); !errors.Is(err, letsencrypt.ErrAccount) {
+	if _, err := c.Account(ctx); !errors.Is(err, letsencrypt.ErrAccount) {
 		t.Fatalf("a key nobody registered: %v", err)
 	}
 	if _, err := c.Place(ctx, names); !errors.Is(err, letsencrypt.ErrAccount) {
@@ -205,16 +206,20 @@ func TestLabAccountKeyIsChanged(t *testing.T) {
 	if err := c.Register(ctx, acmelab.Terms); err != nil {
 		t.Fatal(err)
 	}
+	before, err := c.Account(ctx)
+	if err != nil || !strings.HasPrefix(before, "https://") {
+		t.Fatalf("the account's address: %q %v", before, err)
+	}
 	if err := c.ChangeKey(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Place(ctx, []string{"shop.rootwell.test"}); err != nil {
 		t.Errorf("the client goes on with the new key: %v", err)
 	}
-	if err := labClient(t, l, next).Account(ctx); err != nil {
-		t.Errorf("the new key: %v", err)
+	if after, err := labClient(t, l, next).Account(ctx); err != nil || after != before {
+		t.Errorf("the new key has %q, not %q: %v", after, before, err)
 	}
-	if err := labClient(t, l, old).Account(ctx); !errors.Is(err, letsencrypt.ErrAccount) {
+	if _, err := labClient(t, l, old).Account(ctx); !errors.Is(err, letsencrypt.ErrAccount) {
 		t.Errorf("the old key still has the account: %v", err)
 	}
 }
