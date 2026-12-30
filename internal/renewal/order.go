@@ -279,7 +279,7 @@ func together(all []proof) [][]proof {
 func values(group []proof) []value {
 	out := make([]value, len(group))
 	for i, p := range group {
-		out[i] = value{p.Record, p.Value}
+		out[i] = value{Record: p.Record, Value: p.Value}
 	}
 	return out
 }

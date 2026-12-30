@@ -104,8 +104,8 @@ func labEngine(w *world, l *acmelab.Lab) *Engine {
 	}
 	e.resolver = func() (resolver, error) { return asked{dnslook.NewAt(l.DNS), l.DNS}, nil }
 	e.place = func(p Place, k placeKey) (place, error) {
-		c, err := desec.NewAt(l.DeSEC.Endpoint(), p.TokenID, k.Token, l.DeSEC.Client())
-		return written{w, &atDeSEC{c: c}}, err
+		c, err := desec.NewAt(l.DeSEC.Endpoint(), p.DeSEC.TokenID, k.Secret, l.DeSEC.Client())
+		return written{w, &atDeSEC{Client: c}}, err
 	}
 	return e
 }
@@ -131,7 +131,7 @@ func (w *world) labReady(e *Engine) {
 	if err := e.Agree(context.Background(), acmelab.Terms); err != nil {
 		w.t.Fatal(err)
 	}
-	if _, err := e.SetDeSEC(context.Background(), "", acmelab.TokenID, acmelab.Token); err != nil {
+	if _, err := e.SetPlace(context.Background(), "", atToken(acmelab.TokenID), acmelab.Token); err != nil {
 		w.t.Fatal(err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/desec/desectest"
 	"github.com/denyfirst/rootwell/internal/dnsname"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
 )
 
 const (
@@ -30,7 +31,7 @@ func start(t *testing.T, policies []desectest.Policy, zones ...string) (*desecte
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.sleep = func(context.Context, time.Duration) error { return nil }
+	c.calls.Sleep = func(context.Context, time.Duration) error { return nil }
 	return d, c
 }
 
@@ -55,14 +56,14 @@ func TestDeSECTokenMayWriteProofsAndNothingElse(t *testing.T) {
 		want     error
 		grants   []Grant
 	}{
-		"one record for proofs": {desectest.Record(zone, sub), nil, []Grant{{zone, sub + "." + zone}}},
+		"one record for proofs": {desectest.Record(zone, sub), nil, []Grant{{Zone: zone, Record: sub + "." + zone}}},
 		"two such records": {append(desectest.Record(zone, sub), write(ptr("example.net"), ptr("_acme-challenge"), txt)), nil,
-			[]Grant{{zone, sub + "." + zone}, {"example.net", "_acme-challenge.example.net"}}},
-		"and some it may only read": {append(desectest.Record(zone, sub), desectest.Policy{Domain: ptr(zone)}), nil, []Grant{{zone, sub + "." + zone}}},
-		"a zone for proofs":         {desectest.Zone("proofs.dedyn.io"), nil, []Grant{{"proofs.dedyn.io", ""}}},
+			[]Grant{{Zone: zone, Record: sub + "." + zone}, {Zone: "example.net", Record: "_acme-challenge.example.net"}}},
+		"and some it may only read": {append(desectest.Record(zone, sub), desectest.Policy{Domain: ptr(zone)}), nil, []Grant{{Zone: zone, Record: sub + "." + zone}}},
+		"a zone for proofs":         {desectest.Zone("proofs.dedyn.io"), nil, []Grant{{Zone: "proofs.dedyn.io"}}},
 		"one name in a zone for proofs": {desectest.Record("proofs.dedyn.io", "shop.example.com"), nil,
-			[]Grant{{"proofs.dedyn.io", "shop.example.com.proofs.dedyn.io"}}},
-		"the top of a zone for proofs": {desectest.Record("proofs.dedyn.io", ""), nil, []Grant{{"proofs.dedyn.io", "proofs.dedyn.io"}}},
+			[]Grant{{Zone: "proofs.dedyn.io", Record: "shop.example.com.proofs.dedyn.io"}}},
+		"the top of a zone for proofs": {desectest.Record("proofs.dedyn.io", ""), nil, []Grant{{Zone: "proofs.dedyn.io", Record: "proofs.dedyn.io"}}},
 
 		"no limits, as deSEC's pages make it": {nil, ErrOpen, nil},
 		"a default that writes":               {[]desectest.Policy{{PermWrite: true}}, ErrOpen, nil},
@@ -178,8 +179,8 @@ func TestDeSECAnswersThatCannotBeReadRefuse(t *testing.T) {
 		"two defaults":          {policies(200, `[`+none+`,`+none+`]`), ErrAnswer},
 		"a zone that is a path": {policies(200, `[`+none+`,{"domain":"../x.y","subname":null,"type":"TXT","perm_write":true}]`), ErrAnswer},
 		"very many limits":      {policies(200, `[`+strings.Repeat(none+",", maxPolicies)+none+`]`), ErrWide},
-		"too long an answer":    {policies(200, `["`+strings.Repeat("x", maxAnswer)+`"]`), ErrAnswer},
-		"too long, of nothing":  {policies(200, `[`+none+`]`+strings.Repeat(" ", maxAnswer)), ErrAnswer},
+		"too long an answer":    {policies(200, `["`+strings.Repeat("x", dnsplace.MaxAnswer)+`"]`), ErrAnswer},
+		"too long, of nothing":  {policies(200, `[`+none+`]`+strings.Repeat(" ", dnsplace.MaxAnswer)), ErrAnswer},
 		"a failure of theirs":   {says(502, words), ErrDown},
 		"a page of nothing":     {says(404, words), ErrAnswer},
 		"moved elsewhere": {func(w http.ResponseWriter, _ *http.Request) bool {
@@ -203,7 +204,7 @@ func TestDeSECAnswersThatCannotBeReadRefuse(t *testing.T) {
 func TestDeSECZoneIsTheOneThatHoldsTheRecordAndMayBeWritten(t *testing.T) {
 	ctx := context.Background()
 	d, client := start(t, nil, "example.com", "sub.example.com", "proofs.dedyn.io")
-	grants := []Grant{{"example.com", "_acme-challenge.shop.example.com"}, {"proofs.dedyn.io", ""}}
+	grants := []Grant{{Zone: "example.com", Record: "_acme-challenge.shop.example.com"}, {Zone: "proofs.dedyn.io"}}
 	for record, want := range map[string]struct {
 		zone string
 		err  error
@@ -236,7 +237,7 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 	ctx := context.Background()
 	const zone, sub = "example.com", "_acme-challenge.shop"
 	d, client := start(t, desectest.Record(zone, sub), zone)
-	mine := []Proof{{sub + "." + zone, proof1}}
+	mine := []Proof{{Record: sub + "." + zone, Value: proof1}}
 	d.Put(zone, sub, "TXT", quoted(proof2))
 	if err := client.Add(ctx, zone, mine); err != nil {
 		t.Fatal(err)
@@ -274,7 +275,7 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
 			return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/TXT/") && says(200, set)(w, r)
 		}
-		if err := client.Add(ctx, zone, []Proof{{sub + "." + zone, proof2}}); !errors.Is(err, ErrAnswer) || len(d.Changes()) != 3 {
+		if err := client.Add(ctx, zone, []Proof{{Record: sub + "." + zone, Value: proof2}}); !errors.Is(err, ErrAnswer) || len(d.Changes()) != 3 {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -290,6 +291,11 @@ func TestDeSECPathsStayBelowTheEndpoint(t *testing.T) {
 			t.Errorf("below(%q) = %v", path, !want)
 		}
 	}
+	d, client := start(t, nil, "example.com")
+	d.Interfere = func(http.ResponseWriter, *http.Request) bool { t.Error("deSEC was asked"); return false }
+	if _, err := client.do(context.Background(), http.MethodGet, "domains/../", nil, nil, nil); !errors.Is(err, ErrInput) {
+		t.Errorf("a way out: %v", err)
+	}
 }
 
 func TestDeSECOneChangeCarriesEveryNameOfACertificate(t *testing.T) {
@@ -298,10 +304,10 @@ func TestDeSECOneChangeCarriesEveryNameOfACertificate(t *testing.T) {
 	d, client := start(t, desectest.Zone(zone), zone)
 	var proofs []Proof
 	for i := range dnsname.MaxNames - 1 {
-		proofs = append(proofs, Proof{fmt.Sprintf("n%d.example.com.%s", i, zone), proof1})
+		proofs = append(proofs, Proof{Record: fmt.Sprintf("n%d.example.com.%s", i, zone), Value: proof1})
 	}
 	// A name and its wildcard are proven at one record.
-	proofs = append(proofs, Proof{proofs[0].Record, proof2})
+	proofs = append(proofs, Proof{Record: proofs[0].Record, Value: proof2})
 	if err := client.Add(ctx, zone, proofs); err != nil {
 		t.Fatal(err)
 	}
@@ -329,12 +335,12 @@ func TestDeSECRefusesWhatIsNoProof(t *testing.T) {
 	d, client := start(t, desectest.Zone("example.com"), "example.com")
 	d.Interfere = func(http.ResponseWriter, *http.Request) bool { t.Error("deSEC was asked"); return false }
 	for what, p := range map[string]Proof{
-		"another zone's record": {"_acme-challenge.example.net", proof1},
-		"a name that is a path": {"a/../b.example.com", proof1},
-		"a wildcard":            {"*.example.com", proof1},
-		"words":                 {"_acme-challenge.example.com", "v=spf1 -all"},
-		"a quote":               {"_acme-challenge.example.com", proof1[:42] + `"`},
-		"nothing":               {"_acme-challenge.example.com", ""},
+		"another zone's record": {Record: "_acme-challenge.example.net", Value: proof1},
+		"a name that is a path": {Record: "a/../b.example.com", Value: proof1},
+		"a wildcard":            {Record: "*.example.com", Value: proof1},
+		"words":                 {Record: "_acme-challenge.example.com", Value: "v=spf1 -all"},
+		"a quote":               {Record: "_acme-challenge.example.com", Value: proof1[:42] + `"`},
+		"nothing":               {Record: "_acme-challenge.example.com", Value: ""},
 	} {
 		if err := client.Add(context.Background(), "example.com", []Proof{p}); !errors.Is(err, ErrInput) {
 			t.Errorf("%s was added: %v", what, err)
@@ -351,14 +357,16 @@ func TestDeSECRefusesWhatIsNoProof(t *testing.T) {
 func TestDeSECRefusedChangeSaysWhy(t *testing.T) {
 	const zone, record = "example.com", "_acme-challenge.shop.example.com"
 	d, client := start(t, desectest.Record(zone, "_acme-challenge.www"), zone)
-	if err := client.Add(context.Background(), zone, []Proof{{record, proof1}}); !errors.Is(err, ErrElsewhere) {
+	if err := client.Add(context.Background(), zone, []Proof{{Record: record, Value: proof1}}); !errors.Is(err, ErrElsewhere) {
 		t.Errorf("a record the token may not write: %v", err)
 	}
-	for status, want := range map[int]error{400: ErrRefused, 401: ErrToken, 404: ErrNoZone, 500: ErrDown, 204: ErrAnswer} {
+	for status, want := range map[int]error{
+		400: dnsplace.ErrRefused, 401: dnsplace.ErrKey, 404: dnsplace.ErrNoZone, 500: dnsplace.ErrDown, 204: dnsplace.ErrAnswer,
+	} {
 		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
 			return r.Method == http.MethodPatch && says(status, "")(w, r)
 		}
-		if err := client.Add(context.Background(), zone, []Proof{{record, proof1}}); !errors.Is(err, want) {
+		if err := client.Add(context.Background(), zone, []Proof{{Record: record, Value: proof1}}); !errors.Is(err, want) {
 			t.Errorf("%d: %v, want %v", status, err, want)
 		}
 	}
@@ -374,7 +382,7 @@ func TestDeSECWaitsAsAskedAndNoLonger(t *testing.T) {
 	}{
 		"a short wait":       {"2", 1, 1, nil, 0},
 		"two short waits":    {"2", 2, 2, nil, 0},
-		"always busy":        {"2", 9, tries - 1, ErrBusy, 2 * time.Second},
+		"always busy":        {"2", 9, dnsplace.Tries - 1, ErrBusy, 2 * time.Second},
 		"a long wait":        {"3600", 9, 0, ErrBusy, time.Hour},
 		"no word how long":   {"", 9, 0, ErrBusy, 0},
 		"words for a number": {"soon", 9, 0, ErrBusy, 0},
@@ -392,10 +400,10 @@ func TestDeSECWaitsAsAskedAndNoLonger(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return true
 		}
-		client.sleep = func(context.Context, time.Duration) error { slept++; return nil }
+		client.calls.Sleep = func(context.Context, time.Duration) error { slept++; return nil }
 		_, err := client.Grants(context.Background())
-		if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || slept != c.slept || Wait(err) != c.waited {
-			t.Errorf("%s: %v after %d waits, to wait %v", what, err, slept, Wait(err))
+		if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || slept != c.slept || dnsplace.Wait(err) != c.waited {
+			t.Errorf("%s: %v after %d waits, to wait %v", what, err, slept, dnsplace.Wait(err))
 		}
 	}
 }
@@ -446,10 +454,6 @@ func TestDeSECClientTakesOnlyWhatItCanSend(t *testing.T) {
 	if err != nil || client.endpoint.String() != "https://desec.io/api/v1/" {
 		t.Fatalf("New: %v", err)
 	}
-	transport, ok := client.http.Transport.(*http.Transport)
-	if !ok || transport.Proxy != nil || transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.RootCAs != nil {
-		t.Error("the real client goes through a proxy, or believes somebody else")
-	}
 }
 
 // said answers every request with 200 and one body, but for the question whether
@@ -491,7 +495,7 @@ func FuzzDeSECAnswer(f *testing.F) {
 		if got, err := client.Zone(ctx, []Grant{{Zone: zone}}, record); err == nil && got != zone {
 			t.Errorf("the record is in %q", got)
 		}
-		_ = client.Add(ctx, zone, []Proof{{record, proof1}})
-		_ = client.Remove(ctx, zone, []Proof{{record, proof1}})
+		_ = client.Add(ctx, zone, []Proof{{Record: record, Value: proof1}})
+		_ = client.Remove(ctx, zone, []Proof{{Record: record, Value: proof1}})
 	})
 }

@@ -221,7 +221,7 @@ func (w *world) engine() *Engine {
 	e.authority = func(key *ecdsa.PrivateKey) (authority, error) { return &ca{w, key}, nil }
 	e.resolver = func() (resolver, error) { return names{w}, nil }
 	e.place = func(p Place, k placeKey) (place, error) {
-		if p.TokenID != tokenID || k.Token != token {
+		if p.DeSEC == nil || p.DeSEC.TokenID != tokenID || k.Secret != token {
 			return nil, desec.ErrToken
 		}
 		return service{w}, nil
@@ -285,7 +285,7 @@ func (w *world) ready(e *Engine) {
 	if err := e.Agree(context.Background(), agreement); err != nil {
 		w.t.Fatal(err)
 	}
-	if _, err := e.SetDeSEC(context.Background(), "", tokenID, token); err != nil {
+	if _, err := e.SetPlace(context.Background(), "", atToken(tokenID), token); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -621,6 +621,8 @@ func (n names) Look(_ context.Context, servers [][]netip.AddrPort, record, value
 	}
 	return out, nil
 }
+
+func atToken(id string) At { return At{DeSEC: &DeSEC{TokenID: id}} }
 
 // service is the DNS service with the one good token.
 type service struct{ w *world }

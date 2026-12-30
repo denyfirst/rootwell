@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/dnsname"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/vault"
@@ -131,29 +130,17 @@ type proof struct {
 	Next   time.Time `json:"next,omitzero"`
 }
 
-// Grant is what a DNS key may write: the proofs at Record, or anywhere in Zone when
-// Record is empty.
-type Grant struct {
-	Zone   string `json:"zone"`
-	Record string `json:"record,omitempty"`
-}
-
-// DeSEC is the one kind of Place there is so far.
-const DeSEC = "desec"
-
-// Place is a DNS service where Rootwell may write proofs.
+// Place is where Rootwell may write proofs.
 type Place struct {
 	ID    string    `json:"id"`
-	Kind  string    `json:"kind"`
 	Added time.Time `json:"added"`
-	// TokenID names the key at the service, and is no secret.
-	TokenID string `json:"token_id"`
-	// Grants are what the key could write when it was given.
+	At
+	// Grants are where the key could write when it was given.
 	Grants []Grant `json:"grants"`
 }
 
 type placeKey struct {
-	Token string `json:"token"`
+	Secret string `json:"secret"`
 }
 
 // Account is the account at Let's Encrypt.
@@ -217,7 +204,7 @@ func (p *proof) valid() bool {
 }
 
 func (p *Place) valid() bool {
-	return validID(p.ID) && p.Kind == DeSEC && desec.ValidID(p.TokenID) && len(p.Grants) > 0 && !p.Added.IsZero()
+	return validID(p.ID) && p.At.valid() && len(p.Grants) > 0 && !p.Added.IsZero()
 }
 
 // strict reads one record. A field it does not know is refused: it was not written

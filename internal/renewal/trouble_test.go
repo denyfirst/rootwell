@@ -280,7 +280,7 @@ func TestEveryTroubleIsSaidAndMended(t *testing.T) {
 		"the DNS key was taken away": {once("add", desec.ErrToken), func(w *world, e *Engine) {
 			w.refuse = nil
 			id := w.state(e).Places[0].ID
-			if p, err := e.SetDeSEC(context.Background(), id, tokenID, token); err != nil || p.ID != id {
+			if p, err := e.SetPlace(context.Background(), id, atToken(tokenID), token); err != nil || p.ID != id {
 				w.t.Error(p, err)
 			}
 		}, KeyRefused, nil, true, time.Hour, true},

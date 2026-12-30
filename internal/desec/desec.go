@@ -16,18 +16,16 @@ package desec
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/denyfirst/rootwell/internal/dnsname"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
 )
 
 // Endpoint is deSEC's API.
@@ -36,28 +34,28 @@ const Endpoint = "https://desec.io/api/v1/"
 const (
 	// maxToken is the longest token taken. deSEC's are 28 characters.
 	maxToken = 128
-	// maxAnswer bounds every answer read.
-	maxAnswer = 1 << 20
 	// maxPolicies bounds the limits of one token that are looked at. Each names a
 	// zone, and a zone is asked for what it holds.
 	maxPolicies = 64
 	// maxProofs bounds one change: every name of the largest certificate.
 	maxProofs = dnsname.MaxNames
-	// maxWait is the longest deSEC may ask to wait before a request is sent again,
-	// and tries is how often one is sent. A longer wait is left to the caller.
-	maxWait = 30 * time.Second
-	tries   = 3
 	// maxTTL is the longest time to live deSEC takes.
 	maxTTL = 86400
 )
 
-// Refusals and failures. None holds the token or deSEC's own words.
+// Refusals and failures. Those every place has are dnsplace's. None holds the token
+// or deSEC's own words.
 var (
-	// ErrInput is something the client does not send.
-	ErrInput = errors.New("desec: invalid input")
-	// ErrToken is a token deSEC refused: wrong, ended, or used from an address it
-	// is not allowed from.
-	ErrToken = errors.New("desec: the token was refused")
+	ErrInput     = dnsplace.ErrInput
+	ErrToken     = dnsplace.ErrKey
+	ErrWide      = dnsplace.ErrWide
+	ErrElsewhere = dnsplace.ErrElsewhere
+	ErrNoZone    = dnsplace.ErrNoZone
+	ErrRefused   = dnsplace.ErrRefused
+	ErrBusy      = dnsplace.ErrBusy
+	ErrAnswer    = dnsplace.ErrAnswer
+	ErrDown      = dnsplace.ErrDown
+
 	// ErrTokenID is an ID that is not the token's own: deSEC shows a token only
 	// its own limits.
 	ErrTokenID = errors.New("desec: the ID is not the token's")
@@ -66,75 +64,29 @@ var (
 	// ErrOpen is a token that may write every record nothing else is said about,
 	// as those made on deSEC's own pages may.
 	ErrOpen = errors.New("desec: the token may write by default")
-	// ErrWide is a token that may write something else than TXT records, or in
-	// every zone.
-	ErrWide = errors.New("desec: the token may write more than TXT records of one zone")
 	// ErrUsed is a token that may write in a zone which holds something else than
 	// proofs, at names that are not for proofs.
 	ErrUsed = errors.New("desec: the zone the token may write in holds something else than proofs")
-	// ErrElsewhere is a record the token may not write.
-	ErrElsewhere = errors.New("desec: the token may not write this record")
-	// ErrNoZone is a name that no zone of the account holds.
-	ErrNoZone = errors.New("desec: no zone of the account holds the name")
-	// ErrRefused is a change deSEC refused as invalid.
-	ErrRefused = errors.New("desec: the change was refused")
-	// ErrBusy is deSEC asking to wait longer than the client does. Wait says how
-	// long.
-	ErrBusy = errors.New("desec: deSEC asks to wait")
-	// ErrAnswer is an answer that could not be read, or one that is not expected.
-	ErrAnswer = errors.New("desec: the answer could not be read")
-	// ErrDown is deSEC out of reach, or failing on its side.
-	ErrDown = errors.New("desec: deSEC could not be reached")
 )
 
-// busy is ErrBusy with the wait deSEC asked for.
-type busy struct{ wait time.Duration }
-
-func (busy) Error() string { return ErrBusy.Error() }
-func (busy) Unwrap() error { return ErrBusy }
-
-// Wait is how long deSEC asked to wait, when err is ErrBusy and it said so.
-func Wait(err error) time.Duration {
-	var b busy
-	if errors.As(err, &b) {
-		return b.wait
-	}
-	return 0
-}
-
 // Proof is one value to be shown at one record.
-type Proof struct {
-	Record string // the record's name, inside the zone
-	Value  string // dnsname.Proof takes it
-}
+type Proof = dnsplace.Proof
 
 // Grant is one thing a token may write: the TXT records at Record, or those
 // anywhere in Zone when Record is empty.
-type Grant struct {
-	Zone   string
-	Record string
-}
+type Grant = dnsplace.Grant
 
 // Client speaks to deSEC with one token.
 type Client struct {
 	endpoint *url.URL
-	http     *http.Client
+	calls    *dnsplace.Calls
 	id       string
 	token    string
-	sleep    func(context.Context, time.Duration) error
 }
 
 // New returns a client of deSEC with the token whose ID is id.
 func New(id, token string) (*Client, error) {
-	return NewAt(Endpoint, id, token, &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 20 * time.Second,
-			IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxConnsPerHost: 2,
-			MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
-		},
-	})
+	return NewAt(Endpoint, id, token, dnsplace.HTTP())
 }
 
 // NewAt returns a client of the API at endpoint. Tests alone use it, for a deSEC
@@ -145,20 +97,7 @@ func NewAt(endpoint, id, token string, hc *http.Client) (*Client, error) {
 		!strings.HasSuffix(u.Path, "/") || !ValidID(id) || !ValidToken(token) || hc == nil {
 		return nil, ErrInput
 	}
-	own := *hc
-	own.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{endpoint: u, http: &own, id: id, token: token, sleep: sleep}, nil
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return &Client{endpoint: u, calls: dnsplace.Through(hc), id: id, token: token}, nil
 }
 
 // ValidID reports whether id is a token's ID as deSEC writes it: a UUID in small
@@ -507,8 +446,7 @@ func failure(status int) error {
 }
 
 // do sends one request below the endpoint, with body when there is one, and reads
-// an answer of 200 into into. While deSEC answers 429 with a short wait, the
-// request is sent again.
+// an answer of 200 into into.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte, into any) (int, error) {
 	if !below(path) {
 		return 0, ErrInput
@@ -518,14 +456,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	target.Path += path
 	target.RawPath = ""
 	target.RawQuery = query.Encode()
-	for try := 1; ; try++ {
+	a, err := c.calls.Do(ctx, func() (*http.Request, error) {
 		var reader io.Reader
 		if body != nil {
 			reader = bytes.NewReader(body)
 		}
 		req, err := http.NewRequestWithContext(ctx, method, target.String(), reader)
 		if err != nil {
-			return 0, ErrInput
+			return nil, err
 		}
 		req.Header.Set("Authorization", "Token "+c.token)
 		req.Header.Set("Accept", "application/json")
@@ -533,38 +471,15 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := c.http.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
-			}
-			return 0, ErrDown
-		}
-		data, readErr := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
-		_ = res.Body.Close()
-		switch {
-		case ctx.Err() != nil:
-			return 0, ctx.Err()
-		case readErr != nil:
-			return 0, ErrDown
-		case len(data) > maxAnswer:
-			return 0, ErrAnswer
-		}
-		if res.StatusCode == http.StatusTooManyRequests {
-			pause, ok := retryAfter(res.Header.Get("Retry-After"))
-			if !ok || pause > maxWait || try >= tries {
-				return 0, busy{pause}
-			}
-			if err := c.sleep(ctx, pause); err != nil {
-				return 0, err
-			}
-			continue
-		}
-		if res.StatusCode == http.StatusOK && into != nil && json.Unmarshal(data, into) != nil {
-			return 0, ErrAnswer
-		}
-		return res.StatusCode, nil
+		return req, nil
+	}, dnsplace.TooMany)
+	if err != nil {
+		return 0, err
 	}
+	if a.Status == http.StatusOK && into != nil && json.Unmarshal(a.Body, into) != nil {
+		return 0, ErrAnswer
+	}
+	return a.Status, nil
 }
 
 // below reports whether path, relative and ending in a slash, stays below the
@@ -581,13 +496,4 @@ func below(path string) bool {
 		}
 	}
 	return true
-}
-
-// retryAfter reads a wait in whole seconds, as deSEC sends it.
-func retryAfter(value string) (time.Duration, bool) {
-	n, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || n < 0 || n > 86400 {
-		return 0, false
-	}
-	return time.Duration(n) * time.Second, true
 }

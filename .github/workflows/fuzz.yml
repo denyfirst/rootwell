@@ -107,6 +107,12 @@ jobs:
             package: ./internal/letsencrypt
           - target: FuzzDeSECAnswer
             package: ./internal/desec
+          - target: FuzzRoute53Answer
+            package: ./internal/route53
+          - target: FuzzAzureAnswer
+            package: ./internal/azuredns
+          - target: FuzzUpdateAnswer
+            package: ./internal/dnsupdate
           - target: FuzzDNSAnswer
             package: ./internal/dnslook
           - target: FuzzVersionValue

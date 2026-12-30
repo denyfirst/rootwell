@@ -2,14 +2,21 @@ package renewal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/azuredns"
 	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/desec/desectest"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
+	"github.com/denyfirst/rootwell/internal/dnsupdate"
+	"github.com/denyfirst/rootwell/internal/route53"
 )
 
 // deSEC as a place, against a stand-in for its API: what the key may write is asked
@@ -23,7 +30,7 @@ func TestDeSECAsAPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &atDeSEC{c: c}
+		return &atDeSEC{Client: c}
 	}
 	p := open()
 	if grants, err := p.Grants(ctx); err != nil || !slices.Equal(grants, []Grant{{Zone: proofsZone}}) {
@@ -38,7 +45,7 @@ func TestDeSECAsAPlace(t *testing.T) {
 			t.Errorf("%s would be written in %q: %v", other, zone, err)
 		}
 	}
-	one, two := value{record, proofOf("a", "1")}, value{record, proofOf("a", "2")}
+	one, two := value{Record: record, Value: proofOf("a", "1")}, value{Record: record, Value: proofOf("a", "2")}
 	if err := p.Add(ctx, proofsZone, []value{one, two}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +78,91 @@ func TestDeSECAsAPlace(t *testing.T) {
 		t.Errorf("a key that was widened: %s", why)
 	}
 
-	if _, err := openPlace(Place{Kind: DeSEC, TokenID: tokenID}, placeKey{Token: "no token"}); err == nil {
+	if _, err := openPlace(Place{At: atToken(tokenID)}, placeKey{"no token"}); err == nil {
 		t.Error("a key that cannot be one was opened")
 	}
-	if at, err := openPlace(Place{Kind: DeSEC, TokenID: tokenID}, placeKey{Token: token}); err != nil || at == nil {
+	if at, err := openPlace(Place{At: atToken(tokenID)}, placeKey{token}); err != nil || at == nil {
 		t.Errorf("a good key: %v", err)
+	}
+}
+
+var (
+	someRoute53 = route53.Zone{ID: "Z1PA6795UKMFR9", AccessKey: "AKIDEXAMPLEOFNOBODY1"}
+	someAzure   = azuredns.Zone{Tenant: "11111111-2222-3333-4444-555555555555", App: "66666666-7777-8888-9999-000000000000",
+		ID: "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/dns/providers/Microsoft.Network/dnszones/example.com"}
+	someOwn = dnsupdate.Zone{Server: "ns1.example.com", Name: "example.com", Key: "rootwell", Algorithm: "hmac-sha256"}
+)
+
+// changed is a copy of v after change.
+func changed[T any](v T, change func(*T)) *T { change(&v); return &v }
+
+func TestAPlaceIsOneOfThoseThereAre(t *testing.T) {
+	t.Parallel()
+	const word = "dGhpcnR5LXR3byBieXRlcyB0aGF0IG5vYm9keSBoYXM="
+	for what, at := range map[string]At{
+		"deSEC": atToken(tokenID), "Route 53": {Route53: &someRoute53}, "Azure": {Azure: &someAzure}, "a server of one's own": {Own: &someOwn},
+	} {
+		if p, err := openPlace(Place{At: at}, placeKey{word}); err != nil || p == nil || !at.valid() {
+			t.Errorf("%s: %v", what, err)
+		}
+		if p, err := openPlace(Place{At: at}, placeKey{"a b"}); err == nil || p != nil {
+			t.Errorf("%s with a key that cannot be one: %v", what, err)
+		}
+		// Written down and read again it is the same.
+		b, err := json.Marshal(Place{ID: newID(), Added: time.Unix(1, 0).UTC(), At: at, Grants: []Grant{{Zone: "example.com"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var again Place
+		if err := strict(b, &again); err != nil || !again.valid() || !reflect.DeepEqual(again.At, at) {
+			t.Errorf("%s was written as %s: %v", what, b, err)
+		}
+	}
+	for what, at := range map[string]At{
+		"none":                 {},
+		"two":                  {DeSEC: &DeSEC{TokenID: tokenID}, Own: &someOwn},
+		"all":                  {&DeSEC{TokenID: tokenID}, &someRoute53, &someAzure, &someOwn},
+		"deSEC, not named":     atToken("no"),
+		"Route 53, not named":  {Route53: changed(someRoute53, func(z *route53.Zone) { z.ID = "" })},
+		"Azure, not named":     {Azure: changed(someAzure, func(z *azuredns.Zone) { z.ID = "" })},
+		"this machine":         {Own: changed(someOwn, func(z *dnsupdate.Zone) { z.Server = "127.0.0.1" })},
+		"two, and one is none": {Route53: &someRoute53, DeSEC: &DeSEC{}},
+	} {
+		if p, err := openPlace(Place{At: at}, placeKey{word}); !errors.Is(err, dnsplace.ErrInput) || p != nil || at.valid() {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+// What was written with the old key is taken out with the new one, so it has to be for
+// the same zone.
+func TestANewKeyIsForTheSamePlace(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		a, b At
+		want bool
+	}{
+		"another token of deSEC's":  {atToken(tokenID), atToken("00000000-0000-0000-0000-000000000000"), true},
+		"another key of the zone":   {At{Route53: &someRoute53}, At{Route53: changed(someRoute53, func(z *route53.Zone) { z.AccessKey = "AKIDEXAMPLEOFNOBODY2" })}, true},
+		"another zone at Amazon":    {At{Route53: &someRoute53}, At{Route53: changed(someRoute53, func(z *route53.Zone) { z.ID = "Z2" })}, false},
+		"another application":       {At{Azure: &someAzure}, At{Azure: changed(someAzure, func(z *azuredns.Zone) { z.App = z.Tenant })}, true},
+		"the zone in other letters": {At{Azure: &someAzure}, At{Azure: changed(someAzure, func(z *azuredns.Zone) { z.ID = strings.ToUpper(z.ID) })}, true},
+		"another zone at Azure":     {At{Azure: &someAzure}, At{Azure: changed(someAzure, func(z *azuredns.Zone) { z.ID += ".org" })}, false},
+		"a server that moved":       {At{Own: &someOwn}, At{Own: changed(someOwn, func(z *dnsupdate.Zone) { z.Server, z.Key = "ns2.example.com", "new" })}, true},
+		"another zone of one's own": {At{Own: &someOwn}, At{Own: changed(someOwn, func(z *dnsupdate.Zone) { z.Name = "example.org" })}, false},
+		"from deSEC to Amazon":      {atToken(tokenID), At{Route53: &someRoute53}, false},
+		"from Amazon to deSEC":      {At{Route53: &someRoute53}, atToken(tokenID), false},
+		"from Azure to one's own":   {At{Azure: &someAzure}, At{Own: &someOwn}, false},
+		"from one's own to Azure":   {At{Own: &someOwn}, At{Azure: &someAzure}, false},
+		"from deSEC to one's own":   {atToken(tokenID), At{Own: &someOwn}, false},
+		"from one's own to Amazon":  {At{Own: &someOwn}, At{Route53: &someRoute53}, false},
+		"from Amazon to one's own":  {At{Route53: &someRoute53}, At{Own: &someOwn}, false},
+		"from Azure to deSEC's":     {At{Azure: &someAzure}, atToken(tokenID), false},
+		"from nothing to something": {At{}, atToken(tokenID), false},
+	} {
+		if got := c.a.serves(c.b); got != c.want {
+			t.Errorf("%s: %v", what, got)
+		}
 	}
 }
 
@@ -125,10 +212,10 @@ func TestEveryReasonIsTold(t *testing.T) {
 			t.Errorf("%v is %+v", k.err, got)
 		}
 	}
-	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, ListFull, NotTaken,
+	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, ClockWrong, ListFull, NotTaken,
 		CADown, CALimit, OwnLimit, DNSDown, Unanswered, NotShown, NotFound, OrderOver, Unknown}
 	for i, r := range all {
-		if !seen[r] || r.NeedsPerson() != (i < 10) {
+		if !seen[r] || r.NeedsPerson() != (i < 11) {
 			t.Errorf("%s: seen %v, needs a person %v", r, seen[r], r.NeedsPerson())
 		}
 	}
