@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
@@ -36,20 +37,21 @@ type zoneServer struct {
 	asked   []string
 }
 
-// listenBoth listens on one port over TCP and UDP. Windows keeps some ports from
-// one of the two, so another is taken then.
+// listenBoth listens on one port over TCP and UDP. Windows keeps blocks of a hundred
+// ports and more from one of the two, so the next port is no better than the last:
+// each try is anywhere, below the ports systems give out by themselves.
 func listenBoth(t *testing.T) (net.Listener, net.PacketConn) {
 	t.Helper()
-	for range 50 {
-		tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	for range 100 {
+		at := fmt.Sprintf("127.0.0.1:%d", 10000+rand.IntN(20000))
+		tcp, err := net.Listen("tcp", at)
 		if err != nil {
-			t.Fatal(err)
+			continue
 		}
-		udp, err := net.ListenPacket("udp", tcp.Addr().String())
-		if err == nil {
+		if udp, err := net.ListenPacket("udp", at); err == nil {
 			return tcp, udp
 		}
-		defer tcp.Close()
+		_ = tcp.Close()
 	}
 	t.Fatal("no port is free over both TCP and UDP")
 	return nil, nil
@@ -64,8 +66,11 @@ func serveDNS(t *testing.T, records map[string][]string) *zoneServer {
 		buf := make([]byte, 4096)
 		for {
 			n, from, err := udp.ReadFrom(buf)
-			if err != nil {
+			if errors.Is(err, net.ErrClosed) {
 				return
+			}
+			if err != nil {
+				continue // Windows says here that an earlier answer reached nobody
 			}
 			for _, m := range s.answer(buf[:n], true) {
 				_, _ = udp.WriteTo(m, from)
