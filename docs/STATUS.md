@@ -225,8 +225,9 @@ Renewal through ACME and delivery to servers come next.
   the session renewal job and the production account key.
 - Renewals that need nobody are being built (Phase 3c, ADR 0135). The parts that
   speak to Let's Encrypt, to the DNS, and to deSEC, Amazon Route 53, Azure DNS or a
-  DNS server of one's own, and the engine that takes a renewal from its order to the
-  certificate, are here and tested; no program runs them yet. Amazon and Azure
+  DNS server of one's own, the engine that takes a renewal from its order to the
+  certificate, and the reminders until the new certificate is in use, are here and
+  tested; no program runs them yet. Amazon and Azure
   themselves have not been tried, only stand-ins for them.
 
 **HTTPS (Linux only)**

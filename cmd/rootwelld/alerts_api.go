@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/alerts"
-	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/servecert"
 )
 
@@ -231,24 +230,9 @@ func (g *gate) alertCertificates() ([]alerts.Certificate, error) {
 		if r.ReplacedBy != "" && !g.showsOwn(r.Fingerprint) {
 			continue
 		}
-		end, err := time.Parse(time.RFC3339, r.NotAfter)
-		if err != nil {
-			continue
+		if c, ok := alerts.About(r); ok {
+			out = append(out, c)
 		}
-		name := ""
-		if c, err := certinspect.ParseDER(r.DER); err == nil {
-			name = c.Subject.CommonName
-			if name == "" && len(c.DNSNames) > 0 {
-				name = c.DNSNames[0]
-			}
-			if name == "" && len(c.IPAddresses) > 0 {
-				name = c.IPAddresses[0].String()
-			}
-		}
-		if name == "" {
-			name = "A certificate"
-		}
-		out = append(out, alerts.Certificate{Fingerprint: r.Fingerprint, Name: name, NotAfter: end, Places: append([]string{}, r.Locations...), Owner: r.Owner})
 	}
 	return out, nil
 }

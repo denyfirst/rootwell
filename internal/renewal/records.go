@@ -29,6 +29,7 @@ const (
 	kindAccountKey = "renewal-account-key" // its key
 	kindMade       = "renewal-made"        // when certificates were asked for, by their names
 	kindHold       = "renewal-hold"        // there while nothing may go out
+	kindWait       = "renewal-wait"        // a certificate whose newer one is not installed, as far as is known
 
 	maxPlaces = 10
 )
@@ -179,6 +180,8 @@ func validID(id string) bool {
 	return len(id) == 32 && !strings.ContainsFunc(id, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') })
 }
 
+func validFingerprint(f string) bool { return publicinventory.ValidFingerprint(f) }
+
 func (o *Order) valid() bool {
 	switch o.Step {
 	case Placing:
@@ -192,7 +195,7 @@ func (o *Order) valid() bool {
 
 func (r *Renewal) valid() bool {
 	return validID(r.ID) && dnsname.Certificates(r.Names) && !r.Added.IsZero() &&
-		(r.Certificate == "" || publicinventory.ValidFingerprint(r.Certificate)) &&
+		(r.Certificate == "" || validFingerprint(r.Certificate)) &&
 		(r.Order == nil || r.Order.valid()) &&
 		(r.Trouble == nil || r.Trouble.Reason != "" && r.Trouble.Tries > 0 && !r.Trouble.Since.IsZero())
 }

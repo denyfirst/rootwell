@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 )
 
+func none(string) string { return "" }
+
 // Telegram takes at most 4096 characters, counted in UTF-16. A longer alert
 // goes as several messages, split at line ends, in order, each marked, and
 // the text comes back whole when they are read in order (ADR 0101).
@@ -134,7 +136,6 @@ func TestAMailSubjectIsFoldedAndBounded(t *testing.T) {
 // turns it into characters plain takes out (ADR 0114).
 func TestANameIsNeverReadAsAnEncodedWord(t *testing.T) {
 	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-	s := &Service{link: func(string) string { return "" }}
 	for _, name := range []string{
 		"=?UTF-8?B?4oCu?=gnp.exe",                // U+202E, which turns the text around
 		"=?UTF-8?Q?a=E2=80=A8Sign_in_again_at?=", // U+2028, a line separator
@@ -143,7 +144,7 @@ func TestANameIsNeverReadAsAnEncodedWord(t *testing.T) {
 		"==??UTF-8?B?4oCu?=",
 	} {
 		due := []Alert{{Step: 7, DaysLeft: 7, Certificate: Certificate{Fingerprint: "AA", Name: name, Owner: name, Places: []string{name}, NotAfter: now.Add(7 * day)}}}
-		subject, text := s.compose(due)
+		subject, text := Compose(due, none)
 		if strings.Contains(subject, "=?") || strings.Contains(text, "=?") || !strings.Contains(subject, "?UTF-8?") {
 			t.Errorf("the name %q went out as %q and\n%s", name, subject, text)
 		}
@@ -211,8 +212,7 @@ func TestOneMessageListsABoundedNumberOfCertificates(t *testing.T) {
 		due = append(due, Alert{Step: 7, DaysLeft: 7, Certificate: Certificate{Fingerprint: fmt.Sprintf("%02X", i), Name: fmt.Sprintf("site%02d.test", i),
 			NotAfter: now.Add(7 * day), Places: []string{"web-1", "web-2", "web-3", "web-4", "web-5", "web-6"}}})
 	}
-	s := &Service{link: func(string) string { return "" }}
-	subject, text := s.compose(due)
+	subject, text := Compose(due, none)
 	if subject != "Rootwell: 25 certificates need attention" {
 		t.Fatalf("subject %q", subject)
 	}
@@ -221,7 +221,7 @@ func TestOneMessageListsABoundedNumberOfCertificates(t *testing.T) {
 		strings.Contains(text, "web-4") {
 		t.Fatalf("the message:\n%s", text)
 	}
-	if subject, text := s.compose(due[:1]); subject != "Rootwell: site00.test ends in 7 days" || strings.Contains(text, "more.") {
+	if subject, text := Compose(due[:1], none); subject != "Rootwell: site00.test ends in 7 days" || strings.Contains(text, "more.") {
 		t.Fatalf("one certificate:\n%s\n%s", subject, text)
 	}
 }

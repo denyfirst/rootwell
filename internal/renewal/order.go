@@ -431,7 +431,7 @@ func (e *Engine) finishing(ctx context.Context, r Renewal) error {
 		return err
 	}
 	now := e.now()
-	return e.change(r, false, func(t *vault.Tx, r *Renewal) error {
+	err = e.change(r, false, func(t *vault.Tx, r *Renewal) error {
 		fingerprint, err := e.certificates.Renewed(t, chain, key.Key, r.Certificate)
 		switch {
 		case errors.Is(err, certstore.ErrReplaced):
@@ -441,9 +441,21 @@ func (e *Engine) finishing(ctx context.Context, r Renewal) error {
 		case err != nil:
 			return err
 		}
+		// It is not in use yet: the one before it is, or none.
+		waits := wait{Certificate: r.Certificate, Since: now}
+		if r.Certificate == "" {
+			waits.Certificate, waits.First = fingerprint, true
+		}
+		if err := put(t, kindWait, e.waitID(waits.Certificate), waits); err != nil {
+			return err
+		}
 		*r = Renewal{ID: r.ID, Names: r.Names, Added: r.Added, Certificate: fingerprint, Proven: now, Last: now}
 		return remove(t, kindNewKey, r.ID)
 	})
+	if err == nil {
+		e.came()
+	}
+	return err
 }
 
 // requestFor is a certificate request for names, signed with key.

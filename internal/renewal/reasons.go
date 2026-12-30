@@ -2,6 +2,8 @@ package renewal
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/certificatepair"
@@ -76,6 +78,56 @@ var needPerson = map[Reason]bool{
 // NeedsPerson reports whether only a person can mend it: such a reason is told at
 // once, and every other after a day.
 func (r Reason) NeedsPerson() bool { return needPerson[r] }
+
+// some lists the first of the names a reason is about, or whose they are.
+func some(names []string) string {
+	const most = 3
+	switch n := len(names); {
+	case n == 0:
+		return "its names"
+	case n > most:
+		return strings.Join(names[:most], ", ") + fmt.Sprintf(" and %d more", n-most)
+	}
+	return strings.Join(names, ", ")
+}
+
+// texts say what each reason means and what a person can do. %s stands for names.
+var texts = map[Reason]string{
+	NoAccount:   "Let's Encrypt does not know Rootwell's account any more. Agree to its terms again on Renewals.",
+	NewTerms:    "Let's Encrypt has new terms, and Rootwell never agrees for you. Read them on Renewals, and agree there.",
+	NameRefused: "Let's Encrypt gives no certificate for %s. Get one from another authority, or one without that name.",
+	Forbidden:   "A CAA record in the DNS keeps Let's Encrypt from giving a certificate for %s. Let it in there.",
+	Elsewhere:   "Rootwell may not write the proof for %s. Check the CNAME record made for it, and what the DNS key may write.",
+	Circle:      "The CNAME records made for %s lead in a circle, or too far.",
+	KeyRefused:  "The DNS key is not accepted any more. Give Rootwell another on Renewals.",
+	KeyTooWide:  "The DNS key may change more than the proofs, so Rootwell does not use it. Give it a narrower one on Renewals.",
+	ClockWrong:  "The DNS key was refused because a clock is wrong. Set the clock of Rootwell's server.",
+	ListFull:    "Rootwell keeps 500 certificates, and has no room for another. Delete some that nobody needs.",
+	NotTaken:    "Let's Encrypt refused the request, or sent something else than was asked for. A newer Rootwell may mend that.",
+	CADown:      "Let's Encrypt did not answer, or could not do it.",
+	CALimit:     "Let's Encrypt gives no more certificates for now.",
+	OwnLimit:    "Rootwell got three certificates with the same names within a week, and waits before the next.",
+	DNSDown:     "The DNS service did not answer, or asked to wait.",
+	Unanswered:  "The DNS did not answer about %s.",
+	NotShown:    "The DNS servers did not show the proof for %s within an hour.",
+	NotFound:    "Let's Encrypt did not find the proof for %s in the DNS.",
+	OrderOver:   "Let's Encrypt ended the order before there was a certificate.",
+	Unknown:     "Something went wrong that Rootwell cannot name.",
+}
+
+// Text says to a person why a try gave no certificate, which names it is about, and
+// what to do.
+func (r Reason) Text(names []string) string {
+	text, ok := texts[r]
+	if !ok {
+		text = texts[Unknown]
+	}
+	text = strings.ReplaceAll(text, "%s", some(names))
+	if r.NeedsPerson() {
+		return text + " Rootwell goes on once that is mended."
+	}
+	return text + " Rootwell tries again by itself."
+}
 
 // refusal is a failed try: its reason, the certificate's names it is about, how
 // long there was asked to wait, and whether the order is over with it.

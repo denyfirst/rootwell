@@ -165,9 +165,29 @@ func (s *Store) list(t *vault.Tx) ([]publicinventory.Record, uint64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	stored, err := s.stored(t)
+	all, err := s.ListIn(t)
 	if err != nil {
 		return nil, 0, err
+	}
+	records := make([]publicinventory.Record, 0, len(all))
+	for _, k := range all {
+		records = append(records, k.Record)
+	}
+	return records, generation, nil
+}
+
+// Kept is a saved certificate.
+type Kept struct {
+	publicinventory.Record
+	// Automatic says that Rootwell got it by itself.
+	Automatic bool
+}
+
+// ListIn returns the certificates as t sees them, oldest first. No key is opened.
+func (s *Store) ListIn(t *vault.Tx) ([]Kept, error) {
+	stored, err := s.stored(t)
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(stored, func(a, b certificateRecord) int {
 		if a.Added != b.Added {
@@ -184,13 +204,13 @@ func (s *Store) list(t *vault.Tx) ([]publicinventory.Record, uint64, error) {
 			replaces[c.ReplacedBy] = c.Fingerprint
 		}
 	}
-	records := make([]publicinventory.Record, 0, len(stored))
+	kept := make([]Kept, 0, len(stored))
 	for _, c := range stored {
 		r := c.record()
 		r.Replaces = replaces[c.Fingerprint]
-		records = append(records, r)
+		kept = append(kept, Kept{r, c.Automatic})
 	}
-	return records, generation, nil
+	return kept, nil
 }
 
 // readID opens one certificate record and checks it sits under its own

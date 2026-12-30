@@ -123,7 +123,8 @@ certificate the moment a newer one takes its place.
   missing, a `CAA` record forbids it, the agreement changed. Rootwell never agrees to a new one.
 - **What passes by itself is told after a day.**
 - **The 30-day alert is not sent** for a certificate that renews itself, or it would go out
-  before every single renewal. Those at 14 and 7 days and at the end stay.
+  before every single renewal. Those at 7 days and at the end stay, and the one at 14 days when
+  its renewal fails.
 
 The words are Rootwell's own. What Let's Encrypt or deSEC wrote is not shown.
 
@@ -327,6 +328,49 @@ installed, which CI does not do. **Amazon and Azure themselves were not tried:**
 to try them with. Their connectors are held to what the two document by strict stand-ins, and the
 signature for Amazon to the examples Amazon publishes. The page has to say so until somebody has tried
 them.
+
+## What the reminders settled
+
+The fourth part is in `renewal` and `alerts`. In the same write in which a new certificate comes,
+the one before it goes on a list of those whose newer one is not installed yet. Everything here hangs
+on that list, and not on the renewal: turning the renewal off installs nothing.
+
+**Rootwell takes a certificate for installed only when all it knows agrees:**
+
+- a website it watches serves the new one, or Rootwell's own pages show it,
+- none of them still shows an older one, and
+- the certificate names no more places where it is used than Rootwell sees.
+
+A website that does not answer counts with what it served last. One that is used in three places
+while one website is watched waits for a person's word. This asks once too often now and then. The
+other mistake would be silence about a server that everybody forgot.
+
+**A person's word ends it for good,** also for the ones before. So does a certificate they put in its
+place by hand: they know of it. A new certificate that is deleted brings the ordinary reminders of the
+old one back.
+
+**A person hears of a new certificate an hour after it came,** once, with what to do and until when.
+What Rootwell can do with it by itself is done by then. The reminders at 14 and 7 days follow, and the
+one on the last day, always about the old certificate. One that would come within three days of the
+first message is left out. When a second renewal comes before the first was installed, both are one
+thing to do and are said once.
+
+**Rootwell's own certificate** needs no rule of its own. Rootwell looks for the newer one as soon as it
+is in the vault, and at every start, for a crash can come in between. Its pages count as a website that
+is watched. When that certificate is also for other names, the message says that its own pages have it,
+and that the other servers do not.
+
+**A failure is told once for as long as it lasts,** and again when the reason changes, or when it comes
+back after things went well. What passes by itself is told after a day, as planned. The reminder at 14
+days needs a failure too: a certificate of 45 days renews 15 days before its end, and one hour of delay
+would send that reminder for nothing.
+
+**When the renewals cannot be read** from the vault, every certificate that is the newest of its kind
+is reminded of at 30, 14 and 7 days, as if none renewed itself, and the message says why.
+
+What alerts say and remember of certificates that have nothing to do with renewals stays as it was,
+to the letter. Tried over months of a clock made for it, with a person who installs what they are told
+to and with one who never does; and with the real pages of Rootwell for its own certificate.
 
 ## Tried, and still to be tried
 

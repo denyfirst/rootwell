@@ -33,6 +33,7 @@ import (
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/renewalpolicy"
 	"github.com/denyfirst/rootwell/internal/vault"
+	"github.com/denyfirst/rootwell/internal/watchstore"
 )
 
 const (
@@ -97,8 +98,12 @@ var usual = waits{look: 30 * time.Second, settle: 5 * time.Minute, blind: 10 * t
 type Engine struct {
 	v            *vault.Store
 	certificates *certstore.Store
-	// stays says whether a certificate is in use by Rootwell itself.
+	// stays says whether Rootwell shows a certificate on its own pages, and came has it
+	// look for a newer one there.
 	stays func(fingerprint string) bool
+	came  func()
+	// websites are those Rootwell watches, and what each served last.
+	websites func() ([]watchstore.Site, error)
 
 	now       func() time.Time
 	update    func(func(*vault.Tx) error) error
@@ -115,11 +120,14 @@ type Engine struct {
 }
 
 // New returns the engine of the vault v, whose certificates are in certificates.
-// stays says whether Rootwell shows a certificate itself, so that it is not deleted.
-// Nothing runs until Run does.
-func New(v *vault.Store, certificates *certstore.Store, stays func(fingerprint string) bool) *Engine {
+// stays says whether Rootwell shows a certificate on its own pages: it is not deleted
+// then. came is called once a new certificate is in the vault, so that those pages
+// show it from then on; whoever starts Rootwell looks for one too, for a crash can come
+// in between. Nothing runs until Run does.
+func New(v *vault.Store, certificates *certstore.Store, stays func(fingerprint string) bool, came func()) *Engine {
 	return &Engine{
-		v: v, certificates: certificates, stays: stays, now: time.Now, update: v.Update, waits: usual,
+		v: v, certificates: certificates, stays: stays, came: came, websites: watchstore.New(v).List,
+		now: time.Now, update: v.Update, waits: usual,
 		authority: func(key *ecdsa.PrivateKey) (authority, error) { return letsencrypt.New(key) },
 		resolver:  func() (resolver, error) { return dnslook.New() },
 		place:     openPlace,
@@ -185,7 +193,7 @@ func (e *Engine) Run(ctx context.Context, messages io.Writer) {
 
 // saved is a certificate in the list, as far as a renewal has to know it.
 type saved struct {
-	publicinventory.Record
+	certstore.Kept
 	from, to time.Time
 }
 
@@ -195,21 +203,25 @@ type sight struct {
 	renewals     []Renewal
 	proofs       []proof
 	certificates map[string]saved
+	waits        map[string]wait
 }
 
 func (e *Engine) look() (sight, error) {
 	var s sight
 	err := e.read(func(t *vault.Tx) (err error) {
+		if s.certificates, err = e.list(t); err != nil {
+			return err
+		}
+		if s.waits, err = e.waitList(t); err != nil {
+			return err
+		}
 		if s.held, err = e.held(t); err != nil || s.held {
 			return err
 		}
 		if s.renewals, err = renewals(t); err != nil {
 			return err
 		}
-		if s.proofs, err = e.proofs(t); err != nil {
-			return err
-		}
-		s.certificates, err = e.list(t)
+		s.proofs, err = e.proofs(t)
 		return err
 	})
 	return s, err
@@ -267,6 +279,9 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	now := e.now()
+	if done := e.settled(s, now); len(done) > 0 {
+		return 0, e.forget(done)
+	}
 	if s.held {
 		return idle, nil
 	}
