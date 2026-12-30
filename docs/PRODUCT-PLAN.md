@@ -224,8 +224,8 @@ These follow Keybash:
   - Let's Encrypt production and staging, as fixed profiles;
   - later, any ACME CA with external account binding.
 - **Challenges:**
-  - DNS-01 through deSEC, with a token that writes nothing but the proofs
-    (ADR 0135);
+  - DNS-01 through deSEC, Amazon Route 53, Azure DNS or a DNS server of one's
+    own, with a key that writes nothing but the proofs (ADR 0135);
   - manual DNS for a one-off;
   - HTTP-01 later.
 - **When:** in the CA's renewal window (ARI) when it offers one, otherwise at
@@ -410,7 +410,9 @@ passed on 29 December (ADR 0133).
 
 The first release, `v0.1.0`, was published on 29 December 2026.
 
-**Next:** renewals (Phase 3c), as ADR 0135 plans them.
+**Next:** renewals and delivery (Phases 3c and 3d), as ADR 0135 plans them.
+They come out together as `v0.2.0`, when all of it is ready; `v0.1.0` stays the
+version people install until then.
 
 **Later:**
 - roles and invites;

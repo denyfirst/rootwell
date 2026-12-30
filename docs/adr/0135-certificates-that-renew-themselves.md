@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed on 30 December 2026. This is the plan of Phase 3c; no code of it is written. It
-takes Cloudflare out of that phase and puts deSEC in its place. It would amend
+Accepted on 30 December 2026. This is the plan of Phase 3c, and of the release that carries it.
+It takes Cloudflare out of that phase and puts deSEC in its place, with three more ways beside
+it. It amends
 [ADR 0066](0066-retry-and-cloudflare-protocol-foundations.md),
 [ADR 0081](0081-fixed-acme-environments-and-production-receipt-trust.md) and
 [ADR 0092](0092-alerts-by-email-and-telegram.md).
@@ -39,21 +40,37 @@ Cloudflare. Nothing in the service calls it.
 1. **Once: Let's Encrypt.** On a new page, Renewals, the person opens Let's Encrypt's
    agreement and agrees. Rootwell makes an account there, with a key of its own and no e-mail
    address.
-2. **Once: the DNS.** The person gives a deSEC token. The page prints the lines that make a
-   narrow one, ready to paste on their own computer, with nothing left to fill in.
-3. **Once for each name: one record.** Where the domain is not at deSEC, the page gives one
-   `CNAME` to add there. It never changes again, whoever runs that DNS.
+2. **Once: the DNS.** The person says where the domain's DNS is, and gives the key for it. The
+   page prints the lines that make a narrow one, ready to paste on their own computer, with
+   nothing left to fill in.
+3. **Once for each name, and only where that DNS cannot give a narrow key: one record.** The
+   page gives one `CNAME` to add there. It never changes again.
 4. **On the certificate: "Renew by itself".** Rootwell proves the names at once, and says that
    it works or what is missing. Nobody finds out two months later.
 
 A new certificate can be had the same way, from its names alone.
 
-### The token opens one small zone and nothing else
+### Where the DNS is
+
+| The domain's DNS is at | What Rootwell writes to | Another account needed |
+|---|---|---|
+| deSEC | that one record | no |
+| Amazon Route 53, Azure DNS | that one record: both can limit a key to it | no |
+| a DNS server of one's own | that one record, by RFC 2136 with a key the server limits to it | no |
+| anywhere else, Cloudflare and Google included | a small zone at deSEC, reached by one `CNAME` | yes, a free one |
+
+So deSEC is one way and no condition. It comes first because it alone serves everybody, a
+provider without any interface for programs included. Only who needs it is asked for it.
+
+### The key opens one small zone, or one record, and nothing else
 
 `_acme-challenge.shop.example.com` leads to `shop.example.com.<zone>`, where the zone holds
 nothing but such proofs: a free name under `dedyn.io`, or a small zone of the person's own.
 One token is enough for every name, and the real domains stay out of its reach. A name whose
 own domain is at deSEC can do without the `CNAME`, with a token for that one record.
+
+The same measure holds for the other three: a key that can do more than write the proofs is
+refused where the provider lets Rootwell see it, and where it does not, the page says so.
 
 Rootwell refuses a token that
 
@@ -86,8 +103,8 @@ order runs at a time.
 
 ### A renewed certificate is not an installed one
 
-This phase ends in the vault. Putting the certificate on the server is Phase 3d, and until then
-a person does it. So the most dangerous mistake here would be silence: Rootwell renews, says
+A renewal ends in the vault. Delivery (Phase 3d) then puts the certificate on the server Rootwell
+runs on; on every other server a person still does it. So the most dangerous mistake here would be silence: Rootwell renews, says
 that all is well, and the website ends with the old certificate. Today an alert forgets a
 certificate the moment a newer one takes its place.
 
@@ -152,7 +169,7 @@ so before the first one, since names of inner servers tell something. A wildcard
 
 ## What it does not do
 
-- Put a certificate on a server. That is Phase 3d, and comes next.
+- Put a certificate on another server than its own.
 - Other authorities, names that are not in the public DNS, IP addresses, client certificates.
 - More than 25 names in one certificate, or go through a proxy.
 - Revoke a certificate.
@@ -165,8 +182,11 @@ so before the first one, since names of inner servers tell something. A wildcard
 - **Cloudflare first, as planned.** Its code is here, but the token would open whole domains, and
   a page can warn and not protect. Whoever has a domain there adds the one `CNAME`, and never
   gives Rootwell that token.
-- **A plug-in for each provider.** Each one is code that holds a key to somebody's domain. One
-  narrow way serves them all.
+- **A plug-in for each provider.** Each one is code that holds a key to somebody's domain. The
+  `CNAME` serves them all. A provider gets code of its own only where it can limit a key to the
+  proofs, and where many companies already are.
+- **deSEC alone.** Some companies take no account at a further place. Who already has a DNS that
+  can give a narrow key should need nothing else.
 - **Wait for `dns-persist-01`.** Nobody knows when. How a name is proven is kept apart from the
   rest, so it can become the simplest way later.
 - **Try it with the staging service first.** Staging has other accounts, so a domain whose `CAA`
@@ -177,27 +197,32 @@ so before the first one, since names of inner servers tell something. A wildcard
 - **Certbot or lego inside.** Many more modules and providers, for a small part of them.
 - **A process of its own for all this,** as Borte has. The token and the keys lie in one vault that
   `rootwelld` has open, so a second process would keep little from it.
-- **Release it only together with Phase 3d.** Rootwell's own certificate and the reminders are of
-  use at once, and two smaller steps are easier to check than one large one.
+- **Release it in pieces,** renewals first and delivery later. The owner decided on 30 December
+  2026 that the next version comes out when all of it is ready: a renewal that still needs a
+  hand on the server is half a renewal.
 
 ## The work
 
-Five pull requests, each finished by itself. No page shows anything before the third.
+Seven pull requests, each finished by itself, and one release at the end, `v0.2.0`. Until then
+`v0.1.0` stays the version people install. Nothing of this work is reachable before the sixth, so
+until then a fix for `v0.1.0` can go out from `main` on any day.
 
 1. **The connectors.** Let's Encrypt over two fixed addresses, and deSEC, taken from Borte, where
    real servers have tried it. Cloudflare and the old fences go. Tried against Pebble, Let's
    Encrypt's own test authority, and a stand-in for deSEC.
 2. **The engine.** The records in the vault, the steps, the waits, and going on after a crash,
    stopped on purpose between every two steps.
-3. **The pages.** Renewals, the switch on a certificate, the proof at once, a certificate from
-   names alone.
+3. **More places to write:** Amazon Route 53, Azure DNS, and a DNS server of one's own.
 4. **The reminders,** the watched websites, and Rootwell's own certificate.
-5. **The way back.** Restore, a stolen backup, the guide and the threat model. Then a real domain,
-   a real renewal with nobody signed in, a dry run, and `v0.2.0`.
+5. **Delivery** to the server Rootwell runs on (Phase 3d), after a decision record of its own.
+6. **The pages** for all of it, designed as one: Renewals, the switch on a certificate, the proof
+   at once, a certificate from names alone, where it is delivered.
+7. **The way back.** Restore, a stolen backup, the guide and the threat model. Then a real domain,
+   a real renewal with nobody signed in, a dry run, and the release.
 
-It is done when a certificate for a real name renews with nobody signed in, when the same works
-after the server was switched off in the middle, and when a person who was not told anything
-sets it up from the page alone.
+It is done when a certificate for a real name renews and is served with nobody signed in, when
+the same works after the server was switched off in the middle, and when a person who was not
+told anything sets it up from the page alone.
 
 ## Tried, and still to be tried
 
