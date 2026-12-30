@@ -3,7 +3,6 @@ package letsencrypt
 import (
 	"bytes"
 	"crypto/x509"
-	"encoding/asn1"
 	"slices"
 	"time"
 
@@ -73,15 +72,5 @@ func exactly(c *x509.Certificate, names []string) bool {
 	if !slices.Equal(got, names) || c.Subject.CommonName != "" && !slices.Contains(names, c.Subject.CommonName) {
 		return false
 	}
-	// Go passes over the kinds of name it does not know, so they are counted: one of
-	// them would be a name nobody asked for.
-	for _, e := range c.Extensions {
-		if !e.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
-			continue
-		}
-		var all []asn1.RawValue
-		rest, err := asn1.Unmarshal(e.Value, &all)
-		return err == nil && len(rest) == 0 && len(all) == len(names)
-	}
-	return false
+	return certinspect.CountNames(c) == len(names) // one more would be a name nobody asked for
 }

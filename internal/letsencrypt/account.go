@@ -64,10 +64,13 @@ func (c *Client) Register(ctx context.Context, terms string) error {
 	})
 }
 
-// Account reports whether the key has an account that can be used: nil when it
-// does, ErrAccount when not.
-func (c *Client) Account(ctx context.Context) error {
-	return step(ctx, ErrAccount, c.account)
+// Account returns the address of the key's account, by which a CAA record can name
+// it. A key without one that can be used is ErrAccount.
+func (c *Client) Account(ctx context.Context) (string, error) {
+	if err := step(ctx, ErrAccount, c.account); err != nil {
+		return "", err
+	}
+	return string(c.acme.KID), nil
 }
 
 // account finds the key's account, which every request about an order names. The

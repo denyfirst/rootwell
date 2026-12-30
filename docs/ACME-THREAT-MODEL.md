@@ -8,7 +8,7 @@
 > network limits below still hold. This file is kept as history.
 >
 > **Superseded on 30 December 2026 (ADR 0135).** Those packages are gone too. What took
-> their place is held by C129 in [`SECURITY-INVARIANTS.md`](SECURITY-INVARIANTS.md).
+> their place is held by C129 and C130 in [`SECURITY-INVARIANTS.md`](SECURITY-INVARIANTS.md).
 
 Date: 2026-10-11. Single operator, existing loopback access gate. Porch is
 excluded. Offline Workbench acquires no CA network capability.

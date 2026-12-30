@@ -83,6 +83,8 @@ type certificateRecord struct {
 	KeyStatus   string   `json:"key_status"`
 	ReplacedBy  string   `json:"replaced_by,omitempty"`
 	ReplacedAt  string   `json:"replaced_at,omitempty"`
+	// Automatic says Rootwell got the certificate by itself (ADR 0135).
+	Automatic bool `json:"automatic,omitempty"`
 }
 
 type keyRecord struct {
@@ -141,22 +143,31 @@ func (s *Store) List() ([]publicinventory.Record, uint64, error) {
 	return records, generation, nil
 }
 
-func (s *Store) list(t *vault.Tx) ([]publicinventory.Record, uint64, error) {
-	generation, err := s.generation(t)
-	if err != nil {
-		return nil, 0, err
-	}
+// stored opens every certificate record.
+func (s *Store) stored(t *vault.Tx) ([]certificateRecord, error) {
 	ids, err := t.IDs(kindCertificate)
 	if err != nil {
-		return nil, 0, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	stored := make([]certificateRecord, 0, len(ids))
 	for _, id := range ids {
 		c, err := s.readID(t, id)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		stored = append(stored, c)
+	}
+	return stored, nil
+}
+
+func (s *Store) list(t *vault.Tx) ([]publicinventory.Record, uint64, error) {
+	generation, err := s.generation(t)
+	if err != nil {
+		return nil, 0, err
+	}
+	stored, err := s.stored(t)
+	if err != nil {
+		return nil, 0, err
 	}
 	slices.SortFunc(stored, func(a, b certificateRecord) int {
 		if a.Added != b.Added {
@@ -268,8 +279,42 @@ func (s *Store) change(expected uint64, fn func(t *vault.Tx) error) error {
 		if err := fn(t); err != nil {
 			return err
 		}
-		return put(t, kindList, s.v.Index(kindList, "list"), listRecord{Generation: expected + 1})
+		return s.count(t, expected+1)
 	})
+}
+
+// count makes generation the list's.
+func (s *Store) count(t *vault.Tx, generation uint64) error {
+	return put(t, kindList, s.v.Index(kindList, "list"), listRecord{Generation: generation})
+}
+
+// newRecord is what the list keeps of a checked certificate, saved at generation.
+func (s *Store) newRecord(r publicinventory.Record, generation uint64) certificateRecord {
+	c := certificateRecord{
+		Fingerprint: r.Fingerprint, Added: generation, AddedAt: s.now().UTC().Format("2006-01-02T15:04:05Z"),
+		DER: r.DER, Subject: r.Subject, Issuer: r.Issuer, DNSNames: r.DNSNames, NotBefore: r.NotBefore, NotAfter: r.NotAfter,
+		Bundle: r.BundleDER, Issuers: r.IssuerDER, KeyStatus: r.KeyStatus,
+	}
+	if len(c.Bundle) == 0 {
+		c.Bundle = [][]byte{r.DER}
+	}
+	return c
+}
+
+// room says where a new certificate goes, or why there is no place for it.
+func (s *Store) room(t *vault.Tx, fingerprint string) (string, error) {
+	ids, err := t.IDs(kindCertificate)
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	id := s.v.Index(kindCertificate, fingerprint)
+	if slices.Contains(ids, id) {
+		return "", publicinventory.ErrDuplicate
+	}
+	if len(ids) >= MaxCertificates {
+		return "", ErrFull
+	}
+	return id, nil
 }
 
 // Save adds one certificate, with the related certificates sent beside it and
@@ -293,29 +338,16 @@ func (s *Store) Save(expected uint64, files, key, keyPassword []byte, owner, loc
 	if replaces != "" && !publicinventory.ValidFingerprint(replaces) {
 		return publicinventory.Record{}, 0, ErrCannotReplace
 	}
-	c := certificateRecord{
-		Fingerprint: r.Fingerprint, Added: expected + 1, AddedAt: s.now().UTC().Format("2006-01-02T15:04:05Z"),
-		DER: r.DER, Subject: r.Subject, Issuer: r.Issuer, DNSNames: r.DNSNames, NotBefore: r.NotBefore, NotAfter: r.NotAfter,
-		Owner: owner, Bundle: r.BundleDER, Issuers: r.IssuerDER, HasKey: len(canonical) > 0, KeyStatus: r.KeyStatus,
-	}
-	if len(c.Bundle) == 0 {
-		c.Bundle = [][]byte{r.DER}
-	}
+	c := s.newRecord(r, expected+1)
+	c.Owner, c.HasKey = owner, len(canonical) > 0
 	if location != "" {
 		c.Locations = []string{location}
 	}
 	var took string
 	err = s.change(expected, func(t *vault.Tx) error {
-		ids, err := t.IDs(kindCertificate)
+		id, err := s.room(t, c.Fingerprint)
 		if err != nil {
-			return ErrUnavailable
-		}
-		id := s.v.Index(kindCertificate, c.Fingerprint)
-		if slices.Contains(ids, id) {
-			return publicinventory.ErrDuplicate
-		}
-		if len(ids) >= MaxCertificates {
-			return ErrFull
+			return err
 		}
 		keyAck, older, renewal := ack, replaces, false
 		q, requestID, found, err := s.waitingFor(t, c.DER)

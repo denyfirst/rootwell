@@ -1,0 +1,313 @@
+package renewal
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/denyfirst/rootwell/internal/certstore"
+	"github.com/denyfirst/rootwell/internal/dnsname"
+	"github.com/denyfirst/rootwell/internal/vault"
+)
+
+// What a person decides. Whoever calls these asks for a fresh code first (ADR 0135).
+
+var (
+	// ErrNames says that Let's Encrypt cannot give a certificate for these names: an
+	// address, a name no public DNS has, none at all, or too many.
+	ErrNames = errors.New("no public certificate is given for these names")
+	// ErrNoPlace says that Rootwell has no DNS key to write proofs with.
+	ErrNoPlace = errors.New("no DNS key is given")
+	// ErrPlaces says that there is no room for one more DNS key.
+	ErrPlaces = errors.New("too many DNS keys")
+	// ErrAlready says that the certificate, or one with the same names, renews by
+	// itself already.
+	ErrAlready = errors.New("it renews by itself already")
+	// ErrNotFound says that there is no such renewal, place or certificate.
+	ErrNotFound = errors.New("not found")
+	// ErrReplaced says that a newer certificate has this one's place.
+	ErrReplaced = errors.New("a newer certificate has its place")
+	// ErrRunning says that a try runs, and ErrSoon that the last one was less than
+	// fifteen minutes ago.
+	ErrRunning = errors.New("a try is running")
+	ErrSoon    = errors.New("the last try was a moment ago")
+)
+
+// ready says whether a renewal can be begun at all.
+func (e *Engine) ready(t *vault.Tx) error {
+	a, k, there, err := e.keys(t)
+	clear(k.Key)
+	clear(k.Next)
+	if err != nil {
+		return err
+	}
+	if !there || a.Address == "" {
+		return ErrNoAccount
+	}
+	switch all, err := places(t); {
+	case err != nil:
+		return err
+	case len(all) == 0:
+		return ErrNoPlace
+	}
+	return nil
+}
+
+// add keeps a new renewal, unless one is there for the same certificate, or, for a
+// certificate that is still to come, with the same names.
+func (e *Engine) add(certificate string, names []string) (string, error) {
+	r := Renewal{ID: newID(), Added: e.now(), Certificate: certificate, Names: names}
+	err := e.write(func(t *vault.Tx) error {
+		if err := e.ready(t); err != nil {
+			return err
+		}
+		if certificate != "" {
+			certificates, err := e.list(t)
+			if err != nil {
+				return err
+			}
+			c, ok := certificates[certificate]
+			switch {
+			case !ok:
+				return ErrNotFound
+			case c.ReplacedBy != "":
+				return ErrReplaced
+			}
+			if r.Names, err = Names(c.Record); err != nil {
+				return err
+			}
+			// Whether it works is known at once, and not when the certificate ends.
+			r.Prove = true
+		}
+		all, err := renewals(t)
+		if err != nil {
+			return err
+		}
+		if len(all) >= certstore.MaxCertificates {
+			return certstore.ErrFull
+		}
+		if slices.ContainsFunc(all, func(o Renewal) bool {
+			return certificate != "" && o.Certificate == certificate || certificate == "" && slices.Equal(o.Names, r.Names)
+		}) {
+			return ErrAlready
+		}
+		return putRenewal(t, r)
+	})
+	if err != nil {
+		return "", err
+	}
+	e.rouse()
+	return r.ID, nil
+}
+
+// TurnOn has Rootwell renew a saved certificate by itself from now on. Its names are
+// proven at once. It returns the renewal's ID.
+func (e *Engine) TurnOn(fingerprint string) (string, error) {
+	if fingerprint == "" {
+		return "", ErrNotFound
+	}
+	return e.add(fingerprint, nil)
+}
+
+// Get has Rootwell get a new certificate for names, and renew it from then on.
+func (e *Engine) Get(names []string) (string, error) {
+	own := make([]string, len(names))
+	for i, name := range names {
+		own[i] = strings.ToLower(name)
+	}
+	if own = dnsname.Sorted(own); !dnsname.Certificates(own) {
+		return "", ErrNames
+	}
+	return e.add("", own)
+}
+
+// TurnOff ends a renewal, and an order of it that runs. The certificate stays as it
+// is, and its reminders count again.
+func (e *Engine) TurnOff(id string) error {
+	err := e.write(func(t *vault.Tx) error {
+		if _, err := renewal(t, id); err != nil {
+			return err
+		}
+		return drop(t, id)
+	})
+	if errors.Is(err, errGone) {
+		return ErrNotFound
+	}
+	e.rouse()
+	return err
+}
+
+// Now has a renewal tried at once. One that failed does again what failed, and any
+// other gets its next certificate before it is due, as after a key was stolen.
+func (e *Engine) Now(id string) error {
+	err := e.write(func(t *vault.Tx) error {
+		r, err := renewal(t, id)
+		if err != nil {
+			return err
+		}
+		now := e.now()
+		switch {
+		case r.Order != nil && !later(r.Next, now):
+			return ErrRunning
+		case r.Last.After(now.Add(-between)) && !r.Last.After(now):
+			return ErrSoon
+		}
+		// A proof that failed is only proven again: it costs no certificate.
+		r.Soon, r.Next = r.Soon || r.Trouble == nil && !r.Prove, time.Time{}
+		return putRenewal(t, r)
+	})
+	if errors.Is(err, errGone) {
+		return ErrNotFound
+	}
+	e.rouse()
+	return err
+}
+
+// retry lets the renewals that wait for one of reasons go on at once: a person has
+// mended it.
+func retry(t *vault.Tx, reasons ...Reason) error {
+	all, err := renewals(t)
+	if err != nil {
+		return err
+	}
+	for _, r := range all {
+		if r.Trouble == nil || !slices.Contains(reasons, r.Trouble.Reason) || r.Next.IsZero() {
+			continue
+		}
+		r.Next = time.Time{}
+		if err := putRenewal(t, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetDeSEC keeps a deSEC token, once deSEC said that it may write proofs and nothing
+// else. With the ID of a place it is that place's new key, and with "" a new place.
+// What waited for it goes on.
+func (e *Engine) SetDeSEC(ctx context.Context, id, tokenID, token string) (Place, error) {
+	p := Place{ID: id, Kind: DeSEC, Added: e.now(), TokenID: tokenID}
+	at, err := e.place(p, placeKey{Token: token})
+	if err != nil {
+		return Place{}, err
+	}
+	if p.Grants, err = at.Grants(ctx); err != nil {
+		return Place{}, err
+	}
+	err = e.write(func(t *vault.Tx) error {
+		all, err := places(t)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			if len(all) >= maxPlaces {
+				return ErrPlaces
+			}
+			p.ID = newID()
+		} else {
+			at := slices.IndexFunc(all, func(o Place) bool { return o.ID == id })
+			if at < 0 {
+				return ErrNotFound
+			}
+			p.Added = all[at].Added
+		}
+		if err := put(t, kindPlace, p.ID, p); err != nil {
+			return err
+		}
+		if err := put(t, kindPlaceKey, p.ID, placeKey{Token: token}); err != nil {
+			return err
+		}
+		left, err := e.proofs(t)
+		if err != nil {
+			return err
+		}
+		for _, q := range left {
+			if q.Place != p.ID || q.Next.IsZero() {
+				continue
+			}
+			q.Next = time.Time{}
+			if err := put(t, kindProof, e.proofID(q), q); err != nil {
+				return err
+			}
+		}
+		return retry(t, KeyRefused, KeyTooWide, Elsewhere)
+	})
+	if err != nil {
+		return Place{}, err
+	}
+	e.rouse()
+	return p, nil
+}
+
+// RemovePlace forgets a DNS key. A proof it left there cannot be taken out any more;
+// it opens nothing.
+func (e *Engine) RemovePlace(id string) error {
+	return e.write(func(t *vault.Tx) error {
+		all, err := places(t)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(all, func(p Place) bool { return p.ID == id }) {
+			return ErrNotFound
+		}
+		left, err := e.proofs(t)
+		if err != nil {
+			return err
+		}
+		for _, p := range left {
+			if p.Place == id {
+				if err := remove(t, kindProof, e.proofID(p)); err != nil {
+					return err
+				}
+			}
+		}
+		return errors.Join(remove(t, kindPlaceKey, id), remove(t, kindPlace, id))
+	})
+}
+
+// Hold stops everything that goes out, until GoOn. A restore holds: beside a server
+// that still runs, two Rootwells would work at the same names.
+func (e *Engine) Hold() error {
+	return e.write(func(t *vault.Tx) error {
+		return put(t, kindHold, e.one(kindHold), hold{Since: e.now()})
+	})
+}
+
+// GoOn ends a Hold.
+func (e *Engine) GoOn() error {
+	err := e.write(func(t *vault.Tx) error { return remove(t, kindHold, e.one(kindHold)) })
+	e.rouse()
+	return err
+}
+
+// State is what there is to show. It holds no key.
+type State struct {
+	Held     bool
+	Account  Account
+	Places   []Place
+	Renewals []Renewal
+}
+
+// State reads what there is to show.
+func (e *Engine) State() (State, error) {
+	var s State
+	err := e.read(func(t *vault.Tx) (err error) {
+		if s.Held, err = e.held(t); err != nil {
+			return err
+		}
+		if _, err = get(t, kindAccount, e.one(kindAccount), &s.Account); err != nil {
+			return err
+		}
+		if s.Places, err = places(t); err != nil {
+			return err
+		}
+		s.Renewals, err = renewals(t)
+		return err
+	})
+	if err != nil {
+		return State{}, err
+	}
+	return s, nil
+}
