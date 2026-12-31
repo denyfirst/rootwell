@@ -8,6 +8,42 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C132 — A certificate that was renewed is reminded of until the new one is in use (ADR 0135)
+
+The certificate before a new one goes on a list in the same write in which the new one comes. It is
+reminded of at the renewal, 14 and 7 days before its end, and on the last day, until one of these: a
+person says that the new one is installed, deletes one of the two, or puts one of their own there; or
+Rootwell sees the new one in use.
+
+It takes what it sees for an answer only when a watched website or its own pages show the new one,
+none of them shows an older one, and the certificate names no more places than those. A website that
+cannot be reached, and a list of websites that cannot be read, end no reminder. Neither does turning
+the renewal off.
+
+A renewal that fails is told of: at once when only a person can mend it, and after a day when it may
+pass, each reason once for as long as it lasts. A certificate that renews itself is still told of
+7 days before its end and on the last day, whatever the renewal says of itself. While renewals wait
+after a restore, or cannot be read, the reminders at 30, 14 and 7 days count for all.
+
+Rootwell's own pages show a renewed certificate of theirs with nobody asked.
+
+Messages hold Rootwell's own sentences and names from the certificate, cleaned and bounded, and never
+what an authority or a DNS service wrote. An alert about a certificate that has nothing to do with
+renewals is the same as before, and so is what is remembered of it.
+
+Guarded by `TestWhatCountsAsInstalled`, `TestWhenNobodyHasToHearOfItAnyMore`,
+`TestRemindersOfTheOldOneGoOnUntilTheNewOneIsInUse`, `TestAPersonWhoInstallsItHearsNothingElse`,
+`TestTheWordOfAPerson`, `TestWhatCameSinceStaysOnTheList`, `TestTheListOfWhatWaitsIsReadStrictly`,
+`TestAKeyThatIsRefusedIsToldOf`, `TestAlertsWhileRenewalsWait`, `TestRemindersWithoutTheRenewals`,
+`TestAlertsGoByWhatAPersonDid`, `TestAlertsHearOfEveryCertificateThatIsTheNewest`,
+`TestTheCertificateRootwellShowsNeedsNobody`,
+`TestLinuxRootwellsOwnCertificateRenewsWithNobody`, `TestEveryReasonHasItsWords`,
+`TestARenewalGoesOnAfterItWasSwitchedOffAnywhere`, `TestACertificateThatRenewsItselfIsQuiet`,
+`TestARenewalThatFailsIsTold`, `TestOneThatNeverCameIsToldOf`, `TestAClockThatGoesBackRepeatsNothing`,
+`TestANewCertificateIsToldOfUntilItIsInstalled`, `TestOneThingToInstallIsSaidOnce`,
+`TestWhatAPersonReadsOfARenewal`, `TestTheLongestOfARenewalIsBounded` and
+`TestWhatIsRememberedStaysAsItWas`.
+
 ## C131 — A DNS key that can write more than proofs is not used (ADR 0135)
 
 Amazon Route 53, Azure DNS and a DNS server of one's own do not say what a key may do. Rootwell asks

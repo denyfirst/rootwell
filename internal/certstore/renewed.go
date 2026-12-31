@@ -12,15 +12,8 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/certificatepair"
-	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
-
-// ListIn returns the certificates as t sees them, oldest first. No key is opened.
-func (s *Store) ListIn(t *vault.Tx) ([]publicinventory.Record, error) {
-	records, _, err := s.list(t)
-	return records, err
-}
 
 // Renewed keeps, as a part of t, a certificate Rootwell got by itself, with those
 // that lead to its root and the key it made for it. When older names a saved

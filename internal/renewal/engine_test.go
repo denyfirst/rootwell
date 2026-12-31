@@ -139,6 +139,9 @@ func TestARenewalGoesOnAfterItWasSwitchedOffAnywhere(t *testing.T) {
 			if was, _ := w.saved(old); was.ReplacedBy != w.only(e).Certificate {
 				t.Errorf("the old one leads to %q", was.ReplacedBy)
 			}
+			if waits := w.state(e).Waiting; len(waits) != 1 || waits[0].Before != old {
+				t.Errorf("waiting to be installed: %+v", waits)
+			}
 			if t.Failed() {
 				t.Logf("%s", strings.Join(w.log, "\n"))
 			}

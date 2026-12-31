@@ -293,6 +293,8 @@ type State struct {
 	Account  Account
 	Places   []Place
 	Renewals []Renewal
+	// Waiting are the certificates that have to be installed.
+	Waiting []Waiting
 }
 
 // State reads what there is to show.
@@ -308,8 +310,18 @@ func (e *Engine) State() (State, error) {
 		if s.Places, err = places(t); err != nil {
 			return err
 		}
-		s.Renewals, err = renewals(t)
-		return err
+		if s.Renewals, err = renewals(t); err != nil {
+			return err
+		}
+		var all sight
+		if all.waits, err = e.waitList(t); err != nil {
+			return err
+		}
+		if all.certificates, err = e.list(t); err != nil {
+			return err
+		}
+		s.Waiting = all.waiting()
+		return nil
 	})
 	if err != nil {
 		return State{}, err

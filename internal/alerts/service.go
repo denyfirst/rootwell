@@ -79,7 +79,7 @@ func (s *Service) Run(ctx context.Context) error {
 	due := Due(listed, sent, now)
 	var entry *Entry
 	if len(due) > 0 {
-		subject, text := s.compose(due)
+		subject, text := Compose(due, s.link)
 		tried := s.deliver(ctx, email, telegram, subject, text, now)
 		entry = &tried
 		if !tried.delivered() {
@@ -209,7 +209,10 @@ func what(a Alert) string {
 // shows what such a word decodes to, not what the certificate says.
 // subjectLine encodes it, but a mail filter that decodes a subject and writes
 // it again, as one that adds "[External]" does, could leave it bare.
-func plain(text string) string {
+func plain(text string) string { return bounded(text, 200) }
+
+// bounded is plain with room for most characters.
+func bounded(text string, most int) string {
 	out := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return ' '
@@ -217,60 +220,17 @@ func plain(text string) string {
 		return r
 	}, text)
 	out = strings.ReplaceAll(out, "=?", "= ?")
-	if runes := []rune(out); len(runes) > 200 {
-		out = string(runes[:200]) + "…"
+	if runes := []rune(out); len(runes) > most {
+		out = string(runes[:most]) + "…"
 	}
 	return strings.TrimSpace(out)
 }
 
 // One message names at most maxListed certificates and maxPlaces places for
 // each, and counts the rest, so it stays a size every channel takes
-// (ADR 0101).
+// (ADR 0101). maxSentence bounds what it says about a renewal.
 const (
-	maxListed = 10
-	maxPlaces = 3
+	maxListed   = 10
+	maxPlaces   = 3
+	maxSentence = 1000
 )
-
-// compose writes one message for everything due, soonest first.
-func (s *Service) compose(due []Alert) (string, string) {
-	subject := "Rootwell: " + plain(due[0].Certificate.Name) + " " + what(due[0])
-	if len(due) > 1 {
-		subject = fmt.Sprintf("Rootwell: %d certificates need attention", len(due))
-	}
-	listed := due[:min(len(due), maxListed)]
-	var b strings.Builder
-	for i, a := range listed {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		c := a.Certificate
-		c.Name, c.Owner = plain(c.Name), plain(c.Owner)
-		places := make([]string, 0, maxPlaces)
-		for _, place := range c.Places[:min(len(c.Places), maxPlaces)] {
-			places = append(places, plain(place))
-		}
-		if more := len(c.Places) - maxPlaces; more > 0 {
-			places[maxPlaces-1] += fmt.Sprintf(" and %d more", more)
-		}
-		c.Places = places
-		if a.Step == 0 {
-			b.WriteString(c.Name + " expired on " + dateOf(c.NotAfter) + ".\n")
-		} else {
-			b.WriteString(c.Name + " " + what(a) + ", on " + dateOf(c.NotAfter) + ".\n")
-		}
-		if len(c.Places) > 0 {
-			b.WriteString("Used on: " + strings.Join(c.Places, ", ") + "\n")
-		}
-		if c.Owner != "" {
-			b.WriteString("Owner: " + c.Owner + "\n")
-		}
-		if link := s.link(c.Fingerprint); link != "" {
-			b.WriteString(link + "\n")
-		}
-	}
-	if more := len(due) - len(listed); more > 0 {
-		fmt.Fprintf(&b, "\nAnd %d more. Certificates lists them all.\n", more)
-	}
-	b.WriteString("\nRootwell sends this 30, 14 and 7 days before a certificate ends, and on the day it ends.")
-	return subject, b.String()
-}

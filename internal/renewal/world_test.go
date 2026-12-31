@@ -55,6 +55,7 @@ type world struct {
 	v        *vault.Store
 	list     *certstore.Store
 	stays    func(string) bool
+	came     func()
 
 	points int           // passed so far
 	cutAt  int           // the point at which it is switched off, or 0
@@ -112,7 +113,7 @@ func newWorldAt(t testing.TB, now time.Time) *world {
 	}
 	w := &world{t: t, now: now, terms: agreement, reuse: true, life: 90 * day,
 		accounts: map[string]string{}, orders: map[string]*caOrder{}, cname: map[string]string{}, records: map[string]time.Time{},
-		shown: []time.Duration{20 * time.Second, 70 * time.Second}, caSees: 4 * time.Minute, stays: func(string) bool { return false }}
+		shown: []time.Duration{20 * time.Second, 70 * time.Second}, caSees: 4 * time.Minute, stays: func(string) bool { return false }, came: func() {}}
 	w.dir = t.TempDir()
 	if err := os.Chmod(w.dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -216,7 +217,7 @@ func (w *world) saved(fingerprint string) (publicinventory.Record, bool) {
 
 // engine is one that lives in w, as after a start.
 func (w *world) engine() *Engine {
-	e := New(w.v, w.list, func(f string) bool { return w.stays(f) })
+	e := New(w.v, w.list, func(f string) bool { return w.stays(f) }, func() { w.came() })
 	e.now = func() time.Time { return w.now }
 	e.authority = func(key *ecdsa.PrivateKey) (authority, error) { return &ca{w, key}, nil }
 	e.resolver = func() (resolver, error) { return names{w}, nil }
