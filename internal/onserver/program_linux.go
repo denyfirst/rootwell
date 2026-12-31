@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"os/exec"
@@ -124,26 +125,19 @@ func look(ctx context.Context, at, as string) (shown, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	var out shown
-	err = tls.Client(conn, &tls.Config{
-		MinVersion: tls.VersionTLS12, ServerName: as, SessionTicketsDisabled: true,
-		// It is compared, and trusted for nothing: nothing is sent.
-		InsecureSkipVerify: true, // #nosec G402 -- on this server, and only to see which certificate is shown
-		VerifyConnection: func(is tls.ConnectionState) error {
-			if len(is.PeerCertificates) == 0 {
-				return errors.New("no certificate")
-			}
-			for _, c := range is.PeerCertificates {
-				out = append(out, fingerprint(c.Raw))
-			}
-			return nil
-		},
-	}).HandshakeContext(ctx)
-	// A server that asks for the visitor's own certificate ends it after that.
-	if out != nil {
-		return out, nil
+	// Nobody is trusted here, not even who this server trusts. So every certificate is
+	// refused, and the connection ends before anything is said on it. The one that was
+	// refused is the one that is shown.
+	err = tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: as, RootCAs: x509.NewCertPool()}).HandshakeContext(ctx)
+	var refused *tls.CertificateVerificationError
+	if !errors.As(err, &refused) {
+		return nil, err
 	}
-	return nil, err
+	var out shown
+	for _, c := range refused.UnverifiedCertificates {
+		out = append(out, fingerprint(c.Raw))
+	}
+	return out, nil
 }
 
 // shows reports what the program of p shows: nothing when it does not answer.

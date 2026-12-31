@@ -77,7 +77,9 @@ Owner, group, rights and access list of the files stay as they were.
    After that they stay as "previous".
 3. The new ones take their place, the key first and then the certificate.
 4. The program reads them: a reload, or a restart where it knows no reload.
-5. The helper opens a connection to the website on this server and compares.
+5. The helper asks the website on this server for its certificate and compares. It trusts nobody while it
+   asks, so it refuses every certificate, and the visit ends before anything is said. The log of the web
+   server may name such visits: they come from the server itself, and end with "bad certificate".
 
 A program that knows only a restart is restarted for a new certificate, and never again for the same
 one: each restart takes it away from who uses it.

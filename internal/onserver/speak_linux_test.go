@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,18 +131,23 @@ func TestOnlySystemdStartsIt(t *testing.T) {
 
 func TestWhatAWebsiteShows(t *testing.T) {
 	a := newAuthorities(t)
-	pair := func(names ...string) (issued, tls.Certificate) {
-		is := a.issue(t, nil, names...)
+	pair := func(change func(*x509.Certificate), names ...string) (issued, tls.Certificate) {
+		is := a.issue(t, change, names...)
 		key, err := x509.ParsePKCS8PrivateKey(is.key)
 		must(t, err)
 		return is, tls.Certificate{Certificate: is.chain, PrivateKey: key}
 	}
-	shop, shopPair := pair("shop.example.com")
-	_, otherPair := pair("www.example.com")
+	shop, shopPair := pair(nil, "shop.example.com")
+	_, otherPair := pair(nil, "www.example.com")
+	over, overPair := pair(func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Hour) }, "over.example.com")
+	made := make(chan error, 20)
 	serve := func(change func(*tls.Config)) string {
 		config := &tls.Config{Certificates: []tls.Certificate{otherPair}, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if h.ServerName == "shop.example.com" {
+			switch h.ServerName {
+			case "shop.example.com":
 				return &shopPair, nil
+			case "over.example.com":
+				return &overPair, nil
 			}
 			return &otherPair, nil
 		}}
@@ -156,7 +162,7 @@ func TestWhatAWebsiteShows(t *testing.T) {
 					return
 				}
 				go func() {
-					_ = tls.Server(conn, config).Handshake()
+					made <- tls.Server(conn, config).Handshake()
 					_ = conn.Close()
 				}()
 			}
@@ -174,6 +180,14 @@ func TestWhatAWebsiteShows(t *testing.T) {
 		if is, err := look(t.Context(), at, "www.example.com"); err != nil || is.leaf() == shop.fingerprint() || is.leaf() == "" {
 			t.Errorf("%s shows %q under another name, %v", name, is, err)
 		}
+		if is, err := look(t.Context(), at, "over.example.com"); err != nil || is.leaf() != over.fingerprint() {
+			t.Errorf("%s shows %q where its time is over, %v", name, is, err)
+		}
+		for range 3 {
+			if err := <-made; err == nil {
+				t.Errorf("%s had a connection made to it", name)
+			}
+		}
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
@@ -190,6 +204,50 @@ func TestWhatAWebsiteShows(t *testing.T) {
 	_ = l.Close()
 	if is, err := look(t.Context(), at, "shop.example.com"); err == nil || is != nil {
 		t.Errorf("nobody shows %q", is)
+	}
+}
+
+// One that this server trusts is shown like any other. Go reads whom a server trusts
+// once, so this is tried in a process of its own.
+func TestACertificateThisServerTrusts(t *testing.T) {
+	const own = "ROOTWELL_TEST_TRUSTS"
+	if os.Getenv(own) == "" {
+		a := newAuthorities(t)
+		dir := t.TempDir()
+		is := a.issue(t, nil, "shop.example.com")
+		must(t, os.WriteFile(filepath.Join(dir, "root"), []byte(issued{chain: [][]byte{a.root.certificate.Raw}}.certificate()), 0o600))
+		must(t, os.WriteFile(filepath.Join(dir, "certificate"), []byte(is.certificate()), 0o600))
+		must(t, os.WriteFile(filepath.Join(dir, "key"), []byte(is.private()), 0o600))
+		again := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestACertificateThisServerTrusts$")
+		again.Env = append(os.Environ(), own+"="+dir, "SSL_CERT_FILE="+filepath.Join(dir, "root"), "SSL_CERT_DIR="+dir)
+		if out, err := again.CombinedOutput(); err != nil {
+			t.Errorf("%v\n%s", err, out)
+		}
+		return
+	}
+	dir := os.Getenv(own)
+	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, "certificate"), filepath.Join(dir, "key"))
+	must(t, err)
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}})
+	must(t, err)
+	defer l.Close()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_ = conn.(*tls.Conn).Handshake()
+				_ = conn.Close()
+			}()
+		}
+	}()
+	conn, err := tls.Dial("tcp", l.Addr().String(), &tls.Config{ServerName: "shop.example.com"})
+	must(t, err) // it is trusted
+	_ = conn.Close()
+	if is, err := look(t.Context(), l.Addr().String(), "shop.example.com"); err != nil || is.leaf() != fingerprint(pair.Certificate[0]) || len(is) != len(pair.Certificate) {
+		t.Errorf("it shows %q, %v", is, err)
 	}
 }
 

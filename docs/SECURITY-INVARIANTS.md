@@ -31,6 +31,7 @@ left alone.
 
 No other program of Rootwell holds what this one does as root, and this one holds nothing that opens the
 vault. It is started for one request, by systemd, with nothing writable but the folders of its places.
+It looks at a website with nobody trusted: it sees which certificate is shown, and says nothing there.
 
 It does not protect a server whose Rootwell somebody took: that one can put any certificate it has a key
 for, for the names of a place, into that place.
@@ -46,6 +47,7 @@ Guarded by `TestRootwellHandsACertificateOver`, `TestWhatIsNoRequestChangesNothi
 `TestAnotherFileForWhatLeadsToTheRoot`, `TestAProgramThatEndedIsNotWaitedFor`,
 `TestAProgramIsNotRestartedForNothing`, `TestInPlaceAndNotInUse`, `TestOneRequestAtATime`,
 `TestProgramsAreStartedWithNothingOfOurs`, `TestAProgramThatHangs`, `TestWhatSystemdIsTold`,
+`TestWhatAWebsiteShows`, `TestACertificateThisServerTrusts`,
 `TestOnlySystemdStartsIt`, `TestWhatAPersonTypes`, `TestHowLongACommandMayTake`,
 `TestTheNewestCertificateGoesToTheServer`, `TestWhatCanBeTiedToAPlace`,
 `TestWhatFailsIsTriedAgainInItsTime`, `TestSomebodyWhoChangedItIsLeftAlone`,
