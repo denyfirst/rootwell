@@ -59,8 +59,8 @@ func TestEveryPartHasItsLicence(t *testing.T) {
 	}
 	// The programs of each target of scripts/build.sh, and the browser's engine.
 	built := map[[2]string][]string{
-		{"linux", "amd64"}:   {"rootwell", "rootwell-probe", "rootwelld"},
-		{"linux", "arm64"}:   {"rootwell", "rootwell-probe", "rootwelld"},
+		{"linux", "amd64"}:   {"rootwell", "rootwell-deliver", "rootwell-probe", "rootwelld"},
+		{"linux", "arm64"}:   {"rootwell", "rootwell-deliver", "rootwell-probe", "rootwelld"},
 		{"darwin", "arm64"}:  {"rootwell", "rootwell-probe"},
 		{"windows", "amd64"}: {"rootwell", "rootwell-probe"},
 		{"js", "wasm"}:       {"rootwell-browser"},

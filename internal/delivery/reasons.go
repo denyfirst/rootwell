@@ -1,0 +1,102 @@
+package delivery
+
+import (
+	"slices"
+	"time"
+
+	"github.com/denyfirst/rootwell/internal/handover"
+)
+
+// Reason is why a certificate is not in use at its place. It is one of the results
+// rootwell-deliver has, or one of these.
+type Reason string
+
+const (
+	// NoKey is a certificate without its key in Rootwell.
+	NoKey Reason = "no-key"
+	// Early is one that is not valid yet, and Ended one that is not any more.
+	Early Reason = "early"
+	Ended Reason = "ended"
+	// Nobody is a server on which nothing takes certificates.
+	Nobody Reason = "nobody"
+	// Changed is a place where somebody put another certificate.
+	Changed Reason = "changed"
+)
+
+// own reports whether r is known from what Rootwell has itself.
+func (r Reason) own() bool { return r == NoKey || r == Early || r == Ended }
+
+// Halts reports whether nothing is tried again until a person says so or a newer
+// certificate comes: another try would take the website away once more, or undo what
+// somebody did.
+func (r Reason) Halts() bool {
+	return slices.Contains([]Reason{Reason(handover.Silent), Reason(handover.Down), Reason(handover.Alone), Changed}, r)
+}
+
+// Tell reports whether a person has to hear of r. The others pass when their time
+// comes, or are told of by the ordinary reminders.
+func (r Reason) Tell() bool { return r != Early && r != Ended }
+
+// again is how long to wait after a number of tries failed.
+func (r Reason) again(tries int) time.Duration {
+	switch {
+	case r == Reason(handover.Refused):
+		return day // each try has the program read all of its settings
+	case tries <= 1:
+		return 5 * time.Minute
+	}
+	return min(time.Hour<<min(tries-2, 5), day)
+}
+
+// Text says in plain words what is wrong with d and what to do, or "" when nothing is.
+func (d Delivery) Text() string {
+	if d.Trouble == nil {
+		return ""
+	}
+	program := d.Program
+	if program == "" {
+		program = "the program there"
+	}
+	switch r := d.Trouble.Reason; r {
+	case NoKey:
+		return "Rootwell has the new certificate, but not its key. Add the key to it in Rootwell."
+	case Early:
+		return "The new certificate is not valid yet. Rootwell puts it there once it is."
+	case Ended:
+		return "The certificate has ended. A newer one goes there once Rootwell has it."
+	case Nobody:
+		return "rootwell-deliver does not answer on the server. Look there with: sudo rootwell-deliver list"
+	case Changed:
+		return "Somebody has put another certificate there since. Rootwell leaves it alone until you have it put there again."
+	case Reason(handover.NoPlace):
+		return "The server has no such place any more. Add it there again with: sudo rootwell-deliver add"
+	case Reason(handover.OtherNames):
+		return "The certificate is not for every name this place needs."
+	case Reason(handover.NotNow):
+		return "By the clock of the server, the certificate is not valid now. Look whether that clock is right."
+	case Reason(handover.Older):
+		return "The certificate that is there was issued after this one, so it stays."
+	case Reason(handover.Unfit):
+		return "The server cannot use this certificate for a website."
+	case Reason(handover.NoFiles):
+		return "Its files on the server are missing, or not safe to replace. This says more there: sudo rootwell-deliver list"
+	case Reason(handover.NotWritten):
+		return "The disk of the server did not take the files. Look whether it is full."
+	case Reason(handover.Busy):
+		return "Another certificate was being put in its place at the same time. Rootwell tries again soon."
+	case Reason(handover.Unseen):
+		return "It is in place, but the website shows another one. Look whether the settings of " + program + " name these files."
+	case Reason(handover.Stopped):
+		return "It is in place, but " + program + " does not run."
+	case Reason(handover.Refused):
+		return "It was not taken by " + program + ", which goes on with the one before. Its own log on the server says why. Rootwell tries again every day."
+	case Reason(handover.Silent):
+		return "With it, " + program + " did not start or no longer answered, so the one before is back. Rootwell does not try again until you say so."
+	case Reason(handover.Alone):
+		return "With it, " + program + " did not show the new certificates that lead to its root, and many programs would not trust the website. Its settings may name a file of their own for those, in Apache SSLCertificateChainFile. Take that line out, and then have the certificate put there again."
+	case Reason(handover.Down):
+		return "It was not taken by " + program + ", which does not answer with the one before either. The website may be down: look at the server now."
+	default: // handover.Misunderstood
+		return "Rootwell and rootwell-deliver on the server are not of the same version. Finish the upgrade there."
+	}
+}

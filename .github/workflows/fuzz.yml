@@ -117,8 +117,14 @@ jobs:
             package: ./internal/dnslook
           - target: FuzzVersionValue
             package: ./internal/version
+          - target: FuzzRequest
+            package: ./internal/handover
+          - target: FuzzSettings
+            package: ./internal/onserver
+          - target: FuzzPlace
+            package: ./internal/onserver
     steps:
-      # Forty-five jobs ask at once, and one is refused now and then: by GitHub on
+      # Some fifty jobs ask at once, and one is refused now and then: by GitHub on
       # 11 December 2026, by Go's checksum database on the 15th. What gave no
       # answer is asked for again, twice, and what is wrong three times is red.
       - name: Check out the default branch, and fetch Go and the modules

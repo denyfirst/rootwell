@@ -16,7 +16,6 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/browserprivateconvert"
 	"github.com/denyfirst/rootwell/internal/certificatepair"
-	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/pfxcreate"
@@ -467,7 +466,7 @@ func (g *gate) downloadCertificate(w http.ResponseWriter, r *http.Request, s ses
 				if input.OlderWindows {
 					profile = pfxcreate.OlderWindows
 				}
-				chain := certificatepair.PublicPEM(intermediates(record.IssuerDER))
+				chain := certificatepair.PublicPEM(certificatepair.Intermediates(record.IssuerDER))
 				defer clear(chain)
 				return keymatch.WithPrivateKey(key, func(parsed any, _ keymatch.Encoding) error {
 					made, err := pfxcreate.CreateWithParsedKeyProfile(certificate, parsed, chain, string(input.OutputPassword), profile)
@@ -574,17 +573,3 @@ Apache
 
 After installing, reload the server and check the site with Website check.
 `
-
-// intermediates leaves out the self-signed roots: a PFX carries the issuers
-// between the certificate and its root, and Windows trusts the root itself.
-func intermediates(issuers [][]byte) [][]byte {
-	var out [][]byte
-	for _, der := range issuers {
-		c, err := certinspect.ParseDER(der)
-		if err != nil || (bytes.Equal(c.RawIssuer, c.RawSubject) && c.CheckSignatureFrom(c) == nil) {
-			continue
-		}
-		out = append(out, der)
-	}
-	return out
-}

@@ -8,6 +8,52 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C133 — Rootwell puts a certificate only where root allowed it, and never without its key (ADR 0136)
+
+What Rootwell's container can say to the server is one sentence: this certificate, with this key, for
+that place. Which files a place has, for which names it is, and which program reads them stands in a
+file that only root can write. A request that holds anything else is refused whole.
+
+`rootwell-deliver` runs as root and takes nothing Rootwell says on trust. It refuses a certificate that
+is not for every name of the place, is not valid today, was issued before the one that is there, is one
+of an authority, or whose key is another one. It writes both anew from what it read. It leaves alone
+files that are links, that somebody else than root can change, or that hold something it would lose.
+
+Whenever the server is switched off, and whatever the disk refuses, the files are a certificate and its
+own key once the server has started again, before any web server reads them. When the web server does
+not take a new certificate, stops answering with it, or shows it without those that lead to its root,
+the one before comes back. A program is not restarted again for one it has.
+
+Rootwell counts a certificate as in place only when the website shows it, or, where nobody can look,
+when the program took it. One it could not put there is told of, with the reason, in Rootwell's own
+words. After a restore nothing is handed over until a person says so. A place somebody else changed is
+left alone.
+
+No other program of Rootwell holds what this one does as root, and this one holds nothing that opens the
+vault. It is started for one request, by systemd, with nothing writable but the folders of its places.
+
+It does not protect a server whose Rootwell somebody took: that one can put any certificate it has a key
+for, for the names of a place, into that place.
+
+Guarded by `TestRootwellHandsACertificateOver`, `TestWhatIsNoRequestChangesNothing`,
+`TestWhatIsSaidIsUnderstood`, `TestWhatComesBackIsHeldToItsForm`, `TestPlacesAreReadStrictly`,
+`TestPlacesThatRootDidNotMakeAreNone`, `TestWhatIsNotPutAnywhere`,
+`TestACertificateCoversTheNamesOfItsPlace`, `TestFilesThatAreNotSafeAreLeftAlone`,
+`TestACertificateIsPutInItsPlace`, `TestOwnerRightsAndAccessListStay`,
+`TestAServerThatIsSwitchedOffAnywhere`, `TestOneThatWasNeverTriedCanStillGoBack`,
+`TestADiskThatTakesNothing`, `TestANewFileThatIsLostOnTheWay`, `TestWhatIsHalfThereIsMadeWhole`,
+`TestEveryPlaceIsFinished`, `TestWhatRunsAsRootHoldsLittle`, `TestTheFilesBeforeComeBack`,
+`TestAnotherFileForWhatLeadsToTheRoot`, `TestAProgramThatEndedIsNotWaitedFor`,
+`TestAProgramIsNotRestartedForNothing`, `TestInPlaceAndNotInUse`, `TestOneRequestAtATime`,
+`TestProgramsAreStartedWithNothingOfOurs`, `TestAProgramThatHangs`, `TestWhatSystemdIsTold`,
+`TestOnlySystemdStartsIt`, `TestWhatAPersonTypes`, `TestHowLongACommandMayTake`,
+`TestTheNewestCertificateGoesToTheServer`, `TestWhatCanBeTiedToAPlace`,
+`TestWhatFailsIsTriedAgainInItsTime`, `TestSomebodyWhoChangedItIsLeftAlone`,
+`TestNothingGoesOutAfterARestore`, `TestACertificateRootwellPutsInPlaceNeedsNobody`,
+`TestAPersonHearsWhyItIsNotInPlace`, `TestACertificateAPersonSavedIsToldOfToo`,
+`TestDamagedDeliveriesHideNothing`, `TestTheCertificateOfAPlaceStays`,
+`TestWorkbenchHasNoNetworkOrProcessImports`, `FuzzRequest`, `FuzzSettings` and `FuzzPlace`.
+
 ## C132 — A certificate that was renewed is reminded of until the new one is in use (ADR 0135)
 
 The certificate before a new one goes on a list in the same write in which the new one comes. It is
@@ -15,8 +61,9 @@ reminded of at the renewal, 14 and 7 days before its end, and on the last day, u
 person says that the new one is installed, deletes one of the two, or puts one of their own there; or
 Rootwell sees the new one in use.
 
-It takes what it sees for an answer only when a watched website or its own pages show the new one,
-none of them shows an older one, and the certificate names no more places than those. A website that
+It takes what it sees for an answer only when a watched website, its own pages or a place on its own
+server (C133) have the new one, none of them has an older one, and the certificate names no more
+places than those. A website that
 cannot be reached, and a list of websites that cannot be read, end no reminder. Neither does turning
 the renewal off.
 

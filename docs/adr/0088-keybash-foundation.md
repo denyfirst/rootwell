@@ -292,6 +292,10 @@ These follow Keybash:
 
 ### Delivery (Phase 3d)
 
+> Replaced on 31 December 2026 by
+> [ADR 0136](0136-a-certificate-is-put-in-its-place-on-the-server.md): Rootwell runs in a container, and
+> a small program beside it does this.
+
 - **Targets** are defined by root in `/etc/rootwell/targets.d/*.conf`. Each
   names:
   - a directory;

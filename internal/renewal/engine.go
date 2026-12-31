@@ -27,6 +27,7 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
+	"github.com/denyfirst/rootwell/internal/delivery"
 	"github.com/denyfirst/rootwell/internal/dnslook"
 	"github.com/denyfirst/rootwell/internal/dnsname"
 	"github.com/denyfirst/rootwell/internal/letsencrypt"
@@ -102,8 +103,10 @@ type Engine struct {
 	// look for a newer one there.
 	stays func(fingerprint string) bool
 	came  func()
-	// websites are those Rootwell watches, and what each served last.
-	websites func() ([]watchstore.Site, error)
+	// websites are those Rootwell watches, and what each served last, and deliveries
+	// the places on its own server that it keeps up to date.
+	websites   func() ([]watchstore.Site, error)
+	deliveries func() ([]delivery.Delivery, error)
 
 	now       func() time.Time
 	update    func(func(*vault.Tx) error) error
@@ -127,7 +130,8 @@ type Engine struct {
 func New(v *vault.Store, certificates *certstore.Store, stays func(fingerprint string) bool, came func()) *Engine {
 	return &Engine{
 		v: v, certificates: certificates, stays: stays, came: came, websites: watchstore.New(v).List,
-		now: time.Now, update: v.Update, waits: usual,
+		deliveries: delivery.New(v, certificates, nil).List,
+		now:        time.Now, update: v.Update, waits: usual,
 		authority: func(key *ecdsa.PrivateKey) (authority, error) { return letsencrypt.New(key) },
 		resolver:  func() (resolver, error) { return dnslook.New() },
 		place:     openPlace,
@@ -522,11 +526,18 @@ func (e *Engine) sweep(now time.Time) error {
 	if gone := now.Sub(e.swept); gone >= 0 && gone < sweepEvery {
 		return nil
 	}
-	if _, err := e.certificates.ForgetEnded(now.Add(-kept), e.stays); err != nil {
+	delivered, err := e.deliveries()
+	if err != nil {
+		return ErrUnavailable
+	}
+	// A place on the server is tied to a certificate by its name, and goes on from there.
+	if _, err := e.certificates.ForgetEnded(now.Add(-kept), func(f string) bool {
+		return e.stays(f) || slices.ContainsFunc(delivered, func(d delivery.Delivery) bool { return f == d.Certificate || f == d.Done })
+	}); err != nil {
 		return ErrUnavailable
 	}
 	var old []string
-	err := e.read(func(t *vault.Tx) error {
+	err = e.read(func(t *vault.Tx) error {
 		ids, err := t.IDs(kindMade)
 		if err != nil {
 			return ErrUnavailable

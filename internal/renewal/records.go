@@ -320,10 +320,7 @@ func places(t *vault.Tx) ([]Place, error) {
 // one is the ID of a kind that has a single record.
 func (e *Engine) one(kind string) string { return e.v.Index(kind, kind) }
 
-func (e *Engine) held(t *vault.Tx) (bool, error) {
-	var h hold
-	return get(t, kindHold, e.one(kindHold), &h)
-}
+func (e *Engine) held(t *vault.Tx) (bool, error) { return Held(e.v, t) }
 
 // madeID stands for the names of a certificate, whichever renewal asks for it.
 func (e *Engine) madeID(names []string) string { return e.v.Index(kindMade, strings.Join(names, " ")) }
