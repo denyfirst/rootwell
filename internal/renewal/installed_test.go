@@ -11,6 +11,7 @@ import (
 
 	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certstore"
+	"github.com/denyfirst/rootwell/internal/delivery"
 	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/vault"
@@ -42,6 +43,7 @@ func TestWhatCountsAsInstalled(t *testing.T) {
 		places []string
 		sites  string // what each website serves
 		own    string // what Rootwell shows
+		put    string // what is at each place on the server, "!" after one it had trouble with
 		want   bool
 	}{
 		"nothing is seen":                      {chain: "a>b", names: one},
@@ -71,6 +73,22 @@ func TestWhatCountsAsInstalled(t *testing.T) {
 		"the first is not served":              {chain: "a", wait: wait{First: true}, names: one, sites: "x"},
 		"Rootwell shows the first":             {chain: "a", wait: wait{First: true}, names: one, own: "a", want: true},
 		"the first is used in more than seen":  {chain: "a", wait: wait{First: true}, names: one, places: []string{"web-1", "web-2"}, sites: "a"},
+		"put on the server":                    {chain: "a>b", names: one, put: "b", want: true},
+		"put there under many names":           {chain: "a>b", names: []string{"*.example.com"}, put: "b", want: true},
+		"the old one is still there":           {chain: "a>b", names: one, put: "a"},
+		"nothing was put there yet":            {chain: "a>b", names: one, put: "-"},
+		"not put there, and a website has it":  {chain: "a>b", names: one, put: "a", sites: "b"},
+		"not put there, and Rootwell shows it": {chain: "a>b", names: one, put: "-", own: "b"},
+		"put there, and changed since":         {chain: "a>b", names: one, put: "b!", sites: "b"},
+		"put at one of two places":             {chain: "a>b", names: one, put: "b,a"},
+		"put at both":                          {chain: "a>b", names: one, places: []string{"web-1", "web-2"}, put: "b,b", want: true},
+		"a place and its website count once":   {chain: "a>b", names: one, places: []string{"web-1", "web-2"}, put: "b", sites: "b"},
+		"a place, and Rootwell itself":         {chain: "a>b", names: one, places: []string{"web-1", "web-2"}, put: "b", own: "b", want: true},
+		"put there, and a website has the old": {chain: "a>b", names: one, put: "b", sites: "a"},
+		"a place of something else":            {chain: "a>b", names: one, put: "x"},
+		"something else had trouble":           {chain: "a>b", names: one, put: "x!", sites: "b", want: true},
+		"the first is put there":               {chain: "a", wait: wait{First: true}, names: one, put: "a", want: true},
+		"the first is not put there yet":       {chain: "a", wait: wait{First: true}, names: one, put: "-", sites: "a"},
 		"the first of many names, by Rootwell": {chain: "a", wait: wait{First: true}, names: []string{"*.example.com"}, own: "a"},
 	} {
 		s := sight{certificates: line(now, c.chain, c.names, c.places)}
@@ -82,7 +100,27 @@ func TestWhatCountsAsInstalled(t *testing.T) {
 				sites = append(sites, watchstore.Site{Target: "a website", Leaf: leaf})
 			}
 		}
-		if got := s.installed(w, sites, func(f string) bool { return f == c.own }); got != c.want {
+		var delivered []delivery.Delivery
+		for _, at := range strings.Split(c.put, ",") {
+			done, trouble := strings.CutSuffix(at, "!")
+			d := delivery.Delivery{Certificate: "b", Done: done}
+			if len(s.certificates) == 1 {
+				d.Certificate = "a"
+			}
+			if done == "x" {
+				d.Certificate = "x"
+			}
+			if done == "-" {
+				d.Done = ""
+			}
+			if trouble {
+				d.Trouble = &delivery.Trouble{Reason: delivery.Changed}
+			}
+			if at != "" {
+				delivered = append(delivered, d)
+			}
+		}
+		if got := s.installed(w, sites, delivered, func(f string) bool { return f == c.own }); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}

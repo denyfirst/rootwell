@@ -280,6 +280,12 @@ func (e *Engine) Hold() error {
 	})
 }
 
+// Held reports whether v is under a Hold.
+func Held(v *vault.Store, t *vault.Tx) (bool, error) {
+	var h hold
+	return get(t, kindHold, v.Index(kindHold, kindHold), &h)
+}
+
 // GoOn ends a Hold.
 func (e *Engine) GoOn() error {
 	err := e.write(func(t *vault.Tx) error { return remove(t, kindHold, e.one(kindHold)) })

@@ -220,7 +220,8 @@ until then a fix for `v0.1.0` can go out from `main` on any day.
    stopped on purpose between every two steps.
 3. **More places to write:** Amazon Route 53, Azure DNS, and a DNS server of one's own.
 4. **The reminders,** the watched websites, and Rootwell's own certificate.
-5. **Delivery** to the server Rootwell runs on (Phase 3d), after a decision record of its own.
+5. **Delivery** to the server Rootwell runs on (Phase 3d), after a decision record of its own:
+   [ADR 0136](0136-a-certificate-is-put-in-its-place-on-the-server.md).
 6. **The pages** for all of it, designed as one: Renewals, the switch on a certificate, the proof
    at once, a certificate from names alone, where it is delivered.
 7. **The way back.** Restore, a stolen backup, the guide and the threat model. Then a real domain,

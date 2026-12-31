@@ -302,3 +302,22 @@ func PublicPEM(certificates [][]byte) []byte {
 	}
 	return out
 }
+
+// Intermediates are the issuers between a certificate and its root, as a website sends
+// them. A self-signed root is left out: whoever checks the certificate has it already.
+func Intermediates(issuers [][]byte) [][]byte {
+	var certs []*x509.Certificate
+	for _, der := range issuers {
+		if c, err := certinspect.ParseDER(der); err == nil {
+			certs = append(certs, c)
+		}
+	}
+	var out [][]byte
+	signed := newSignatures(certs)
+	for i, c := range certs {
+		if !bytes.Equal(c.RawIssuer, c.RawSubject) || !signed.by(i, i) {
+			out = append(out, c.Raw)
+		}
+	}
+	return out
+}

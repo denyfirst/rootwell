@@ -229,6 +229,10 @@ Renewal through ACME and delivery to servers come next.
   certificate, and the reminders until the new certificate is in use, are here and
   tested; no program runs them yet. Amazon and Azure
   themselves have not been tried, only stand-ins for them.
+- A renewed certificate goes to the websites on Rootwell's own server by itself (Phase
+  3d, ADR 0136): `rootwell-deliver`, which runs there beside Rootwell, and the side of
+  Rootwell that hands certificates over, are here and tested. No release carries the
+  program yet, and no page speaks of it. On other servers a person installs each one.
 
 **HTTPS (Linux only)**
 - `rootwelld` answers only over HTTPS, with TLS 1.3, on port 4180. Plain HTTP
@@ -589,7 +593,8 @@ Renewal through ACME and delivery to servers come next.
 
 - A certificate from a public CA, for Rootwell itself or for the
   certificates it keeps.
-- Renewal through ACME, and delivery to servers: after the first release.
+- Renewal through ACME, and delivery to Rootwell's own server: with `v0.2.0`.
+- Delivery to other servers.
 - An audit by a person.
 - More than one account.
 

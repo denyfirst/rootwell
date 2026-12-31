@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/alerts"
+	"github.com/denyfirst/rootwell/internal/delivery"
 	"github.com/denyfirst/rootwell/internal/vault"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 )
@@ -15,7 +16,8 @@ import (
 //
 // When a new certificate comes, the one before it goes on a list, in the same write.
 // It stays there, and is reminded of, until a newer one is in use: a person says so,
-// or Rootwell sees it, on the websites it watches and on its own pages.
+// or Rootwell sees it, on the websites it watches, on its own pages and at the places
+// on its own server where it puts it.
 
 // wait is a certificate that is in use as far as Rootwell knows, though a newer one
 // has its place.
@@ -74,10 +76,10 @@ func (s sight) over(w wait, now time.Time) bool {
 }
 
 // installed reports whether a certificate newer than w's is seen in use wherever that
-// one was. Rootwell sees the websites it watches, and its own pages. It takes less
-// than it sees for an answer when the certificate is used in more places than those:
-// silence would hide the ones that were forgotten.
-func (s sight) installed(w wait, sites []watchstore.Site, stays func(fingerprint string) bool) bool {
+// one was. Rootwell sees the websites it watches, its own pages, and the places on its
+// own server. It takes less than it sees for an answer when the certificate is used in
+// more places than those: silence would hide the ones that were forgotten.
+func (s sight) installed(w wait, sites []watchstore.Site, delivered []delivery.Delivery, stays func(fingerprint string) bool) bool {
 	next := newer(s.certificates, w.Certificate)
 	if w.First {
 		next = append(next, w.Certificate)
@@ -85,7 +87,15 @@ func (s sight) installed(w wait, sites []watchstore.Site, stays func(fingerprint
 	before := func(f string) bool {
 		return !w.First && (f == w.Certificate || slices.Contains(newer(s.certificates, f), w.Certificate))
 	}
-	websites, own := 0, 0
+	websites, places, own := 0, 0, 0
+	for _, d := range delivered {
+		switch {
+		case slices.Contains(next, d.Done) && d.Trouble == nil:
+			places++
+		case before(d.Certificate) || slices.Contains(next, d.Certificate):
+			return false // it still has to go there
+		}
+	}
 	for _, site := range sites {
 		switch {
 		case site.Leaf != "" && before(site.Leaf):
@@ -106,11 +116,12 @@ func (s sight) installed(w wait, sites []watchstore.Site, stays func(fingerprint
 		}
 	}
 	c := s.certificates[next[len(next)-1]]
-	if websites+own < max(1, len(c.Locations)) {
+	// A place on the server may be one of the websites, and counts once with it.
+	if max(websites, places)+own < max(1, len(c.Locations)) {
 		return false
 	}
 	// Rootwell has one name. Another in the certificate is of something else.
-	return websites > 0 || len(c.DNSNames) == 1 && !strings.HasPrefix(c.DNSNames[0], "*.")
+	return websites+places > 0 || len(c.DNSNames) == 1 && !strings.HasPrefix(c.DNSNames[0], "*.")
 }
 
 // settled are those on the list that no longer have to be reminded of.
@@ -120,9 +131,11 @@ func (e *Engine) settled(s sight, now time.Time) []wait {
 	}
 	// What cannot be read says nothing of what is in use, and nobody is told less.
 	sites, err := e.websites()
+	delivered, deliveredErr := e.deliveries()
+	err = errors.Join(err, deliveredErr)
 	var done []wait
 	for _, w := range s.waits {
-		if s.over(w, now) || err == nil && s.installed(w, sites, e.stays) {
+		if s.over(w, now) || err == nil && s.installed(w, sites, delivered, e.stays) {
 			done = append(done, w)
 		}
 	}
@@ -204,6 +217,30 @@ func (s sight) waiting() []Waiting {
 	return out
 }
 
+// undelivered are the certificates Rootwell could not put on its own server, and why.
+// One a person saved waits for nobody else, and goes on the list of s for this once.
+func (s sight) undelivered(delivered []delivery.Delivery, now time.Time) map[string]string {
+	why := map[string]string{}
+	for _, d := range delivered {
+		c, ok := s.certificates[d.Certificate]
+		if t := d.Trouble; !ok || c.ReplacedBy != "" || !d.Waits() || t == nil || !t.Reason.Tell() || t.Certificate != d.Certificate || !now.Before(c.to) {
+			continue
+		}
+		if why[d.Certificate] == "" { // one place says enough: its page shows the others
+			why[d.Certificate] = d.Text()
+		}
+		if slices.ContainsFunc(s.waiting(), func(w Waiting) bool { return w.Certificate == d.Certificate }) {
+			continue
+		}
+		w := wait{Certificate: d.Done, Since: d.Trouble.Since}
+		if !slices.Contains(newer(s.certificates, d.Done), d.Certificate) {
+			w.Certificate, w.First = d.Certificate, true
+		}
+		s.waits[w.Certificate] = w
+	}
+	return why
+}
+
 const (
 	heldText    = "Rootwell does not renew it: renewals wait since the restore, until somebody presses “Go on with renewals”."
 	damagedText = "Nothing renews by itself: Rootwell cannot read what it kept about renewals. Its log on the server says more."
@@ -232,6 +269,10 @@ func (e *Engine) Alerts() ([]alerts.Certificate, error) {
 	}
 	for _, w := range e.settled(s, e.now()) {
 		delete(s.waits, w.Certificate) // the engine takes it off the list itself
+	}
+	undelivered := map[string]string{}
+	if delivered, err := e.deliveries(); err == nil && !damaged {
+		undelivered = s.undelivered(delivered, e.now())
 	}
 	by := map[string]Renewal{}
 	var out []alerts.Certificate
@@ -273,7 +314,7 @@ func (e *Engine) Alerts() ([]alerts.Certificate, error) {
 			if about.Automatic == nil {
 				about.Automatic = &alerts.Automatic{}
 			}
-			about.Automatic.Newer = &alerts.Newer{Fingerprint: n, NotAfter: s.certificates[n].to, Since: w.Since, Shown: e.stays(n)}
+			about.Automatic.Newer = &alerts.Newer{Fingerprint: n, NotAfter: s.certificates[n].to, Since: w.Since, Shown: e.stays(n), Undelivered: undelivered[n]}
 		}
 		out = append(out, about)
 	}

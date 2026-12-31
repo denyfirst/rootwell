@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -120,6 +121,17 @@ var reaching = map[string][]string{
 	"internal/renewal/engine.go": {"net/netip"},
 	"internal/renewal/order.go":  {"net/netip"},
 
+	// Delivery on Rootwell's own server (ADR 0136). Rootwell asks through a socket on
+	// that server, and opens no other connection for it.
+	"internal/handover/call.go": {"net"},
+	// The program it asks runs there as root, beside Rootwell and never within it: it
+	// has systemd or Docker tell the web server, and looks at what that one shows.
+	"internal/onserver/place.go":         {"net/netip"},
+	"internal/onserver/units_linux.go":   {"net/netip"},
+	"internal/onserver/add_linux.go":     {"net", "net/netip"},
+	"internal/onserver/serve_linux.go":   {"net"},
+	"internal/onserver/program_linux.go": {"net", "os/exec"},
+
 	// The release tool publishes and reads back the image (ADR 0094). Nothing the
 	// service runs imports it.
 	"internal/ociimage/registry.go": {"net", "net/http", "net/url"},
@@ -155,6 +167,12 @@ var onlyFrom = map[string][]string{
 		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
 	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
 	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go", "internal/renewal/engine.go"},
+	// What Rootwell says to the program beside it, and what each side makes of it.
+	module + "internal/handover": {"internal/delivery/delivery.go", "internal/delivery/reasons.go", "internal/delivery/run.go",
+		"internal/onserver/add_linux.go", "internal/onserver/place.go", "internal/onserver/serve_linux.go", "internal/onserver/server_linux.go"},
+	module + "internal/delivery": {"internal/renewal/engine.go", "internal/renewal/installed.go"},
+	// What it does as root is in no other program.
+	module + "internal/onserver": {"cmd/rootwell-deliver/main_linux.go"},
 	// The service will be the one that runs it. Until its pages are here, no program
 	// reaches Let's Encrypt or anybody's DNS.
 	module + "internal/renewal": nil,
@@ -275,6 +293,35 @@ func TestWhatIsForTestsStaysInTests(t *testing.T) {
 		if !found {
 			t.Errorf("%s moved; update this guard", name)
 		}
+	}
+}
+
+// rootwell-deliver runs as root on the server. It is handed one certificate at a time,
+// and holds nothing that opens the vault, asks an authority or shows a page.
+func TestWhatRunsAsRootHoldsLittle(t *testing.T) {
+	holds := map[string][]string{}
+	sources(t, func(name string, file *ast.File) {
+		at := name[:strings.LastIndexByte(name, '/')]
+		for _, path := range imports(t, file) {
+			if own, ok := strings.CutPrefix(path, module); ok {
+				holds[at] = append(holds[at], own)
+			}
+		}
+	})
+	found := map[string]bool{}
+	next := []string{"cmd/rootwell-deliver"}
+	for len(next) > 0 {
+		at := next[0]
+		next = next[1:]
+		if !found[at] {
+			found[at] = true
+			next = append(next, holds[at]...)
+		}
+	}
+	want := []string{"cmd/rootwell-deliver", "internal/certinspect", "internal/handover", "internal/keymatch", "internal/limits", "internal/onserver",
+		"internal/publicbundle", "internal/publicinventory", "internal/signaturecost", "internal/version"}
+	if got := slices.Sorted(maps.Keys(found)); !slices.Equal(got, want) {
+		t.Errorf("it holds %q, not %q", got, want)
 	}
 }
 

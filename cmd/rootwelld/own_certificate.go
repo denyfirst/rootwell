@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/certificatepair"
 	"github.com/denyfirst/rootwell/internal/certinspect"
 	"github.com/denyfirst/rootwell/internal/certstore"
 	"github.com/denyfirst/rootwell/internal/keymatch"
@@ -181,7 +182,7 @@ func (g *gate) ownPair(generation uint64, fingerprint string) (*tls.Certificate,
 		if err != nil {
 			return certstore.ErrUnavailable
 		}
-		out = &tls.Certificate{Certificate: append([][]byte{leaf.Raw}, intermediates(r.IssuerDER)...), PrivateKey: signer, Leaf: leaf}
+		out = &tls.Certificate{Certificate: append([][]byte{leaf.Raw}, certificatepair.Intermediates(r.IssuerDER)...), PrivateKey: signer, Leaf: leaf}
 		return nil
 	})
 	return out, err

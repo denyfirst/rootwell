@@ -276,3 +276,16 @@ func TestBundleAuthorityKeyIsNamed(t *testing.T) {
 		t.Fatalf("a site's chain with its own key: %v", err)
 	}
 }
+
+// A website sends what lies between its certificate and the root, and not the root.
+func TestIntermediatesLeaveTheRootOut(t *testing.T) {
+	_, certs := sameNameChain(t, 4) // all of one name, so the name alone says nothing
+	issuers := [][]byte{certs[1].Raw, []byte("not one"), certs[2].Raw, certs[3].Raw}
+	got := Intermediates(issuers)
+	if len(got) != 2 || !bytes.Equal(got[0], certs[1].Raw) || !bytes.Equal(got[1], certs[2].Raw) {
+		t.Errorf("%d of four are sent", len(got))
+	}
+	if got := Intermediates(nil); got != nil {
+		t.Errorf("none before it, and %d are sent", len(got))
+	}
+}

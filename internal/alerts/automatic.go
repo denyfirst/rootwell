@@ -38,13 +38,16 @@ type Trouble struct {
 	NeedsPerson bool
 }
 
-// Newer is a certificate Rootwell got that has to be installed.
+// Newer is a certificate that has to be installed: one Rootwell got, or one it could not
+// put on its own server.
 type Newer struct {
 	Fingerprint string
 	NotAfter    time.Time
 	Since       time.Time
 	// Shown says that Rootwell shows it itself, to who opens its pages.
 	Shown bool
+	// Undelivered says why Rootwell could not put it on its own server, or is "".
+	Undelivered string
 }
 
 const (
@@ -156,24 +159,29 @@ func (a Alert) says() (first, last string) {
 	if a.Step == 0 {
 		ends = name + " expired on " + end + "."
 	}
-	const done = "Once it is installed, say so in Rootwell, on that certificate. Then these reminders end.\n"
+	done := "Once it is installed, say so in Rootwell, on that certificate. Then these reminders end.\n"
+	put, undelivered := "Now it has to be installed on the server that uses it.\n", ""
+	if c.Automatic != nil && c.Automatic.Newer != nil {
+		n := c.Automatic.Newer
+		if n.Shown {
+			put = "Now it has to be installed on every other server that uses it: Rootwell's own pages show it already.\n"
+		}
+		if n.Undelivered != "" {
+			put = "Rootwell tried to install it on its own server. " + bounded(n.Undelivered, maxSentence) + "\n"
+			undelivered, done = put, "These reminders end once it is there.\n"
+		}
+	}
 	switch {
 	case c.installs() && a.Fresh:
-		n := c.Automatic.Newer
-		first = "Rootwell renewed " + name + ". The new certificate is good until " + dateOf(n.NotAfter) + ".\n"
-		where := "the server that uses it"
-		if n.Shown {
-			where = "every other server that uses it: Rootwell's own pages show it already"
-		}
-		first += "Now it has to be installed on " + where + ".\n"
+		first = "The new certificate for " + name + " is here, good until " + dateOf(c.Automatic.Newer.NotAfter) + ".\n" + put
 		if a.Step == 0 {
 			return first + "The one before it expired on " + end + ".\n", done
 		}
 		return first + "Do it before " + end + ", when the one in use ends.\n", done
 	case c.installs():
-		return ends + "\nIts new certificate, good until " + dateOf(c.Automatic.Newer.NotAfter) + ", is not installed yet, as far as Rootwell knows.\n", done
+		return ends + "\nIts new certificate, good until " + dateOf(c.Automatic.Newer.NotAfter) + ", is not installed yet, as far as Rootwell knows.\n" + undelivered, done
 	case a.Fresh:
-		return "The certificate for " + name + " is here, good until " + end + ".\nNow it has to be installed on the server that uses it.\n", done
+		return "The certificate for " + name + " is here, good until " + end + ".\n" + put, done
 	case !c.renews():
 		if c.Automatic != nil && c.Automatic.Stopped != "" {
 			last = bounded(c.Automatic.Stopped, maxSentence) + "\n"

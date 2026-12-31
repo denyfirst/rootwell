@@ -231,13 +231,12 @@ These follow Keybash:
 - **When:** in the CA's renewal window (ARI) when it offers one, otherwise at
   two thirds of the lifetime. Failures retry with backoff, and nothing waits
   for a person.
-- **Delivery:** root sets up delivery targets on the server: a directory, file
-  names, owner, mode and a systemd unit to reload. A page can attach a
-  certificate to a target root created. It can never name a path or a
-  command. Rootwell writes the files atomically, keeps the previous set and
-  reloads the named unit.
-- After a delivery, an optional website check confirms the new certificate is
-  served.
+- **Delivery** (ADR 0136): `rootwell-deliver`, a small program beside Rootwell's
+  container, asks root once for each website which files are to be kept up to
+  date and which program reads them. A page can tie a certificate to such a
+  place. It can never name a path, a program or a command. The program checks
+  the certificate, replaces the files, keeps the previous set, has the web
+  server read them, looks at the website, and takes it back when that fails.
 - Alerts by e-mail or webhook, on a failure or near expiry (section 3).
 
 ## 7. Phases
@@ -254,7 +253,7 @@ These follow Keybash:
 | 3e — Package | Releases built in public, signed by the maintainer and rebuilt by anyone, the Porch way (ADR 0094); a container image by digest; one block of install lines that checks the release and runs its `install.sh`, the Mohur way; upgrade, going back and removal documented | Install on a clean host from a release build is verified (done 30 November 2026) |
 | 4 — Release readiness | An independent review; documented limits | No open material finding |
 | 3c — Renewals, after the first release | Let's Encrypt, an unattended scheduler, DNS-01 through deSEC, Amazon Route 53, Azure DNS or a DNS server of one's own (ADR 0135), a plain Renewals page; a live CA and DNS test on a real domain | A renewal completes with nobody signed in |
-| 3d — Delivery, after the first release | Delivery targets and the check after delivery | Files are replaced atomically and the unit is reloaded |
+| 3d — Delivery, after the first release | Certificates put in their place on Rootwell's own server, and a look at the website after it (ADR 0136) | A renewed certificate is shown by the website with nobody signed in; one that is refused leaves the website as it was |
 
 **Phase 3a, where it stands** (ADR 0088):
 

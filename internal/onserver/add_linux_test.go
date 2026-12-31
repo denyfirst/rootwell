@@ -1,0 +1,422 @@
+package onserver
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/denyfirst/rootwell/internal/handover"
+)
+
+// machine is a server whose programs answer from a list.
+type machine struct {
+	t       *testing.T
+	running []string          // units
+	says    map[string]string // what a program writes
+	shows   map[string]string // the certificate at address/name, and those it is sent with
+	ran     []string          // what was changed with systemctl
+	refuses string            // a systemctl command that fails
+}
+
+func (m *machine) run(_ context.Context, program string, args ...string) (string, error) {
+	line := strings.Join(append([]string{program}, args...), " ")
+	if unit, ok := strings.CutPrefix(line, "/usr/bin/systemctl show --property=LoadState,ActiveState,CanReload -- "); ok {
+		if !slices.Contains(m.running, unit) {
+			return "LoadState=not-found\nActiveState=inactive\nCanReload=no\n", nil
+		}
+		reloads := map[bool]string{true: "no", false: "yes"}[unit == "mail.service"]
+		return "LoadState=loaded\nActiveState=active\nCanReload=" + reloads + "\n", nil
+	}
+	if name, ok := strings.CutPrefix(line, "/usr/bin/docker inspect --type=container --format={{.State.Running}} -- "); ok && name == "web" {
+		return "true\n", nil
+	}
+	if do, ok := strings.CutPrefix(line, "/usr/bin/systemctl "); ok {
+		m.ran = append(m.ran, do)
+		if m.refuses != "" && strings.HasPrefix(do, m.refuses) {
+			return "", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	if said, ok := m.says[line]; ok {
+		return said, nil
+	}
+	return "", errors.New("exit status 1")
+}
+
+func (m *machine) look(_ context.Context, at, as string) (shown, error) {
+	if is, ok := m.shows[at+" "+as]; ok {
+		return strings.Fields(is), nil
+	}
+	return nil, errors.New("nobody is there")
+}
+
+const nginxSays = "/usr/sbin/nginx -T"
+
+// newMachine is a server with the program in its place, and Rootwell's folder.
+func newMachine(t *testing.T) (*Server, *machine) {
+	m := &machine{t: t, says: map[string]string{}, shows: map[string]string{}}
+	s := &Server{base: t.TempDir(), owner: uint32(os.Getuid()), now: func() time.Time { return noon }, cut: func() {},
+		run: m.run, look: m.look, waits: waits{tell: time.Second, show: 20 * time.Millisecond, between: time.Millisecond, lock: 20 * time.Millisecond, read: time.Second}}
+	write(t, s, Program, "the program", 0o755)
+	must(t, os.MkdirAll(s.at(Folder), 0o750), os.MkdirAll(s.at(units), 0o755))
+	return s, m
+}
+
+// answer has a person type lines, and returns what they read.
+func answer(t *testing.T, s *Server, lines ...string) (string, error) {
+	t.Helper()
+	var out strings.Builder
+	err := s.Add(t.Context(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out)
+	return out.String(), err
+}
+
+func says(t *testing.T, said string, all ...string) {
+	t.Helper()
+	for _, want := range all {
+		if !strings.Contains(said, want) {
+			t.Errorf("it does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+func TestACertificateInUseIsChosenByItsNumber(t *testing.T) {
+	a := newAuthorities(t)
+	shop, mail, linked := a.issue(t, nil, "shop.example.com", "www.shop.example.com"), a.issue(t, nil, "*.example.org"), a.issue(t, nil, "old.example.com")
+	s, m := newMachine(t)
+	m.running = []string{"nginx.service", "haproxy.service", "apache2.service"}
+	m.says[nginxSays] = "# configuration file /etc/nginx/nginx.conf:\nserver { ssl_certificate /etc/ssl/shop.crt; ssl_certificate_key /etc/ssl/shop.key; }\n" +
+		"server { ssl_certificate /etc/letsencrypt/live/old/fullchain.pem; ssl_certificate_key /etc/letsencrypt/live/old/privkey.pem; }\n" +
+		"server { ssl_certificate /home/me/a.crt; ssl_certificate_key /home/me/a.key; }\n"
+	m.says["/usr/sbin/apache2ctl -t -D DUMP_INCLUDES"] = "  (*) /etc/apache2/apache2.conf\n"
+	write(t, s, "/etc/apache2/apache2.conf", "SSLCertificateFile /etc/ssl/shop.crt\nSSLCertificateKeyFile /etc/ssl/shop.key\nSSLCertificateFile /etc/ssl/gone.crt\n"+
+		"<VirtualHost *:8443>\nSSLCertificateFile /etc/ssl/two.crt\nSSLCertificateKeyFile /etc/ssl/two.key\nSSLCertificateChainFile /etc/ssl/below.crt\n</VirtualHost>\n"+
+		"<VirtualHost *:9443>\nSSLCertificateFile /etc/ssl/three.crt\nSSLCertificateKeyFile /etc/ssl/three.key\nSSLCertificateChainFile ${X}/below.crt\n</VirtualHost>\n", 0o644)
+	write(t, s, haproxyCfg, "  bind :443 ssl crt /etc/haproxy/certs\n", 0o644)
+	write(t, s, "/etc/haproxy/certs/mail.pem", mail.certificate()+mail.private(), 0o600)
+	write(t, s, "/etc/haproxy/certs/.mail.pem.rootwell-previous", "", 0o600)
+	write(t, s, "/etc/ssl/shop.crt", shop.certificate(), 0o644)
+	two := a.issue(t, nil, "two.example.com") // it could be kept up to date, but for one line of the settings
+	write(t, s, "/etc/ssl/two.crt", two.certificate(), 0o644)
+	write(t, s, "/etc/ssl/two.key", two.private(), 0o600)
+	write(t, s, "/etc/ssl/shop.key", shop.private(), 0o644)
+	write(t, s, "/etc/letsencrypt/archive/old/fullchain1.pem", linked.certificate(), 0o644)
+	write(t, s, "/etc/letsencrypt/archive/old/privkey1.pem", linked.private(), 0o600)
+	must(t, os.MkdirAll(s.at("/etc/letsencrypt/live/old"), 0o755),
+		os.Symlink("../../archive/old/fullchain1.pem", s.at("/etc/letsencrypt/live/old/fullchain.pem")),
+		os.Symlink("../../archive/old/privkey1.pem", s.at("/etc/letsencrypt/live/old/privkey.pem")))
+	m.shows["127.0.0.1:443 shop.example.com"] = shop.fingerprint()
+	m.shows["127.0.0.1:443 rootwell.example.org"] = shop.fingerprint() // not its own
+	before := tree(t, s)
+
+	said, err := answer(t, s, "1", "no")
+	if !errors.Is(err, ErrStopped) {
+		t.Fatal(err)
+	}
+	says(t, said, "  1  shop.example.com, www.shop.example.com, until 14 February 2027\n     nginx, /etc/ssl/shop.crt and /etc/ssl/shop.key\n",
+		"  2  *.example.org, until 14 February 2027\n     haproxy, /etc/haproxy/certs/mail.pem\n", "  3  Files of another program\n",
+		"Left out: /etc/letsencrypt/live/old/fullchain.pem and /etc/letsencrypt/live/old/privkey.pem, which nginx uses: ", "who made them keeps them up to date.\n",
+		"Left out: /etc/ssl/gone.crt, which apache2 uses: it is not there.\n",
+		"Left out: /etc/ssl/two.crt and /etc/ssl/two.key, which apache2 uses: its settings name one more file for the same website (SSLCertificateChainFile), and would go on with the old content of that one. To have it all in one:\n"+
+			"     1. sudo sh -c '(echo; cat /etc/ssl/below.crt) >> /etc/ssl/two.crt'\n     2. Take the line SSLCertificateChainFile out of the settings.\n     3. sudo systemctl reload apache2.service\n     4. Start this again.\n",
+		"Left out: /etc/ssl/three.crt and /etc/ssl/three.key, which apache2 uses: its settings name one more file for the same website (SSLCertificateChainFile), and would go on with the old content of that one.\n",
+		"Rootwell replaces:\n\n  /etc/ssl/shop.crt\n  /etc/ssl/shop.key\n\nIt does so only with a certificate for shop.example.com and www.shop.example.com.\nThen it has nginx read them, without a break.\n")
+	if strings.Contains(said, "/home/me") || strings.Contains(said, "cannot see which certificate") {
+		t.Errorf("it says\n%s", said)
+	}
+	same(t, s, before)
+	for _, lines := range [][]string{{}, {""}, {"0"}, {"6"}, {"shop"}, {"1", ""}, {"1"}, {"1", "y"}} {
+		if said, err := answer(t, s, lines...); err == nil {
+			t.Errorf("%q was taken:\n%s", lines, said)
+		}
+	}
+	if same(t, s, before); m.ran != nil {
+		t.Errorf("systemd was told %q", m.ran)
+	}
+
+	said, err = answer(t, s, "1", "Yes")
+	must(t, err)
+	says(t, said, "Every account on this server can read the key. If only root is to read it: sudo chmod o-r /etc/ssl/shop.key\n", "pick: shop.example.com\n")
+	p, err := s.place("shop.example.com")
+	if err != nil || p.written() != (place{Names: []string{"shop.example.com", "www.shop.example.com"}, Certificate: "/etc/ssl/shop.crt", Key: "/etc/ssl/shop.key", Unit: "nginx.service",
+		Look: "127.0.0.1:443", As: "shop.example.com"}).written() {
+		t.Fatalf("%v, %v", p, err)
+	}
+	if want := []string{"daemon-reload", "enable -- rootwell-deliver-finish.service", "enable --now -- rootwell-deliver.socket"}; !slices.Equal(m.ran, want) {
+		t.Errorf("systemd was told %q", m.ran)
+	}
+
+	// The second one, which no address shows.
+	said, err = answer(t, s, "1", "8443", "x", "", "yes")
+	must(t, err)
+	says(t, said, "Kept up to date already: shop.example.com\n", "Nothing on port 8443 shows this certificate.\n", "That is not the number of a port.\n",
+		"It cannot see which certificate haproxy shows, and takes its word.\n", "pick: all.example.org\n")
+	if strings.Contains(said, "Every account") {
+		t.Error("a key that only root can read is warned of")
+	}
+	if p, err := s.place("all.example.org"); err != nil || p.Key != "" || p.Look != "" || p.Certificate != "/etc/haproxy/certs/mail.pem" {
+		t.Errorf("%v, %v", p, err)
+	}
+	unit, err := os.ReadFile(s.at(units + "/rootwell-deliver@.service.d/places.conf"))
+	must(t, err)
+	says(t, string(unit), "\nReadWritePaths=-/etc/haproxy/certs -/etc/ssl\nIPAddressAllow=127.0.0.1\n")
+}
+
+func TestFilesOfAnotherProgram(t *testing.T) {
+	a := newAuthorities(t)
+	mail := a.issue(t, nil, "mail.example.com")
+	s, m := newMachine(t)
+	m.running = []string{"mail.service"}
+	write(t, s, "/etc/mail/cert.pem", mail.certificate(), 0o644)
+	write(t, s, "/etc/mail/key.pem", mail.private(), 0o600)
+	write(t, s, "/etc/mail/both.pem", mail.private()+mail.certificate(), 0o600)
+	m.shows["127.0.0.1:465 mail.example.com"] = mail.fingerprint()
+	for name, lines := range map[string][]string{
+		"no path":                {"1", "cert.pem"},
+		"no such file":           {"1", "/etc/mail/no.pem", "/etc/mail/key.pem"},
+		"a file of an account":   {"1", "/home/me/cert.pem"},
+		"the key of nobody":      {"1", "/etc/mail/cert.pem", "/etc/mail/cert.pem"},
+		"no service":             {"1", "/etc/mail/both.pem", ""},
+		"an unknown service":     {"1", "/etc/mail/both.pem", "postfix"},
+		"no name of one":         {"1", "/etc/mail/both.pem", "mail; id"},
+		"an unknown container":   {"1", "/etc/mail/both.pem", "docker:mail"},
+		"no name of a container": {"1", "/etc/mail/both.pem", "docker:"},
+		"no yes":                 {"1", "/etc/mail/both.pem", "none"},
+	} {
+		if name != "no yes" { // what is refused is not saved by what comes after it
+			lines = append(lines, "", "yes")
+		}
+		if said, err := answer(t, s, lines...); err == nil {
+			t.Errorf("%s was taken:\n%s", name, said)
+		}
+	}
+	if m.ran != nil {
+		t.Errorf("systemd was told %q", m.ran)
+	}
+	said, err := answer(t, s, "1", "/etc/mail/cert.pem", "/etc/mail/key.pem", "mail", "465", "yes")
+	must(t, err)
+	says(t, said, "No certificate that Rootwell could keep up to date was found by itself.", "Then it restarts mail, which cannot read new files while it runs: it is away for a moment.\n")
+	if p, err := s.place("mail.example.com"); err != nil || p.Unit != "mail.service" || p.Look != "127.0.0.1:465" {
+		t.Errorf("%v, %v", p, err)
+	}
+	if said, err = answer(t, s, "1", "/etc/mail/cert.pem", "/etc/mail/key.pem", "mail", "465", "yes"); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("the same files twice: %v\n%s", err, said)
+	}
+	said, err = answer(t, s, "1", "/etc/mail/both.pem", "docker:web", "", "yes")
+	must(t, err)
+	says(t, said, "Then it has container web read them, without a break.\n", "pick: mail.example.com-2\n")
+	if err := s.Remove(t.Context(), "mail.example.com-2", &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	said, err = answer(t, s, "1", "/etc/mail/both.pem", "none", "yes")
+	must(t, err)
+	says(t, said, "No program is told of it: what reads the files has to notice by itself.\n")
+}
+
+func TestAWebsiteThatHasNoCertificate(t *testing.T) {
+	a := newAuthorities(t)
+	for unit, c := range map[string]struct{ files, lines string }{
+		"nginx.service":   {"/etc/ssl/rootwell/all.shop.example.com/fullchain.pem /etc/ssl/rootwell/all.shop.example.com/privkey.pem", "  ssl_certificate     /etc/ssl/rootwell/all.shop.example.com/fullchain.pem;\n  ssl_certificate_key /etc/ssl/rootwell/all.shop.example.com/privkey.pem;\n"},
+		"apache2.service": {"/etc/ssl/rootwell/all.shop.example.com/fullchain.pem /etc/ssl/rootwell/all.shop.example.com/privkey.pem", "  SSLCertificateFile    /etc/ssl/rootwell/all.shop.example.com/fullchain.pem\n"},
+		"haproxy.service": {"/etc/ssl/rootwell/all.shop.example.com/website.pem", "  bind :443 ssl crt /etc/ssl/rootwell/all.shop.example.com/website.pem\n"},
+	} {
+		t.Run(unit, func(t *testing.T) {
+			s, m := newMachine(t)
+			m.running = []string{unit}
+			for _, names := range []string{"", "https://shop.example.com", "shop.example.com/x", "192.0.2.1:443", strings.Repeat("a.example.com ", 101)} {
+				if said, err := answer(t, s, "2", names); err == nil {
+					t.Errorf("%q was taken:\n%s", names, said)
+				}
+			}
+			if _, err := answer(t, s, "2", "shop.example.com", "", "no"); !errors.Is(err, ErrStopped) {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(s.at(made)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("files were made without a yes")
+			}
+			said, err := answer(t, s, "2", "*.Shop.example.com, shop.example.com", "443", "yes")
+			must(t, err)
+			says(t, said, "Rootwell makes, with a placeholder in them for now, and later replaces:", c.lines, "sudo systemctl reload "+unit+"\n", "pick: all.shop.example.com\n")
+			p, err := s.place("all.shop.example.com")
+			if err != nil || strings.Join(p.files(), " ") != c.files || p.Look != "127.0.0.1:443" || p.As != "shop.example.com" || !slices.Equal(p.Names, []string{"*.shop.example.com", "shop.example.com"}) {
+				t.Fatalf("%v, %v", p, err)
+			}
+			info, err := os.Stat(s.at(p.files()[len(p.files())-1]))
+			if err != nil || info.Mode() != 0o600 {
+				t.Errorf("the key has the rights %v", info.Mode())
+			}
+			var list strings.Builder
+			must(t, s.List(&list))
+			says(t, list.String(), "a placeholder, until Rootwell puts a certificate there\n")
+			// Any certificate is newer than the placeholder.
+			next := a.issue(t, func(c1 *x509.Certificate) { c1.NotBefore = noon.AddDate(-1, 0, 0) }, "*.shop.example.com", "shop.example.com")
+			q := request(next)
+			q.Place = p.name
+			m.shows["127.0.0.1:443 shop.example.com"] = next.fingerprint() + " " + next.below()[0]
+			if got := s.put(t.Context(), q); got != handover.Shown {
+				t.Error(got)
+			}
+			if is, err := s.current(p); err != nil || is.Fingerprint != next.fingerprint() {
+				t.Error("it is not in its place")
+			}
+			if _, err := answer(t, s, "2", "*.shop.example.com", "443", "yes"); err == nil || !strings.Contains(err.Error(), "is there already") {
+				t.Errorf("the same website twice: %v", err)
+			}
+		})
+	}
+	// With two web servers, the person says which.
+	s, m := newMachine(t)
+	m.running = []string{"nginx.service", "apache2.service"}
+	_, err := answer(t, s, "2", "shop.example.com", "apache2", "", "yes")
+	must(t, err)
+	if p, err := s.place("shop.example.com"); err != nil || p.Unit != "apache2.service" || p.Look != "" {
+		t.Errorf("%v, %v", p, err)
+	}
+}
+
+func TestAddNeedsRootwellBeside(t *testing.T) {
+	for name, change := range map[string]func(s *Server) error{
+		"no folder":             func(s *Server) error { return os.Remove(s.at(Folder)) },
+		"a folder of anybody":   func(s *Server) error { return os.Chmod(s.at(Folder), 0o777) },
+		"the program elsewhere": func(s *Server) error { return os.Remove(s.at(Program)) },
+		"a program of anybody":  func(s *Server) error { return os.Chmod(s.at(Program), 0o777) },
+	} {
+		s, m := newMachine(t)
+		must(t, change(s))
+		if said, err := answer(t, s, "1"); err == nil || said != "" || m.ran != nil {
+			t.Errorf("%s: %v, after %q", name, err, said)
+		}
+	}
+}
+
+// What systemd does not take leaves no place behind.
+func TestSystemdThatRefuses(t *testing.T) {
+	a := newAuthorities(t)
+	mail := a.issue(t, nil, "mail.example.com")
+	for _, refuses := range []string{"daemon-reload", "enable --now", "enable -- "} {
+		s, m := newMachine(t)
+		m.refuses = refuses
+		write(t, s, "/etc/mail/both.pem", mail.private()+mail.certificate(), 0o600)
+		if _, err := answer(t, s, "1", "/etc/mail/both.pem", "none", "yes"); err == nil || !strings.Contains(err.Error(), "nothing is kept up to date") {
+			t.Errorf("%s: %v", refuses, err)
+		}
+		if all, damaged, err := s.places(); err != nil || len(all)+damaged != 0 {
+			t.Errorf("%s left %v", refuses, all)
+		}
+		if left, _ := filepath.Glob(s.at(units + "/*")); len(left) != 0 {
+			t.Errorf("%s left %q", refuses, left)
+		}
+	}
+}
+
+func TestAPlaceIsForgotten(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "mail.example.com"), a.issue(t, nil, "mail.example.com")
+	s, m := newMachine(t)
+	write(t, s, "/etc/mail/both.pem", old.certificate()+old.private(), 0o600)
+	before := tree(t, s)
+	_, err := answer(t, s, "1", "/etc/mail/both.pem", "none", "yes")
+	must(t, err)
+	q := request(next)
+	q.Place = "mail.example.com"
+	if got := s.put(t.Context(), q); got != handover.Placed {
+		t.Fatal(got)
+	}
+	m.ran = nil
+	var out strings.Builder
+	for _, name := range []string{"mail", "", "../../ssl/mail", "MAIL.example.com"} {
+		if err := s.Remove(t.Context(), name, &out); err == nil || err.Error() != "there is no place of that name" {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	must(t, s.Remove(t.Context(), "mail.example.com", &out))
+	if want := "Rootwell keeps mail.example.com up to date no more. Its files stay as they are.\n"; out.String() != want {
+		t.Errorf("it says %q", out.String())
+	}
+	// The new certificate stays, the older key goes, and systemd knows nothing of it.
+	before["/etc/mail/both.pem"] = next.certificate() + next.private()
+	same(t, s, before)
+	if want := []string{"disable --now -- rootwell-deliver.socket rootwell-deliver-finish.service", "daemon-reload"}; !slices.Equal(m.ran, want) {
+		t.Errorf("systemd was told %q", m.ran)
+	}
+	if left, _ := filepath.Glob(s.at(units + "/*")); len(left) != 0 {
+		t.Errorf("left: %q", left)
+	}
+	out.Reset()
+	must(t, s.List(&out))
+	says(t, out.String(), "Rootwell keeps nothing up to date on this server.")
+
+	// One that is damaged can be forgotten too.
+	write(t, s, Places+"/broken.json", "{", 0o644)
+	must(t, s.Remove(t.Context(), "broken", &out))
+	if all, damaged, err := s.places(); err != nil || len(all)+damaged != 0 {
+		t.Error("the damaged one is still there")
+	}
+}
+
+func TestWhatSystemdIsTold(t *testing.T) {
+	files := unitFiles([]place{
+		{Certificate: "/etc/ssl/b/a.crt", Key: "/etc/ssl/keys/a.key", Look: "127.0.0.1:443"},
+		{Certificate: "/etc/ssl/b/c.pem", Look: "[2001:db8::1]:8443"},
+		{Certificate: "/etc/ssl/b/d.pem", Look: "127.0.0.1:465"},
+	})
+	if len(files) != 5 {
+		t.Errorf("%d files", len(files))
+	}
+	says(t, files["rootwell-deliver@.service.d/places.conf"], "\nReadWritePaths=-/etc/ssl/b -/etc/ssl/keys\nIPAddressAllow=127.0.0.1 2001:db8::1\n")
+	says(t, files["rootwell-deliver-finish.service.d/places.conf"], "\nReadWritePaths=-/etc/ssl/b -/etc/ssl/keys\n")
+	if strings.Contains(files["rootwell-deliver-finish.service.d/places.conf"], "IPAddressAllow") {
+		t.Error("the one that finishes may speak to somebody")
+	}
+	for name, unit := range files {
+		if strings.HasSuffix(name, ".service") {
+			says(t, unit, "\nNoNewPrivileges=yes\n", "\nCapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE\n", "\nProtectSystem=strict\n", "ExecStart=/usr/local/sbin/rootwell-deliver ")
+		}
+	}
+	says(t, files["rootwell-deliver@.service"], "\nIPAddressDeny=any\n")
+	says(t, files["rootwell-deliver.socket"], "\nListenStream=/srv/rootwell/delivery/socket\nSocketMode=0666\n", "\nRemoveOnStop=yes\n")
+}
+
+func TestItLooksOnEveryAddressOfTheServer(t *testing.T) {
+	a := newAuthorities(t)
+	shop := a.issue(t, nil, "*.example.com", "shop.example.org")
+	s, m := newMachine(t)
+	own := ""
+	addresses, _ := net.InterfaceAddrs()
+	for _, at := range addresses {
+		if n, ok := at.(*net.IPNet); ok && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+			own = n.IP.String()
+		}
+	}
+	f := found{place{Names: handover.Names(leaf(t, shop)), Unit: "nginx.service"}, leafOf{Fingerprint: shop.fingerprint()}}
+	if s.find(t.Context(), &f, "443"); f.Look != "" {
+		t.Errorf("found at %s, where nobody is", f.Look)
+	}
+	m.shows["[::1]:443 shop.example.org"] = shop.fingerprint()
+	if s.find(t.Context(), &f, "443"); f.Look != "[::1]:443" || f.As != "shop.example.org" {
+		t.Errorf("found at %q for %q", f.Look, f.As)
+	}
+	if own != "" {
+		f.Look, f.As = "", ""
+		m.shows = map[string]string{net.JoinHostPort(own, "443") + " shop.example.org": shop.fingerprint()}
+		if s.find(t.Context(), &f, "443"); f.Look != net.JoinHostPort(own, "443") {
+			t.Errorf("found at %q", f.Look)
+		}
+	}
+	if got := asked([]string{"*.example.com"}); got != "rootwell.example.com" {
+		t.Errorf("a wildcard is asked for as %q", got)
+	}
+}
+
+func leaf(t *testing.T, i issued) *x509.Certificate {
+	c, err := x509.ParseCertificate(i.chain[0])
+	must(t, err)
+	return c
+}
