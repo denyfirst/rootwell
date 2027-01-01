@@ -77,7 +77,12 @@ func (s *Server) Add(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return errors.New("the Rootwell on this server cannot hand over certificates: " + Folder + " is not there, or not root's. Upgrade Rootwell first")
 	}
+	about, err := folder.Stat(".")
 	_ = folder.Close()
+	if err != nil || about.Mode().Perm()&0o007 != 0 {
+		// Docker makes the folder so when it is missing. Whoever reaches it may hand over.
+		return errors.New(Folder + " is open to everybody on this server. Run the install line of the release that runs here again, which puts it right")
+	}
 	if info, err := os.Lstat(s.at(Program)); err != nil || !info.Mode().IsRegular() || !s.ours(info) {
 		return errors.New("this program has to be at " + Program + ", where install.sh puts it: systemd starts it from there")
 	}

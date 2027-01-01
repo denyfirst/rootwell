@@ -9,6 +9,7 @@ comes with it, under which licence, and that licence's text:
 |---|---|---|
 | Go, its runtime and standard library | BSD-3-Clause | [go-LICENSE.txt](go-LICENSE.txt) |
 | golang.org/x/crypto | BSD-3-Clause | [golang-x-crypto-LICENSE.txt](golang-x-crypto-LICENSE.txt) |
+| golang.org/x/net | BSD-3-Clause | [golang-x-net-LICENSE.txt](golang-x-net-LICENSE.txt) |
 | golang.org/x/sys | BSD-3-Clause | [golang-x-sys-LICENSE.txt](golang-x-sys-LICENSE.txt) |
 | golang.org/x/term | BSD-3-Clause | [golang-x-term-LICENSE.txt](golang-x-term-LICENSE.txt) |
 | go.etcd.io/bbolt | MIT | [bbolt-LICENSE.txt](bbolt-LICENSE.txt) |
@@ -20,8 +21,8 @@ comes with it, under which licence, and that licence's text:
 | CCADB, Mozilla's list of public roots | CDLA-Permissive-2.0 | [ccadb-LICENSE.txt](ccadb-LICENSE.txt) |
 
 Each program of a release carries all of these texts and Rootwell's own, whichever
-of the parts it uses. `rootwell licences`, `rootwelld licences` and
-`rootwell-probe --licences` print them. Where Rootwell runs in its container:
+of the parts it uses. `rootwell licences`, `rootwelld licences`,
+`rootwell-probe --licences` and `rootwell-deliver --licences` print them. Where Rootwell runs in its container:
 
 ```sh
 cd /etc/rootwell && sudo docker compose exec rootwell /rootwelld licences

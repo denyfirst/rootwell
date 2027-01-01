@@ -71,6 +71,40 @@ func TestACertificateRootwellPutsInPlaceNeedsNobody(t *testing.T) {
 	}
 }
 
+// A person who just had it put in its place reads at once that nothing is left to do,
+// and not only after the engine looked again.
+func TestNothingWaitsThatIsSeenInPlace(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.lead(shopName)
+	e := w.engine()
+	w.ready(e)
+	if _, err := e.Get([]string{shopName}); err != nil {
+		t.Fatal(err)
+	}
+	w.run(e, func() bool { return w.only(e).Certificate != "" })
+	first := w.only(e).Certificate
+	waits := w.state(e).Waiting
+	if len(waits) != 1 || waits[0].Certificate != first || waits[0].Before != "" {
+		t.Fatalf("waiting: %+v", waits)
+	}
+	d := delivery.Delivery{Place: shopName, Program: "nginx", Added: w.now, Certificate: first}
+	w.deliver(d)
+	if waits := w.state(e).Waiting; len(waits) != 1 {
+		t.Errorf("it is not there yet, and waiting are %+v", waits)
+	}
+	d.Done, d.At, d.Seen = first, w.now, true
+	w.deliver(d)
+	if waits := w.state(e).Waiting; len(waits) != 0 {
+		t.Errorf("it is there, and waiting are %+v", waits)
+	}
+	// What cannot be read says nothing of what is in use.
+	w.record(shopName, []byte("{"))
+	if waits := w.state(e).Waiting; len(waits) != 1 {
+		t.Errorf("nobody can tell, and waiting are %+v", waits)
+	}
+}
+
 // What the web server does not take is told of, with the reason, until it is there.
 func TestAPersonHearsWhyItIsNotInPlace(t *testing.T) {
 	t.Parallel()

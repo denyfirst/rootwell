@@ -42,6 +42,8 @@ var (
 	ErrNames = errors.New("it is not for every name of this place")
 	// ErrTaken says that the place gets another certificate already.
 	ErrTaken = errors.New("another certificate goes there")
+	// ErrNobody says that the server was never set up to take certificates.
+	ErrNobody = handover.ErrNobody
 )
 
 // Delivery is a place on the server that is kept up to date.
@@ -153,6 +155,49 @@ func (e *Engine) Places(ctx context.Context) ([]handover.Place, error) {
 		return nil, handover.ErrMalformed
 	}
 	return a.Places, nil
+}
+
+// Choice is a place on the server a person may choose for a certificate.
+type Choice struct {
+	handover.Place
+	// Fits says that the certificate is for every name the place needs, and Tied is the
+	// one that is put there by itself already, or "".
+	Fits bool   `json:"fits"`
+	Tied string `json:"tied,omitempty"`
+}
+
+// Choices are the places on the server, for a certificate.
+func (e *Engine) Choices(ctx context.Context, fingerprint string) ([]Choice, error) {
+	places, err := e.Places(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Choice, len(places))
+	return out, e.view(func(t *vault.Tx) error {
+		certificates, err := e.certificatesIn(t)
+		if err != nil {
+			return err
+		}
+		c, ok := certificates[fingerprint]
+		if !ok {
+			return ErrNotFound
+		}
+		leaf, err := certinspect.ParseDER(c.DER)
+		if err != nil {
+			return ErrUnavailable
+		}
+		all, err := e.listIn(t)
+		if err != nil {
+			return err
+		}
+		for i, p := range places {
+			out[i] = Choice{Place: p, Fits: handover.Covers(leaf, p.Names)}
+			if at := slices.IndexFunc(all, func(d Delivery) bool { return d.Place == p.Name }); at >= 0 {
+				out[i].Tied = all[at].Certificate
+			}
+		}
+		return nil
+	})
 }
 
 // Attach has the certificate, and those that take its place, put into a place on the

@@ -180,6 +180,7 @@ func (g *gate) certificateEndpoint(w http.ResponseWriter, r *http.Request, s ses
 	// One that took the place of Rootwell's own shown certificate is shown now;
 	// should that fail, the regular look tries again.
 	_, _ = g.refreshOwn()
+	g.deliveries.Rouse() // it may belong on this server
 	g.publishCertificateSave(w, r, s, record, generation)
 }
 
@@ -398,6 +399,7 @@ func (g *gate) attachCertificateKey(w http.ResponseWriter, r *http.Request, s se
 		record, generation, err = g.certificates.AttachKey(input.Expected, input.Fingerprint, input.PrivateKey, input.KeyPassword, input.AllowMismatch)
 		if err == nil {
 			_, _ = g.refreshOwn()
+			g.deliveries.Rouse()
 		}
 	} else {
 		record, err = g.certificates.CheckKey(input.Expected, input.Fingerprint, input.PrivateKey, input.KeyPassword)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/denyfirst/rootwell/internal/renewal"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
@@ -247,6 +248,13 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 		_ = v.Close()
 		return errors.New("that backup opens with this key, but not every record in it does: it is damaged or was changed. Nothing was kept; restore another backup")
 	}
+	// The server the backup is from may still run. Until a person says that it does
+	// not, this one asks for no certificate and puts none anywhere (ADR 0135).
+	held, err := renewal.AfterRestore(v)
+	if err != nil {
+		_ = v.Close()
+		return errors.New("the restored vault could not be written: look whether the disk of the data directory is full. Nothing was kept; restore it again")
+	}
 	kept = true
 	if err := closeVault(v, out); err != nil {
 		return errors.New("the restored vault could not be closed cleanly")
@@ -258,6 +266,9 @@ func restoreBackup(args []string, read secretReader, out io.Writer) error {
 	}
 	_, err = io.WriteString(out, "Backup restored into "+dir+". Start rootwelld with it: accounts, passkeys and certificates are as they were when the backup was made.\n"+
 		"Recovery codes used since then, and the phone of that time, work again: on the Account page, make new codes, and move to your phone if it changed.\n")
+	if err == nil && held {
+		_, err = io.WriteString(out, "Renewals wait, so that two servers do not renew the same certificates. Once the server the backup is from no longer runs, press “Go on with renewals” on the Renewals page.\n")
+	}
 	return err
 }
 

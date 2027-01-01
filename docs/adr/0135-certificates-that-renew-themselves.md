@@ -373,6 +373,60 @@ What alerts say and remember of certificates that have nothing to do with renewa
 to the letter. Tried over months of a clock made for it, with a person who installs what they are told
 to and with one who never does; and with the real pages of Rootwell for its own certificate.
 
+## What the pages settled
+
+The sixth part is the page Renewals, one button on a certificate, what `install.sh` puts on the
+server, and what the packages before it lacked for that. It holds to the plan. What was open is
+settled here; what concerns the server is in
+[ADR 0136](0136-a-certificate-is-put-in-its-place-on-the-server.md).
+
+**Four steps, and each is asked for only while it is open:** the names, the terms, the DNS, turning it
+on. Whoever has an account and a key that fits sees two of them. The page finds out by itself what is
+missing, from the names.
+
+**Where the DNS is, Rootwell looks up and does not ask.** The name servers of a zone tell it for deSEC,
+Amazon and Azure. Only where all of them belong to one of these is it taken for that. Elsewhere the page
+shows five choices, and one of them, "Anywhere else", is right for everybody.
+
+**The lines for Amazon and Azure run in the shell each has on its own website.** So nobody installs
+anything or signs in on a further computer. They end with one line, which goes back into Rootwell as it
+is. Names and IDs in them are checked letter by letter when the lines are made, for a person runs them with
+all their rights. What is there is kept: a user of that name gets one more record to write, and no second
+key. At Azure each record gets its role by itself, and for that it has to be there, so an empty one is
+made. We have run them with programs that answer as those of Amazon and Azure do, and never with the real
+ones. The page says so beside them.
+
+**deSEC has no such shell,** and making a token there is a few small steps on its website. Rootwell
+could do them with the person's password, or with a token that manages tokens. Both would put the whole
+account into its hands for a minute, so a person does them, once, and Rootwell looks at the result
+before it keeps the token. A token without its first, empty policy is refused, for deSEC then lets it write
+everything.
+
+**A key that may do too much is not repaired.** The page shows how to make another one. A key that is for the
+zone and lacks a record is widened by that record alone, and keeps its secret.
+
+**What is seen in use is never shown as waiting.** The engine looks after its list every few
+minutes, and a page that is opened in between would ask a person to do what is done. Nor is a certificate
+shown as waiting while Rootwell puts it on its own server.
+
+**The page looks again by itself** while an order runs, every few seconds, and stops with it. That is
+not counted as use of the session: a page left open signs nobody in for longer.
+
+**The link to the terms is only shown when it leads to letsencrypt.org.** The address comes from
+the authority, and a person is to read what they agree to at the place it says it is from.
+
+**One question at a time leaves Rootwell for a person,** with a minute to answer. Ten open pages do not
+make ten requests to a DNS service, whose limits are counted for the whole account.
+
+**A certificate on a watched website that is one of Rootwell's own newest** is told of as that, and no
+longer as "another certificate".
+
+On 1 January 2027 the whole way was walked from the page alone, in a browser, with Let's Encrypt's
+own test authority, a stand-in for deSEC and a real nginx. A wrong secret was refused. The first
+certificate was there after 20 seconds and then on the website. The next one took its place there by
+itself. That walk found two things, both mended: the page asked to install what was on its way, and what
+was already in place.
+
 ## Tried, and still to be tried
 
 - Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a

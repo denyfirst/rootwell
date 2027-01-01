@@ -82,13 +82,15 @@ lines were tried with the published ones on a real Docker: a first install, one 
 registry, and over `v0.1.0-rc14`. The library that locks private keys moved to a new version
 after it, which the next release brings (ADR 0134).
 
-Renewal through ACME and delivery to servers come next.
+Renewals with nobody signed in, and certificates put in their place on Rootwell's own
+server, are on the pages since 1 January 2027. They come out as `v0.2.0`, after a test on a
+real domain (ADR 0135); until then `v0.1.0` is the version to install.
 
 ## What exists
 
 **Pages**
-- Nine pages in the menu, in the graphite design, light and dark:
-  Certificates (the home page), Website check, Watched sites, Inspect,
+- Ten pages in the menu, in the graphite design, light and dark:
+  Certificates (the home page), Renewals, Website check, Watched sites, Inspect,
   Convert, Request, Alerts, Account and Installation. Sign-in and setup wear the same design.
 - No demo files, demo links or sample websites ship with the pages; the tests
   generate their own material.
@@ -219,20 +221,29 @@ Renewal through ACME and delivery to servers come next.
   (ADR 0120).
 - Does not check revocation.
 
-**Renewal: removed for now**
-- The staging-only ACME automation and its hidden Renewals page were removed
-  on 23 November 2026: test accounts, DNS orders, issuance, manual renewal,
-  the session renewal job and the production account key.
-- Renewals that need nobody are being built (Phase 3c, ADR 0135). The parts that
-  speak to Let's Encrypt, to the DNS, and to deSEC, Amazon Route 53, Azure DNS or a
-  DNS server of one's own, the engine that takes a renewal from its order to the
-  certificate, and the reminders until the new certificate is in use, are here and
-  tested; no program runs them yet. Amazon and Azure
-  themselves have not been tried, only stand-ins for them.
+**Renewals (Linux only, in no release yet)**
+- Rootwell gets certificates from Let's Encrypt and renews them with nobody signed in
+  (Phase 3c, ADR 0135): one a person keeps already, or a new one from its names alone.
+- The **Renewals** page sets it up in four steps: the names, the terms of Let's
+  Encrypt, the DNS, and turning it on. It looks where the DNS of each name is, and shows
+  the lines that make a key which can write the proofs and nothing else, with nothing to
+  fill in. Where a DNS can make no such key, one `CNAME` leads the proofs to a small
+  domain at deSEC. Turning it on proves the names at once, so what is missing is
+  told that day and not two months later.
+- It writes to deSEC, Amazon Route 53, Azure DNS, or a DNS server of one's own (BIND,
+  Knot). Amazon and Azure themselves have not been tried, only stand-ins for them; the
+  page says so.
+- The page shows each renewal with its next step, what went wrong in plain words, and
+  whether it needs a person. Alerts tell it too, and remind until the new certificate is
+  in use where the old one was.
 - A renewed certificate goes to the websites on Rootwell's own server by itself (Phase
-  3d, ADR 0136): `rootwell-deliver`, which runs there beside Rootwell, and the side of
-  Rootwell that hands certificates over, are here and tested. No release carries the
-  program yet, and no page speaks of it. On other servers a person installs each one.
+  3d, ADR 0136): `rootwell-deliver`, which `install.sh` puts there, writes the files root
+  allowed, has the web server read them, and looks whether the website shows them. On
+  other servers a person installs each one.
+- Tried from the page alone on 1 January 2027, with Let's Encrypt's own test
+  authority and a real nginx: a first certificate was shown by the website, and the next one
+  took its place there with nobody doing anything. Not tried yet: a real domain at the
+  real Let's Encrypt.
 
 **HTTPS (Linux only)**
 - `rootwelld` answers only over HTTPS, with TLS 1.3, on port 4180. Plain HTTP
@@ -591,9 +602,7 @@ Renewal through ACME and delivery to servers come next.
 
 ## What does not exist yet
 
-- A certificate from a public CA, for Rootwell itself or for the
-  certificates it keeps.
-- Renewal through ACME, and delivery to Rootwell's own server: with `v0.2.0`.
+- A release with renewals, and with delivery to Rootwell's own server: `v0.2.0`.
 - Delivery to other servers.
 - An audit by a person.
 - More than one account.

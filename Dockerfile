@@ -11,6 +11,7 @@ COPY docs/third-party ./docs/third-party
 COPY web/workbench ./web/workbench
 RUN mkdir -p /out && \
     CGO_ENABLED=0 go build -trimpath -o /out/rootwelld ./cmd/rootwelld && \
+    CGO_ENABLED=0 go build -trimpath -o /out/rootwell-deliver ./cmd/rootwell-deliver && \
     CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -o /out/rootwell.wasm ./cmd/rootwell-browser && \
     cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/wasm_exec.js && \
     CGO_ENABLED=0 go test -c -o /out/volume-drill.test ./internal/certstore && \
@@ -38,6 +39,8 @@ ENTRYPOINT ["/ca-trust-drill.test"]
 
 FROM trust-base
 COPY --from=build /out/rootwelld /rootwelld
+# For the server itself, taken out of the image there (ADR 0136).
+COPY --from=build /out/rootwell-deliver /rootwell-deliver
 COPY --from=build /src/web/workbench /assets
 COPY --from=build /out/rootwell.wasm /assets/rootwell.wasm
 COPY --from=build /out/wasm_exec.js /assets/wasm_exec.js

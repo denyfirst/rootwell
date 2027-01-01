@@ -32,8 +32,8 @@ func testAssets() []File {
 
 func images(tag string) []Image {
 	return []Image{
-		Rootwell(tag, "amd64", []byte("rootwelld for amd64"), testAssets(), []byte("roots")),
-		Rootwell(tag, "arm64", []byte("rootwelld for arm64"), testAssets(), []byte("roots")),
+		Rootwell(tag, "amd64", []byte("rootwelld for amd64"), []byte("rootwell-deliver for amd64"), testAssets(), []byte("roots")),
+		Rootwell(tag, "arm64", []byte("rootwelld for arm64"), []byte("rootwell-deliver for arm64"), testAssets(), []byte("roots")),
 	}
 }
 
@@ -163,9 +163,10 @@ func TestTheImageRecordsNoTime(t *testing.T) {
 	}
 }
 
-// The image is the service, its pages and the public roots, and nothing
-// else: no base system, no shell. Everything is owned by root and writable by
-// nobody; only the service can be run.
+// The image is the service, its pages, the public roots and the program that
+// install.sh takes out of it for the server, and nothing else: no base system,
+// no shell. Everything is owned by root and writable by nobody; only the two
+// programs can be run.
 func TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse(t *testing.T) {
 	l := build(t, images("v9.9.9"))
 	manifests, err := l.Manifests()
@@ -175,7 +176,7 @@ func TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse(t *testing.T) {
 	if len(manifests) != 2 || manifests[0].Platform.Architecture != "amd64" || manifests[1].Platform.Architecture != "arm64" {
 		t.Fatalf("the index does not name one image for each server processor: %+v", manifests)
 	}
-	want := "assets/ assets/rootwell.css assets/rootwell.wasm etc/ etc/ssl/ etc/ssl/certs/ etc/ssl/certs/ca-certificates.crt rootwelld"
+	want := "assets/ assets/rootwell.css assets/rootwell.wasm etc/ etc/ssl/ etc/ssl/certs/ etc/ssl/certs/ca-certificates.crt rootwell-deliver rootwelld"
 	for _, m := range manifests {
 		headers, data := layerEntries(t, l, m)
 		var names []string
@@ -189,12 +190,12 @@ func TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse(t *testing.T) {
 				if hdr.Typeflag != tar.TypeDir || hdr.Mode != 0o755 {
 					t.Errorf("%s is %c %o, want a folder 755", hdr.Name, hdr.Typeflag, hdr.Mode)
 				}
-			case hdr.Name == "rootwelld":
+			case hdr.Name == "rootwelld" || hdr.Name == "rootwell-deliver":
 				if hdr.Typeflag != tar.TypeReg || hdr.Mode != 0o555 {
-					t.Errorf("rootwelld is %c %o, want a plain file 555", hdr.Typeflag, hdr.Mode)
+					t.Errorf("%s is %c %o, want a plain file 555", hdr.Name, hdr.Typeflag, hdr.Mode)
 				}
-				if !strings.HasSuffix(string(data[hdr.Name]), m.Platform.Architecture) {
-					t.Errorf("the %s image carries rootwelld built for another processor", m.Platform.Architecture)
+				if string(data[hdr.Name]) != hdr.Name+" for "+m.Platform.Architecture {
+					t.Errorf("%s in the %s image is %q", hdr.Name, m.Platform.Architecture, data[hdr.Name])
 				}
 			default:
 				if hdr.Typeflag != tar.TypeReg || hdr.Mode != 0o444 {
@@ -249,7 +250,7 @@ func TestTheImageStartsWhatTheDockerfileStarts(t *testing.T) {
 	}
 	user := string(last(`(?m)^USER (\S+)$`))
 
-	img := Rootwell("v9.9.9", "amd64", nil, nil, nil)
+	img := Rootwell("v9.9.9", "amd64", nil, nil, nil, nil)
 	if img.User != user {
 		t.Errorf("the image runs as %q, the Dockerfile as %q", img.User, user)
 	}
@@ -335,8 +336,11 @@ func TestBuildReleaseTakesTheReleaseFilesAndRefusesAnIncompleteSet(t *testing.T)
 				t.Fatal(err)
 			}
 		}
-		write(filepath.Join(dist, "rootwelld_v9.9.9_linux_amd64"), "rootwelld for amd64")
-		write(filepath.Join(dist, "rootwelld_v9.9.9_linux_arm64"), "rootwelld for arm64")
+		for _, program := range []string{"rootwelld", "rootwell-deliver"} {
+			for _, arch := range []string{"amd64", "arm64"} {
+				write(filepath.Join(dist, program+"_v9.9.9_linux_"+arch), program+" for "+arch)
+			}
+		}
 		for _, name := range ServedAssets {
 			write(filepath.Join(assets, name), "the page "+name)
 		}
@@ -363,8 +367,15 @@ func TestBuildReleaseTakesTheReleaseFilesAndRefusesAnIncompleteSet(t *testing.T)
 		t.Fatal(err)
 	}
 	_, data := layerEntries(t, l, manifests[0])
-	if !bytes.Equal(data[RootsPath], roots) || string(data["assets/ui.js"]) != "the page ui.js" || string(data["rootwelld"]) != "rootwelld for amd64" {
+	if !bytes.Equal(data[RootsPath], roots) || string(data["assets/ui.js"]) != "the page ui.js" {
 		t.Error("the image does not carry the release's files as given")
+	}
+	// Each image has the programs of its own processor, each under its own name.
+	for i, arch := range []string{"amd64", "arm64"} {
+		_, data := layerEntries(t, l, manifests[i])
+		if string(data["rootwelld"]) != "rootwelld for "+arch || string(data["rootwell-deliver"]) != "rootwell-deliver for "+arch {
+			t.Errorf("the image for %s carries %q and %q", arch, data["rootwelld"], data["rootwell-deliver"])
+		}
 	}
 	served := 0
 	for name := range data {
@@ -378,9 +389,12 @@ func TestBuildReleaseTakesTheReleaseFilesAndRefusesAnIncompleteSet(t *testing.T)
 
 	for name, spoil := range map[string]func(dist, assets, roots string){
 		"no rootwelld for arm64": func(dist, _, _ string) { _ = os.Remove(filepath.Join(dist, "rootwelld_v9.9.9_linux_arm64")) },
-		"no browser engine":      func(_, assets, _ string) { _ = os.Remove(filepath.Join(assets, "rootwell.wasm")) },
-		"no engine runtime":      func(_, assets, _ string) { _ = os.Remove(filepath.Join(assets, "wasm_exec.js")) },
-		"an empty page":          func(_, assets, _ string) { _ = os.WriteFile(filepath.Join(assets, "ui.js"), nil, 0o644) },
+		"no rootwell-deliver": func(dist, _, _ string) {
+			_ = os.Remove(filepath.Join(dist, "rootwell-deliver_v9.9.9_linux_amd64"))
+		},
+		"no browser engine": func(_, assets, _ string) { _ = os.Remove(filepath.Join(assets, "rootwell.wasm")) },
+		"no engine runtime": func(_, assets, _ string) { _ = os.Remove(filepath.Join(assets, "wasm_exec.js")) },
+		"an empty page":     func(_, assets, _ string) { _ = os.WriteFile(filepath.Join(assets, "ui.js"), nil, 0o644) },
 		"a folder for a page": func(_, assets, _ string) {
 			_ = os.Remove(filepath.Join(assets, "ui.js"))
 			_ = os.Mkdir(filepath.Join(assets, "ui.js"), 0o755)

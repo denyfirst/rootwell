@@ -26,12 +26,14 @@ var Architectures = []string{"amd64", "arm64"}
 const RootsPath = "etc/ssl/certs/ca-certificates.crt"
 
 // Rootwell is the image a release ships for one processor: the service, the
-// pages and browser engine it serves from /assets, and the public roots. It
+// pages and browser engine it serves from /assets, the public roots, and the
+// program that install.sh takes out of it for the server itself (ADR 0136). It
 // starts as the Dockerfile's last stage does; the compose file then runs it
 // as the owner of the data and key folders.
-func Rootwell(tag, arch string, rootwelld []byte, assets []File, roots []byte) Image {
+func Rootwell(tag, arch string, rootwelld, deliver []byte, assets []File, roots []byte) Image {
 	files := []File{
 		{Name: "rootwelld", Mode: 0o555, Data: rootwelld},
+		{Name: "rootwell-deliver", Mode: 0o555, Data: deliver},
 		{Name: RootsPath, Mode: 0o444, Data: roots},
 	}
 	for _, a := range assets {
@@ -50,7 +52,7 @@ func Rootwell(tag, arch string, rootwelld []byte, assets []File, roots []byte) I
 	}
 }
 
-// BuildRelease reads the release's Linux rootwelld out of dist, the pages
+// BuildRelease reads the release's Linux programs out of dist, the pages
 // from the assets folder build.sh assembled and the public roots, and builds
 // the image for every architecture.
 func BuildRelease(tag, dist, assetsDir, rootsFile string) (*Layout, error) {
@@ -69,13 +71,17 @@ func BuildRelease(tag, dist, assetsDir, rootsFile string) (*Layout, error) {
 
 	var images []Image
 	for _, arch := range Architectures {
-		name := fmt.Sprintf("rootwelld_%s_linux_%s", tag, arch)
-		// #nosec G304 -- a file the build script itself just wrote
-		rootwelld, err := os.ReadFile(filepath.Join(dist, name))
-		if err != nil {
-			return nil, fmt.Errorf("the image needs %s: %w", name, err)
+		var programs [2][]byte
+		for i, program := range []string{"rootwelld", "rootwell-deliver"} {
+			name := fmt.Sprintf("%s_%s_linux_%s", program, tag, arch)
+			// #nosec G304 -- a file the build script itself just wrote
+			content, err := os.ReadFile(filepath.Join(dist, name))
+			if err != nil {
+				return nil, fmt.Errorf("the image needs %s: %w", name, err)
+			}
+			programs[i] = content
 		}
-		images = append(images, Rootwell(tag, arch, rootwelld, assets, roots))
+		images = append(images, Rootwell(tag, arch, programs[0], programs[1], assets, roots))
 	}
 	return Build(images, map[string]string{
 		"org.opencontainers.image.source":  Source,

@@ -19,6 +19,7 @@ const source = "https://github.com/denyfirst/rootwell"
 var parts = [][2]string{
 	{"Go, its runtime and standard library", "go-LICENSE.txt"},
 	{"golang.org/x/crypto", "golang-x-crypto-LICENSE.txt"},
+	{"golang.org/x/net", "golang-x-net-LICENSE.txt"},
 	{"golang.org/x/sys", "golang-x-sys-LICENSE.txt"},
 	{"golang.org/x/term", "golang-x-term-LICENSE.txt"},
 	{"go.etcd.io/bbolt", "bbolt-LICENSE.txt"},

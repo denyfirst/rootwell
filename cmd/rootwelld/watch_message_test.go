@@ -69,7 +69,7 @@ func TestAWatchedSiteAlertHoldsOnlyRootwellsOwnWords(t *testing.T) {
 		t.Fatalf("the problems: %q", problems)
 	}
 	site := watchstore.Site{Target: "shop.example.com", State: result.State, Problem: problems[0], Leaf: result.Leaf, NotAfter: result.NotAfter}
-	subject, text := watchMessage(watchstore.Change{Site: site, NewCertificate: true, Problems: problems}, siteLink("rootwell.example.com"))
+	subject, text := watchMessage(watchstore.Change{Site: site, NewCertificate: true, Problems: problems}, false, siteLink("rootwell.example.com"))
 	for _, part := range []string{subject, text} {
 		if strings.Contains(part, "rootwell-login.example") || strings.Contains(part, "alerts stop") || strings.ContainsRune(part, 0x2028) {
 			t.Fatalf("the server's words reached the alert:\n%s\n%s", subject, text)

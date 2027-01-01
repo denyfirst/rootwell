@@ -82,7 +82,8 @@ set -eu
 tag=$1 out=$2
 mkdir -p "${out}"
 for name in install.sh docker-compose.yml "rootwell-image_${tag}.tar" \
-	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64"; do
+	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64" \
+	"rootwell-deliver_${tag}_linux_amd64" "rootwell-deliver_${tag}_linux_arm64"; do
 	printf '%s of %s\n' "${name}" "${tag}" >"${out}/${name}"
 done
 EOF
@@ -506,7 +507,7 @@ else
 	# What a person's own check would refuse is not left there to upload.
 	key=maintainer
 	run draft
-	if [ "${status}" = 0 ] || ! has '5 identical, 0 different' || ! has 'did not verify against .allowed_signers' ||
+	if [ "${status}" = 0 ] || ! has '7 identical, 0 different' || ! has 'did not verify against .allowed_signers' ||
 		has 'Signed.' || [ -e "${signature}" ]; then
 		wrong 'a signature by a key the tag does not name was left, or called one'
 	else
@@ -515,7 +516,7 @@ else
 	key=gitconfig # an empty file
 	run draft
 	key=release
-	if [ "${status}" = 0 ] || ! has '5 identical, 0 different' || ! has 'Signing failed.' ||
+	if [ "${status}" = 0 ] || ! has '7 identical, 0 different' || ! has 'Signing failed.' ||
 		has 'Verifying the signature' || [ -e "${signature}" ]; then
 		wrong 'it went on where the key signed nothing'
 	else
@@ -523,7 +524,7 @@ else
 	fi
 
 	run draft
-	if [ "${status}" != 0 ] || ! has '5 identical, 0 different' || ! has 'Signed.' || [ ! -f "${signature}" ]; then
+	if [ "${status}" != 0 ] || ! has '7 identical, 0 different' || ! has 'Signed.' || [ ! -f "${signature}" ]; then
 		wrong 'a draft that matches was not rebuilt, compared and signed'
 	elif ! ssh-keygen -Y verify -f .allowed_signers -I releases@denyfirst.dev -n "${namespace}" \
 		-s "${signature}" <"${repo}/dist/${tag}/SHA256SUMS" >"${tmp}/out" 2>&1; then

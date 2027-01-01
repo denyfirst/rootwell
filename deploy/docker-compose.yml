@@ -9,8 +9,9 @@
 # something. For a development build use compose.yaml, which builds the
 # Dockerfile.
 #
-# The image is rootwelld, its pages and the public roots, and nothing else:
-# no base system, no shell, no package manager.
+# The image is rootwelld, its pages, the public roots and rootwell-deliver, which
+# install.sh takes out of it for the server itself, and nothing else: no base
+# system, no shell, no package manager.
 #
 # Linux only. Host networking is required because rootwelld listens on the
 # host's own addresses: always 127.0.0.1 and ::1, and a LAN or VPN address
@@ -35,6 +36,14 @@ services:
         source: ${ROOTWELL_KEY_DIR:?set a separate absolute private key path}
         target: /key
         read_only: true
+      # Where a program of this server takes new certificates, once root set it up
+      # with rootwell-deliver add; until then it is empty (ADR 0136).
+      - type: bind
+        source: /srv/rootwell/delivery
+        target: /delivery
+        read_only: true
+        bind:
+          create_host_path: true
     # Docker keeps the server's output in three files of at most 10 MB, the
     # older two compressed, and drops the oldest: anybody who reaches the port
     # can make the server write a line (ADR 0099).

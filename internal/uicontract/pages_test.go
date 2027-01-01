@@ -35,9 +35,12 @@ func TestPagesAreSelfContained(t *testing.T) {
 		}
 	}
 	remoteReference := regexp.MustCompile(`(?i)(?:src|href)\s*=\s*["'](?:https?:|//)`)
+	// A person may be led to these pages, in a tab of its own that learns nothing of
+	// where they came from. The browser loads nothing from there by itself.
+	elsewhere := regexp.MustCompile(`<a href="https://(?:desec\.io/(?:tokens|signup)|console\.aws\.amazon\.com/cloudshell|shell\.azure\.com)" target="_blank" rel="noopener noreferrer">`)
 	inlineScript := regexp.MustCompile(`(?i)<script(?:\s[^>]*)?>\s*[^<\s]`)
 	for name, page := range designedPages(t) {
-		if remoteReference.MatchString(page) {
+		if remoteReference.MatchString(elsewhere.ReplaceAllString(page, "")) {
 			t.Errorf("%s loads a file from another server", name)
 		}
 		if inlineScript.MatchString(page) || regexp.MustCompile(`(?i)\son[a-z]+\s*=`).MatchString(page) {

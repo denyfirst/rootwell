@@ -83,6 +83,7 @@ type world struct {
 
 	// The DNS.
 	cname  map[string]string
+	zones  map[string][]string      // the servers of each zone a person is told of
 	shown  []time.Duration          // how long after it was written each name server shows a proof; negative for one that does not answer
 	silent bool                     // the resolvers do not answer
 	late   map[string]time.Duration // a record that every server shows only later
@@ -589,6 +590,18 @@ func (n names) Follow(_ context.Context, name string) (to string, err error) {
 		return nil
 	})
 	return to, err
+}
+
+func (n names) Zone(_ context.Context, name string) (string, []string, error) {
+	if n.w.silent {
+		return "", nil, dnslook.ErrNoAnswer
+	}
+	for zone, servers := range n.w.zones {
+		if _, ok := dnsname.Under(name, zone); ok {
+			return zone, servers, nil
+		}
+	}
+	return "", nil, dnslook.ErrNoZone
 }
 
 func (n names) Servers(_ context.Context, zone string) ([][]netip.AddrPort, error) {

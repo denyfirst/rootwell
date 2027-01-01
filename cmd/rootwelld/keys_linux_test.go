@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denyfirst/rootwell/internal/renewal"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
@@ -198,6 +199,40 @@ func TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens(t *te
 	if got, err := readRecord(t, byScript, key, id); err != nil || got != "still here" {
 		t.Fatalf("restored without a terminal: %q %v", got, err)
 	}
+	if strings.Contains(out.String(), "Renewals wait") {
+		t.Fatal("renewals are said to wait where there are none")
+	}
+	// Where something renews by itself, the restored server waits for a person: the one
+	// the backup is from may still run.
+	renews, err := vault.Open(data, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := renews.Update(func(tx *vault.Tx) error { return tx.Put("delivery", renews.Index("delivery", "shop"), []byte("{}")) }); err != nil {
+		t.Fatal(err)
+	}
+	later := filepath.Join(t.TempDir(), "rootwell-later.db")
+	if f, err = os.Create(later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renews.Backup(f); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	_ = renews.Close()
+	waits := filepath.Join(t.TempDir(), "waits")
+	out.Reset()
+	if code := offline([]string{"restore", later, waits, keyFile}, false, ceremonySecrets(t), &out, &errs); code != 0 || !strings.Contains(out.String(), "press “Go on with renewals” on the Renewals page") {
+		t.Fatalf("restored with something that renews: %d %q %q", code, out.String(), errs.String())
+	}
+	if renews, err = vault.Open(waits, key); err != nil {
+		t.Fatal(err)
+	}
+	var held bool
+	if err := renews.View(func(tx *vault.Tx) (err error) { held, err = renewal.Held(renews, tx); return err }); err != nil || !held {
+		t.Fatalf("a restored server renews at once: %v %v", held, err)
+	}
+	_ = renews.Close()
 	unmade := filepath.Join(t.TempDir(), "unmade")
 	if code := offline([]string{"restore", backup, unmade, keyFile + ".gone"}, false, ceremonySecrets(t), &out, &errs); code != 2 {
 		t.Fatalf("restore without a terminal or a key file: %d %q", code, errs.String())

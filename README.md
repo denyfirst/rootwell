@@ -4,7 +4,7 @@ Rootwell is a self-hosted place for TLS certificates and their private keys.
 It keeps them encrypted, says when one is about to end, and checks what a
 website really serves. Its offline tools open and convert certificate, key and
 PFX files without uploading them anywhere. Renewing certificates without anyone
-signing in comes in a later release.
+signing in comes with the next release, `v0.2.0`.
 
 > Your private root of trust.
 

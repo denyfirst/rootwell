@@ -24,8 +24,9 @@ for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "docume
 assert.deepEqual([...new Set([...source.matchAll(/call\("([^"]+)"/g)].map((m) => m[1]))].sort(), [
   "/api/certificates/check", "/api/certificates/download", "/api/certificates/key/check", "/api/certificates/key/save",
   "/api/certificates/save", "/api/inventory", "/api/inventory/delete", "/api/requests/create", "/api/requests/delete"]);
-// The attention card reads the alert settings and the watched websites, once each.
-assert.deepEqual([...source.matchAll(/peek\("([^"]+)"/g)].map((m) => m[1]), ["/api/alerts", "/api/watch"]);
+// The attention card reads the alert settings, the watched websites and the renewals, once each.
+assert.deepEqual([...source.matchAll(/peek\("([^"]+)"/g)].map((m) => m[1]), ["/api/alerts", "/api/watch", "/api/renewals"]);
+assert.ok(!source.includes("https://"), "the page leads nowhere else");
 assert.match(source, /edit\("\/api\/inventory\/owner"/);
 assert.match(source, /edit\("\/api\/inventory\/locations"/);
 assert.match(source, /edit\("\/api\/inventory\/locations\/change"/);
@@ -78,10 +79,11 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // the page's code dialog does when Rootwell asks for one.
 // waiting: requests whose key Rootwell keeps. plan: what the next check says
 // a save would do (finish a request, renew or replace a saved certificate).
-// alerts and sites: what /api/alerts and /api/watch answer; side, when set,
-// answers both instead (a refusal, another shape, or a reply held back).
+// alerts, sites and self: what /api/alerts, /api/watch and /api/renewals answer;
+// side, when set, answers all three instead (a refusal, another shape, or a reply
+// held back).
 const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, refuse: "", fresh: true, freshAnswer: true, freshAsked: 0,
-  alerts: { email: null, telegram: null, log: [] }, sites: [], side: null };
+  alerts: { email: null, telegram: null, log: [] }, sites: [], self: { held: false, renewals: [], waiting: [], deliveries: [] }, side: null };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
 function parse(body) {
@@ -114,12 +116,12 @@ async function fetch(url, options) {
   api.requests.push({ url, body, headers: options.headers });
   checkHeaders(rootwellPage, options);
   assert.equal(options.credentials, "same-origin");
-  if (url === "/api/alerts" || url === "/api/watch") {
+  if (url === "/api/alerts" || url === "/api/watch" || url === "/api/renewals") {
     assert.equal(options.method, "GET");
     assert.equal(options.body, undefined);
     assert.equal(options.redirect, "error");
     if (api.side) return api.side(url);
-    return reply(200, url === "/api/alerts" ? api.alerts : { sites: api.sites });
+    return reply(200, url === "/api/alerts" ? api.alerts : url === "/api/renewals" ? api.self : { sites: api.sites });
   }
   // holdList keeps the list from coming back until the test lets it.
   if (url === "/api/inventory") return api.holdList ? api.holdList.then(() => reply(200, listing(api.records))) : reply(200, listing(api.records));
@@ -1258,7 +1260,8 @@ assert.equal($("download-key-password").value, "", "the key file password is for
     return [li.dataset.kind, li.children[1].text(), act.textContent, act.tag === "a" ? act.href : act.type];
   });
   const press = (title) => $("attention-list").children.find((li) => li.children[1].children[0].textContent === title).children[2].listeners.click();
-  const sideReads = () => api.requests.filter((r) => r.url === "/api/alerts" || r.url === "/api/watch").length;
+  const sideReads = () => api.requests.filter((r) => ["/api/alerts", "/api/watch", "/api/renewals"].includes(r.url)).length;
+  const nothing = api.self;
   const email = { host: "mail.lab.test", port: 587, security: "starttls", from: "rootwell@lab.test", to: ["ops@lab.test"], has_password: true };
   const at = iso(Date.now());
   api.waiting = []; api.plan = null; api.side = null; api.sites = [];
@@ -1275,7 +1278,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   api.records = [later, fine, ending, ended];
   const before = sideReads();
   await fresh();
-  assert.equal(sideReads() - before, 2, "one read of each");
+  assert.equal(sideReads() - before, 3, "one read of each");
   assert.equal($("attention-count").textContent, "3 things");
   assert.deepEqual(strip(), [
     ["bad", "old.test has ended Expired 3 days ago. Renew it, or delete it if nothing uses it.", "Renew", "button"],
@@ -1436,8 +1439,8 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   api.sites = [];
   api.alerts = { email, telegram: null, log: [] };
   for (const side of [() => reply(503, "busy"), () => reply(401, "sign in first"),
-    (url) => reply(200, url === "/api/alerts" ? api.alerts : { sites: [] }, { "Content-Type": "text/html" }),
-    (url) => reply(200, url === "/api/alerts" ? [] : { sites: "none" }),
+    (url) => reply(200, url === "/api/alerts" ? api.alerts : url === "/api/renewals" ? api.self : { sites: [] }, { "Content-Type": "text/html" }),
+    (url) => reply(200, url === "/api/alerts" ? [] : url === "/api/renewals" ? { ...api.self, waiting: {} } : { sites: "none" }),
     () => Promise.reject(new TypeError("network"))]) {
     api.side = side;
     api.records = [later, fine];
@@ -1448,24 +1451,125 @@ assert.equal($("download-key-password").value, "", "the key file password is for
     await fresh();
     assert.deepEqual(strip().map((i) => i[1]), ["mail.test ends soon 12 days left. Renew it before it ends."]);
   }
-  api.side = (url) => url === "/api/alerts" ? reply(200, api.alerts) : reply(503, "busy");
+  const right = (url) => reply(200, url === "/api/alerts" ? api.alerts : url === "/api/renewals" ? api.self : { sites: [] });
   api.records = [later, fine];
+  for (const [missing, answer] of [["/api/alerts"], ["/api/watch"], ["/api/renewals"], ["/api/renewals", { ...api.self, deliveries: {} }]]) {
+    api.side = (url) => url === missing ? answer ? reply(200, answer) : reply(503, "busy") : right(url);
+    await fresh();
+    assert.equal($("all-clear").hidden, true, "no all clear without " + missing);
+  }
+  api.side = right;
   await fresh();
-  assert.equal($("all-clear").hidden, true, "one answer is not enough for all clear");
+  assert.equal($("all-clear").hidden, false);
 
   // The card waits for both answers before it says anything.
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   api.alerts = { email: null, telegram: null, log: [] };
-  api.side = (url) => url === "/api/watch" ? held.then(() => reply(200, { sites: [] })) : reply(200, api.alerts);
+  api.side = (url) => url === "/api/watch" ? held.then(() => right(url)) : right(url);
   await fresh();
   assert.equal($("stats").hidden, false, "the list is there");
   assert.equal($("attention").hidden, true, "the card waits");
+  await go(fine);
+  assert.equal($("sheet-self").hidden, true, "nothing is offered before Rootwell has said what it renews");
   release();
   await settle();
+  assert.equal($("sheet-self").hidden, false, "a sheet that is open hears of it");
+  $("sheet-close").listeners.click();
   assert.equal(strip().length, 1);
   assert.match(strip()[0][1], /^Alerts are off /);
   api.side = null;
+
+  // What Rootwell renews by itself is nobody's work until its last 14 days; what it
+  // cannot end without a person has a line of its own.
+  api.alerts = { email, telegram: null, log: [] };
+  const self = (more) => { api.self = { ...nothing, ...more }; };
+  const renews = (r, more) => ({ id: "r" + r.fingerprint.slice(0, 2), names: r.dns_names, certificate: r.fingerprint, works: false, ...more });
+  const near = record(34, "near.test", 25), last = record(35, "last.test", 9), soon = record(36, "soon.test", 13);
+  api.records = [later, near];
+  self({ renewals: [renews(near)] });
+  await fresh();
+  assert.equal($("attention").hidden, true, "Rootwell takes care of it");
+  assert.match($("all-clear").text(), /Next to end: near\.test, 25 days left\./);
+  self({ renewals: [renews(near, { trouble: { reason: "answer", text: "Let's Encrypt did not answer.", person: false } })] });
+  await fresh();
+  assert.equal($("attention").hidden, true, "a passing trouble is Rootwell's own");
+  const theirs = ["Renewals", "/renewals"];
+  const stuck = { trouble: { reason: "dns-key", text: "The DNS key was not accepted. <b>", person: true } };
+  self({ renewals: [renews(near, stuck)] });
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "near.test cannot be renewed The DNS key was not accepted. <b>", ...theirs]], "said once");
+  api.records = [later, last];
+  self({ renewals: [renews(last, stuck)] });
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "last.test cannot be renewed The DNS key was not accepted. <b>", ...theirs]], "said once in its last days too");
+  api.records = [later, soon];
+  self({ renewals: [renews(soon)] });
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "soon.test ends soon 13 days left. Rootwell is renewing it.", ...theirs]], "its last 14 days have begun");
+  api.records = [later, near];
+  self({ renewals: [renews(near, stuck), { id: "new", names: ["new.test"], works: false, ...stuck }] });
+  await fresh();
+  assert.deepEqual(strip(), [["bad", "2 certificates cannot be renewed near.test: The DNS key was not accepted. <b>", ...theirs]]);
+  self({ held: true, renewals: [renews(near, stuck)] });
+  await fresh();
+  assert.deepEqual(strip(), [
+    ["soon", "near.test ends soon 25 days left. Renewals wait since the restore.", ...theirs],
+    ["soon", "Renewals wait Rootwell came back from a backup, and renews nothing until you say so.", ...theirs]]);
+  self({ held: true });
+  api.records = [later];
+  await fresh();
+  assert.equal($("attention").hidden, true, "nothing waits where nothing is renewed");
+  api.records = [later, last, ended];
+  self({ renewals: [renews(last, { trouble: { reason: "answer", text: "Let's Encrypt did not answer.", person: false } }), renews(ended, stuck)] });
+  await fresh();
+  assert.deepEqual(strip(), [
+    ["bad", "old.test has ended Expired 3 days ago. The DNS key was not accepted. <b>", ...theirs],
+    ["soon", "last.test ends soon 9 days left. Let's Encrypt did not answer.", ...theirs]]);
+  self({ renewals: [renews(last)] });
+  api.records = [later, last];
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "last.test ends soon 9 days left. Rootwell is renewing it.", ...theirs]]);
+  api.records = [later, fine];
+  self({ waiting: [{ certificate: fine.fingerprint, since: at }] });
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "The new shop.test is to be installed Rootwell got it. Put it where it is to be used.", ...theirs]]);
+  self({ waiting: [{ certificate: fine.fingerprint, before: near.fingerprint, since: at }], deliveries: [
+    { place: "shop", program: "nginx", certificate: fine.fingerprint, waits: true, trouble: { reason: "refused", text: "nginx did not take it.", person: true } },
+    { place: "mail", program: "postfix", certificate: later.fingerprint, waits: true, trouble: { reason: "silent", text: "No answer.", person: false } }] });
+  await fresh();
+  assert.deepEqual(strip(), [
+    ["bad", "shop lacks its new certificate nginx did not take it.", ...theirs],
+    ["soon", "The new shop.test is to be installed Rootwell got it. Your servers use the one before until you install it.", ...theirs]]);
+
+  // A certificate's own sheet says what Rootwell does with it, and offers the rest.
+  const offers = async (r, more) => {
+    api.records = [r];
+    self(more);
+    await fresh();
+    await go(r);
+    const out = $("sheet-self").hidden ? null : [$("sheet-self-text").hidden ? "" : $("sheet-self-text").textContent, ...$("sheet-self-links").children.map((a) => [a.textContent, a.href])];
+    $("sheet-close").listeners.click();
+    return out;
+  };
+  const plain = "#" + fine.fingerprint.replace(/:/g, "").toLowerCase(), put = "#put-" + plain.slice(1);
+  const kept = { ...fine, has_private_key: true, key_status: "matched" };
+  const could = "Rootwell can get the next one from Let's Encrypt before this one ends.";
+  assert.deepEqual(await offers(fine), [could, ["Renew it by itself", "/renewals" + plain]]);
+  assert.deepEqual(await offers(kept), [could, ["Renew it by itself", "/renewals" + plain], ["Put it on this server", "/renewals" + put]]);
+  assert.deepEqual(await offers({ ...kept, key_status: "mismatch" }), [could, ["Renew it by itself", "/renewals" + plain]]);
+  assert.equal(await offers({ ...fine, authority: true }), null);
+  assert.equal(await offers({ ...fine, ip_addresses: ["192.0.2.1"] }), null, "a certificate for an address is not renewed");
+  const next = await offers(kept, { renewals: [renews(fine, { at: iso(Date.now() + 40 * 86400000) })], deliveries: [{ place: "shop", certificate: fine.fingerprint }] });
+  assert.match(next[0], /^Rootwell renews it by itself, about .+\d{4}\. It goes to shop on this server\.$/);
+  assert.deepEqual(next.slice(1), [["Renewals", "/renewals"]]);
+  assert.equal((await offers(fine, { renewals: [renews(fine, stuck)] }))[0], stuck.trouble.text);
+  assert.equal((await offers(fine, { held: true, renewals: [renews(fine, stuck)] }))[0], "Rootwell renews it once you let renewals go on.");
+  assert.equal((await offers(fine, { renewals: [renews(fine, { works: true, at: iso(Date.now()) })] }))[0], "Rootwell is at work on it now.");
+  assert.deepEqual((await offers(kept, { deliveries: [{ place: "mail", certificate: near.fingerprint }] })).slice(0, 2), [could, ["Renew it by itself", "/renewals" + plain]], "another one's place is not its own");
+  assert.equal(await offers({ ...kept, replaced_by: near.fingerprint }), null, "one that was replaced is left alone");
+  self({});
+  location_.hash = "";
 
   // Above the counts, named by its heading; it rises in as it arrives, unless
   // motion is reduced (scripts/test-motion.mjs holds the motion rules).

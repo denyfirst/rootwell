@@ -47,6 +47,8 @@ func sharedSheet(t *testing.T) string {
 func menuPages(t *testing.T) map[string]string {
 	return map[string]string{
 		"Certificates":  repositoryFile(t, "web", "workbench", "certificates.html"),
+		"Renewals":      repositoryFile(t, "cmd", "rootwelld", "auth", "renewals.html"),
+		"Watched sites": repositoryFile(t, "cmd", "rootwelld", "auth", "watched.html"),
 		"Website check": repositoryFile(t, "cmd", "rootwelld", "auth", "website-check.html"),
 		"Inspect":       repositoryFile(t, "web", "workbench", "inspect.html"),
 		"Convert":       repositoryFile(t, "web", "workbench", "convert.html"),
@@ -289,10 +291,10 @@ func TestTheToolColourIsNeverAVerdictColour(t *testing.T) {
 	}
 }
 
-// Every page in the menu carries the same rail: the wordmark, the eight pages
+// Every page in the menu carries the same rail: the wordmark, the pages
 // with the current one marked, the colour scheme, Sign out and the credit.
 func TestEveryWorkspacePageCarriesTheSharedShell(t *testing.T) {
-	paths := map[string]string{"Certificates": "/certificates", "Website check": "/website-check", "Inspect": "/inspect",
+	paths := map[string]string{"Certificates": "/certificates", "Renewals": "/renewals", "Watched sites": "/watched", "Website check": "/website-check", "Inspect": "/inspect",
 		"Convert": "/convert", "Request": "/request", "Alerts": "/alerts", "Account": "/account", "Installation": "/installation"}
 	for current, page := range menuPages(t) {
 		if !strings.Contains(page, `<a class="wordmark" href="/certificates" aria-label="Rootwell, certificates">rootwell<span class="wordmark-stop">.</span></a>`) {
@@ -317,7 +319,7 @@ func TestEveryWorkspacePageCarriesTheSharedShell(t *testing.T) {
 				t.Errorf("%s: the rail lacks %s", current, part)
 			}
 		}
-		for _, gone := range []string{"Renewals", "Tools", "rail-tag", "rail-soon", "Audit log", "Self-host"} {
+		for _, gone := range []string{"Tools", "rail-tag", "rail-soon", "Audit log", "Self-host"} {
 			if strings.Contains(page, gone) {
 				t.Errorf("%s still shows %q", current, gone)
 			}

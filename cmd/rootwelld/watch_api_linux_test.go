@@ -135,20 +135,27 @@ func TestLinuxWatchedSitesAreCheckedEverySixHoursAsWebsiteCheckDoes(t *testing.T
 func TestAWatchMessageSaysWhatChanged(t *testing.T) {
 	link := siteLink("rootwell.lab.test:4180")
 	subject, text := watchMessage(watchstore.Change{NewCertificate: true, PreviousEnd: "2026-12-01T00:00:00Z",
-		Site: watchstore.Site{Target: "shop.example", NotAfter: "2027-03-01T00:00:00Z"}}, link)
+		Site: watchstore.Site{Target: "shop.example", NotAfter: "2027-03-01T00:00:00Z"}}, false, link)
 	if subject != "Rootwell: shop.example now serves another certificate" ||
 		!strings.Contains(text, "shop.example now serves another certificate, until 1 Mar 2027. The one it served before was valid until 1 Dec 2026.") ||
 		!strings.Contains(text, "https://rootwell.lab.test:4180/website-check#shop.example") ||
 		!strings.Contains(text, "Rootwell checks this website every six hours") {
 		t.Fatalf("%s\n%s", subject, text)
 	}
-	subject, text = watchMessage(watchstore.Change{Problems: []string{"The chain is incomplete.", "It ends soon."}, Site: watchstore.Site{Target: "intranet.lab:8443"}}, siteLink(""))
+	subject, text = watchMessage(watchstore.Change{Problems: []string{"The chain is incomplete.", "It ends soon."}, Site: watchstore.Site{Target: "intranet.lab:8443"}}, false, siteLink(""))
 	if subject != "Rootwell: intranet.lab:8443 has a problem" || !strings.HasPrefix(text, "The chain is incomplete. It ends soon.\n") || strings.Contains(text, "https://") {
 		t.Fatalf("%s\n%s", subject, text)
 	}
-	_, text = watchMessage(watchstore.Change{NewCertificate: true, Problems: []string{"The chain is incomplete."}, Site: watchstore.Site{Target: "shop.example"}}, link)
+	_, text = watchMessage(watchstore.Change{NewCertificate: true, Problems: []string{"The chain is incomplete."}, Site: watchstore.Site{Target: "shop.example"}}, false, link)
 	if !strings.HasPrefix(text, "shop.example now serves another certificate.\nIt also has a problem: The chain is incomplete.\n") {
 		t.Fatalf("another certificate with one problem:\n%s", text)
+	}
+	// A renewed certificate that arrived is told in other words than somebody else's.
+	subject, text = watchMessage(watchstore.Change{NewCertificate: true, PreviousEnd: "2026-12-01T00:00:00Z",
+		Site: watchstore.Site{Target: "shop.example", NotAfter: "2027-03-01T00:00:00Z"}}, true, link)
+	if subject != "Rootwell: shop.example now serves the certificate you keep in Rootwell" ||
+		!strings.HasPrefix(text, "shop.example now serves the certificate you keep in Rootwell, until 1 Mar 2027. The one it served before was valid until 1 Dec 2026.\n") {
+		t.Fatalf("one that is kept here: %s\n%s", subject, text)
 	}
 }
 

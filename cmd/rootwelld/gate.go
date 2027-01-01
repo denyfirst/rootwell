@@ -19,6 +19,8 @@ import (
 	"github.com/denyfirst/rootwell/internal/accountstore"
 	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/certstore"
+	"github.com/denyfirst/rootwell/internal/delivery"
+	"github.com/denyfirst/rootwell/internal/renewal"
 	"github.com/denyfirst/rootwell/internal/servingstore"
 	"github.com/denyfirst/rootwell/internal/vault"
 	"github.com/denyfirst/rootwell/internal/watchstore"
@@ -76,6 +78,12 @@ type gate struct {
 	own       atomic.Pointer[ownServing]
 	ownMu     sync.Mutex
 	listening []string
+
+	// renewals gets new certificates, and deliveries puts them in their place on this
+	// server. outside is held by the one question of a person's that leaves Rootwell.
+	renewals   renewer
+	deliveries deliverer
+	outside    chan struct{}
 }
 
 // newGate serves the pages for the accounts and certificates in v, over HTTPS
@@ -109,7 +117,13 @@ func newGate(v *vault.Store, assetsDir string, s servingstore.Serving) (*gate, e
 	g.vault = v
 	g.backups = make(chan struct{}, 1)
 	g.alertStore = alerts.NewStore(v)
-	g.alerts = alerts.NewService(g.alertStore, g.alertCertificates, g.alertRoots, func(fingerprint string) string { return alertLink(g.linkHost())(fingerprint) })
+	g.outside = make(chan struct{}, 1)
+	g.deliveries = delivery.New(v, g.certificates, func(t *vault.Tx) (bool, error) { return renewal.Held(v, t) })
+	g.renewals = renewal.New(v, g.certificates, g.showsOwn, func() {
+		g.renewOwn(os.Stdout)
+		g.deliveries.Rouse()
+	})
+	g.alerts = alerts.NewService(g.alertStore, func() ([]alerts.Certificate, error) { return g.renewals.Alerts() }, g.alertRoots, func(fingerprint string) string { return alertLink(g.linkHost())(fingerprint) })
 	g.watches = watchstore.New(v)
 	g.alertSite = func(target string) string { return siteLink(g.linkHost())(target) }
 	g.notify = g.alerts.Notify
@@ -257,7 +271,8 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The API takes the session's cookie and its page key.
-	_, s, ok := g.currentSession(r, true)
+	// Renewals asks again by itself while something runs: that is nobody's use.
+	_, s, ok := g.currentSession(r, r.URL.Path != "/api/renewals")
 	signedIn := ok && s.stage == stageReady
 	switch r.URL.Path {
 	case "/login", "/setup":
@@ -316,6 +331,14 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.watchEndpoint(w, r, s, signedIn)
 		return
 	}
+	if act, ok := strings.CutPrefix(r.URL.Path, "/api/renewals"); ok {
+		g.renewalsEndpoint(w, r, s, signedIn, act)
+		return
+	}
+	if act, ok := strings.CutPrefix(r.URL.Path, "/api/deliveries/"); ok {
+		g.deliveriesEndpoint(w, r, s, signedIn, act)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		methodNotAllowed(w)
 		return
@@ -342,6 +365,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.authAsset(w, r, "auth/watched.html", "text/html; charset=utf-8")
 	case "/watched.js":
 		g.authAsset(w, r, "auth/watched.js", "text/javascript; charset=utf-8")
+	case "/renewals":
+		g.authAsset(w, r, "auth/renewals.html", "text/html; charset=utf-8")
+	case "/renewals.js":
+		g.authAsset(w, r, "auth/renewals.js", "text/javascript; charset=utf-8")
 	case "/certificate-pfx.js":
 		// The Certificates page opens a PFX with these, in a worker that has no
 		// network access.

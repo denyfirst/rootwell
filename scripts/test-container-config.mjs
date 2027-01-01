@@ -22,7 +22,8 @@ const valid = {
   name: 'rootwell',
   services: {
     rootwell: { ...restricted, network_mode: 'host', stop_grace_period: '30s', restart: 'unless-stopped',
-      volumes: [bind('/srv/rootwell/data', '/data'), bind('/etc/rootwell/key', '/key', { read_only: true })],
+      volumes: [bind('/srv/rootwell/data', '/data'), bind('/etc/rootwell/key', '/key', { read_only: true }),
+        bind('/srv/rootwell/delivery', '/delivery', { read_only: true, bind: { create_host_path: true } })],
       logging: { driver: 'local', options: { 'max-size': '10m', 'max-file': '3' } } },
     maintenance: { ...restricted, profiles: ['maintenance'], network_mode: 'none',
       volumes: [bind('/srv/rootwell/data', '/data'), bind('/etc/rootwell/key', '/key'),
@@ -37,6 +38,10 @@ for (const service of Object.values(development.services)) service.image = 'root
 development.services.rootwell.restart = 'no';
 development.services.rootwell.build = { context: '/src/rootwell', dockerfile: 'Dockerfile' };
 checkContainerConfig(development);
+// Compose versions that leave out what is the default print no such line.
+const unsaid = structuredClone(valid);
+delete unsaid.services.rootwell.volumes[2].bind;
+checkContainerConfig(unsaid);
 
 // Everything a service does not say here is refused, also what a check that
 // looks for known settings would not know (re-review of 18 December 2026,
@@ -186,6 +191,25 @@ assert.throws(() => checkContainerConfig(writableKey), /server\.key/);
 const writableBackup = structuredClone(valid);
 writableBackup.services.maintenance.volumes[2].read_only = false;
 assert.throws(() => checkContainerConfig(writableBackup), /maintenance\.backup/);
+
+// What takes certificates is one folder of this server, which Rootwell only
+// connects through, and which the maintenance commands never see (ADR 0136).
+for (const [what, change, label] of [
+  ['a folder Rootwell writes', (v) => { v[2].read_only = false; }, 'server.delivery'],
+  ['a folder that does not say', (v) => { delete v[2].read_only; }, 'server.delivery'],
+  ['another folder', (v) => { v[2].source = '/etc/nginx'; }, 'server.delivery source'],
+  ['the folder above it', (v) => { v[2].source = '/srv/rootwell'; }, 'server.delivery source'],
+  ['none', (v) => { v.pop(); }, 'server.volumes'],
+  ['one shared back to the host', (v) => { v[2].bind.propagation = 'shared'; }, 'server.volumes'],
+  ['the vault made where it is missing', (v) => { v[0].bind = { create_host_path: true }; }, 'server.volumes'],
+]) {
+  const changed = structuredClone(valid);
+  change(changed.services.rootwell.volumes);
+  assert.throws(() => checkContainerConfig(changed), { message: `Compose boundary changed: ${label}` }, what);
+}
+const deliveringMaintenance = structuredClone(valid);
+deliveringMaintenance.services.maintenance.volumes.push(structuredClone(valid.services.rootwell.volumes[2]));
+assert.throws(() => checkContainerConfig(deliveringMaintenance), /maintenance\.volumes/);
 
 // Without the key the vault cannot open: the server needs both mounts.
 const keyless = structuredClone(valid);

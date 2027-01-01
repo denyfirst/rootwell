@@ -709,3 +709,38 @@ func TestEveryReasonHasWords(t *testing.T) {
 		t.Error("one that was not taken is tried before a day is over")
 	}
 }
+
+func TestThePlacesAreShownForACertificate(t *testing.T) {
+	w := newWorld(t)
+	w.places = []handover.Place{
+		{Name: "mail", Names: []string{"mail.example.com"}, Files: []string{"/etc/ssl/m"}},
+		{Name: "shop", Names: []string{"shop.example.com"}, Files: []string{"/etc/ssl/a"}, Program: "nginx"},
+	}
+	first := w.save("", 0, day*60, true, "shop.example.com")
+	mail := w.save("", 0, day*60, true, "mail.example.com")
+	if err := w.e.Attach(context.Background(), "mail", mail); err != nil {
+		t.Fatal(err)
+	}
+	all, err := w.e.Choices(context.Background(), first)
+	if err != nil || len(all) != 2 || all[0].Name != "mail" || all[0].Fits || all[0].Tied != mail || all[1].Name != "shop" || !all[1].Fits || all[1].Tied != "" {
+		t.Errorf("%+v %v", all, err)
+	}
+	if _, err := w.e.Choices(context.Background(), "AA"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("for a certificate that is not there: %v", err)
+	}
+	w.err = handover.ErrNobody
+	if _, err := w.e.Choices(context.Background(), first); !errors.Is(err, ErrNobody) {
+		t.Errorf("on a server that was never set up: %v", err)
+	}
+}
+
+func TestWhatIsSaidWhenItWasNotDone(t *testing.T) {
+	seen := map[string]bool{}
+	for _, err := range []error{ErrNotFound, ErrReplaced, ErrNoKey, ErrNames, ErrTaken, ErrNobody, handover.ErrMalformed, errors.New("dial unix: something")} {
+		text := Say(fmt.Errorf("wrapped: %w", err))
+		if seen[text] || strings.Contains(text, "dial") || strings.Contains(text, "wrapped") {
+			t.Errorf("%v: %q", err, text)
+		}
+		seen[text] = true
+	}
+}

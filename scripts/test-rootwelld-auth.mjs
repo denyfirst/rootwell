@@ -1511,7 +1511,7 @@ for (const [status, words, passkey, ended] of [
     assert.ok(html.includes(`<label for="${id}">`), path + ": the field keeps its label");
     assert.equal(html.includes(`<button class="code-switch" id="code-switch" type="button">Use a recovery code</button>`), recovery, path + ": the switch only where a recovery code is taken");
   }
-  const pages = ["login", "setup", "account", "installation", "watched", "website-check"].map((p) => `../cmd/rootwelld/auth/${p}.html`)
+  const pages = ["login", "setup", "account", "installation", "watched", "website-check", "renewals"].map((p) => `../cmd/rootwelld/auth/${p}.html`)
     .concat(["alerts", "certificates", "inspect", "convert", "request"].map((p) => `../web/workbench/${p}.html`));
   for (const path of pages) {
     const html = page(path);

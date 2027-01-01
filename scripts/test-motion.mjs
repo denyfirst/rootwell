@@ -156,6 +156,8 @@ for (const id of ["attention", "all-clear", "stats", "search-row", "waiting", "l
 }
 const watched = elements(read("cmd/rootwelld/auth/watched.html"));
 for (const id of ["watched-list", "watched-empty", "suggest"]) assert.ok(watched.find((e) => e.id === id)?.classes.includes("arrive"), "#" + id + " rises as it arrives");
+const renewals = elements(read("cmd/rootwelld/auth/renewals.html"));
+for (const id of ["way", "renewals-list", "renewals-empty", "waiting", "here", "keys", "authority"]) assert.ok(renewals.find((e) => e.id === id)?.classes.includes("arrive"), "#" + id + " rises as it arrives");
 
 // ── Work under way shows its ring ────────────────────────────────────────
 for (const file of ["web/workbench/certificates.js", "web/workbench/alerts.js", "web/workbench/convert.js", "web/workbench/request.js"]) {

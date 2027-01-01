@@ -50,8 +50,10 @@ docker compose run --rm maintenance init /data /key/instance.key
    loses every saved certificate and key.
 3. Start the service with `docker compose up -d rootwell`. The image runs
    `serve /data /key/instance.key /assets`; the service mounts `/key`
-   read-only. Its first start makes Rootwell's own certificate authority, and
-   `docker compose logs rootwell` shows the authority's SHA-256 fingerprint.
+   read-only, and `/srv/rootwell/delivery`, in which it reaches the program that puts
+   certificates in their place on this server. Here that folder stays empty. The first
+   start makes Rootwell's own certificate authority, and `docker compose logs rootwell`
+   shows the authority's SHA-256 fingerprint.
 4. Trust that authority in your browser, checking the fingerprint, as in
    [`RECOVERY.md`](RECOVERY.md#without-ssh-to-the-server).
 5. Open the setup link on the same host; it fills in the code. Choose a name
@@ -244,6 +246,11 @@ it from.
   then asks for the instance key's recovery code, and writes the key file from it
   once the backup opens with it.
 - A copy made on the host restores the same way.
+- **If Rootwell renewed certificates by itself, that waits.** The server the backup is
+  from may still run, and two of them would renew the same certificates. `restore`
+  says so. Once the other one is stopped, press **Go on with renewals** on the Renewals
+  page. Until then Rootwell asks for no certificate and puts none anywhere, and the
+  alerts at 30, 14 and 7 days count for every one.
 
 The account comes back as it was when the backup was made: sign in again,
 with the password and phone of that time, and check that the certificates
@@ -284,6 +291,13 @@ alerts, and what you change in one is missing in the other.
 4. Connect to the new server as `install.sh` said there, and sign in with your
    name, password and phone, as on the old one. Computers that trusted the old
    server's authority trust the new one's: it is the same.
+5. If Rootwell renewed certificates by itself, press **Go on with renewals** on the
+   Renewals page, once the old server is stopped.
+6. If it kept websites on the old server up to date, and they moved here too, run
+   `sudo rootwell-deliver add` for each
+   ([`install.md`](install.md#certificates-of-websites-on-this-server)). On the
+   Renewals page, under **On this server**, stop the ones that have no place here, and
+   put the others there again.
 
 If `restore` refuses, `.env` still names the empty vault and its key, and the last
 line starts Rootwell on them again: nothing is lost, and the lines can be run once

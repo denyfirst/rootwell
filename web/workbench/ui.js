@@ -469,9 +469,95 @@
     }
   }
 
+  // ── A field for names ──────────────────────────────────────────────────
+
+  const isAddress = (value) => /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || (value.includes(":") && /^[0-9a-f:.]+$/.test(value));
+
+  // A name as the engine wants it: lower case, no scheme, path or port, and
+  // international names in their xn-- form. Null when it cannot be one.
+  function cleanName(raw) {
+    let value = raw.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/\.$/, "");
+    if (!value) return null;
+    if (isAddress(value)) return value;
+    value = value.replace(/:\d+$/, "");
+    const wildcard = value.startsWith("*.");
+    let host = wildcard ? value.slice(2) : value;
+    if (/[^\x00-\x7f]/.test(host)) {
+      try { host = new URL("http://" + host).hostname; } catch { return null; }
+    }
+    const labels = host.split(".");
+    if (host.length > 253 - (wildcard ? 2 : 0) || labels.some((l) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) return null;
+    return (wildcard ? "*." : "") + host;
+  }
+
+  // Names typed or pasted into input become chips in box. unfit says why one
+  // more is not taken, or "", and say tells the person, or clears what it told.
+  function nameField(box, input, unfit, say) {
+    let list = [];
+    let noted = false;
+
+    function note(text) {
+      if (text || noted) say(text);
+      noted = Boolean(text);
+    }
+
+    function add(text) {
+      const refused = [];
+      let problem = "";
+      for (const raw of String(text).split(/[\s,;]+/)) {
+        if (!raw) continue;
+        const value = cleanName(raw);
+        if (!value) { refused.push(raw); continue; }
+        if (list.includes(value)) continue;
+        problem = unfit(value, list);
+        if (problem) break;
+        list.push(value);
+      }
+      draw();
+      note(refused.length ? refused.join(", ") + (refused.length === 1 ? " is not a name a certificate can hold." : " are not names a certificate can hold.") : problem);
+    }
+
+    function draw() {
+      const chips = list.map((value) => {
+        const chip = el("span", "chip", value);
+        const remove = el("button");
+        remove.type = "button";
+        remove.setAttribute("aria-label", "Remove " + value);
+        remove.appendChild(icon("x"));
+        remove.addEventListener("click", () => { list = list.filter((v) => v !== value); draw(); input.focus(); });
+        chip.appendChild(remove);
+        return chip;
+      });
+      box.replaceChildren(...chips, input);
+      input.placeholder = list.length ? "" : "Type a name, press Enter";
+    }
+
+    // What is still typed counts too.
+    function take() {
+      if (!input.value.trim()) return;
+      add(input.value);
+      input.value = "";
+    }
+
+    input.addEventListener("keydown", (event) => {
+      if ((event.key === "Enter" || event.key === "," || event.key === " ") && input.value.trim()) {
+        event.preventDefault();
+        take();
+      } else if (event.key === "Backspace" && !input.value && list.length) {
+        list = list.slice(0, -1);
+        draw();
+      }
+    });
+    // Pasted lists split into names at once.
+    input.addEventListener("input", () => { if (/[\s,;]/.test(input.value.trim())) take(); });
+    input.addEventListener("blur", take);
+    draw();
+    return { names: () => [...list], set(values) { list = [...values]; draw(); }, take };
+  }
+
   Object.defineProperty(globalThis, "rootwellUI", {
     value: Object.freeze({ icon, el, lifetime, pill, current, lifetimeBar, formatDate, commonName, organization, issuerName, unicodeName, shortFingerprint, download, friendlyName, dropZone,
-      engine, engineSoon, gettingReady, notReady,
+      engine, engineSoon, gettingReady, notReady, isAddress, nameField,
       chainOrder, concat, strongPassword, isStrongPassword, newPassword, zip, fileProblem, pfxProblem, chainProblem, keyTooLarge }),
     writable: false, configurable: false, enumerable: false,
   });

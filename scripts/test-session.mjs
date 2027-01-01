@@ -63,7 +63,7 @@ for (const [what, storage] of [["no storage at all", null],
   const files = folders.flatMap((folder) => fs.readdirSync(new URL(folder, import.meta.url)).map((name) => folder + name));
   const read = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");
   const pages = files.filter((file) => file.endsWith(".html"));
-  assert.equal(pages.length, 11);
+  assert.equal(pages.length, 12);
   for (const file of pages) {
     const order = [...read(file).matchAll(/<script src="\/([a-z0-9_-]+\.js)"( defer)?><\/script>/g)].map((m) => m[1]);
     assert.deepEqual(order.slice(0, 2), ["theme.js", "page-key.js"], `${file} loads page-key.js before every script that sends`);
@@ -96,7 +96,7 @@ assert.deepEqual([...source.matchAll(/fetch\("([^"]+)"/g)].map((m) => m[1]), ["/
 // Every page but the two that come before a session.
 const workspace = ["../web/workbench/", "../cmd/rootwelld/auth/"].flatMap((folder) => fs.readdirSync(new URL(folder, import.meta.url)).map((name) => folder + name))
   .filter((file) => file.endsWith(".html") && !/\/(login|setup)\.html$/.test(file));
-assert.equal(workspace.length, 9);
+assert.equal(workspace.length, 10);
 for (const page of workspace) {
   const html = fs.readFileSync(new URL(page, import.meta.url), "utf8");
   assert.match(html, /<script src="\/?session\.js" defer><\/script>/, `${page} loads session.js`);

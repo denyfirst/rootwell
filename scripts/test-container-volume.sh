@@ -25,7 +25,18 @@ cleanup() {
   done
   docker compose -f compose.yaml -p rootwell-volume-ci down --remove-orphans >/dev/null 2>&1 || true
   rm -rf -- "$drill_root"
+  # Docker makes the folder of the deliveries when there is none. It is empty, and
+  # goes again: the installer's drill wants a machine without Rootwell's folders.
+  if [[ "$delivery_was_there" == no && -d /srv/rootwell/delivery ]]; then
+    sudo -n rmdir /srv/rootwell/delivery || echo "left /srv/rootwell/delivery behind" >&2
+    if [[ "$srv_was_there" == no ]]; then
+      sudo -n rmdir /srv/rootwell || echo "left /srv/rootwell behind" >&2
+    fi
+  fi
 }
+srv_was_there=no delivery_was_there=no
+[[ ! -e /srv/rootwell ]] || srv_was_there=yes
+[[ ! -e /srv/rootwell/delivery ]] || delivery_was_there=yes
 trap cleanup EXIT
 
 mkdir "$drill_root/data" "$drill_root/key" "$drill_root/backup" "$drill_root/recovery"
@@ -141,7 +152,7 @@ docker compose -f compose.yaml -p rootwell-volume-ci up -d --no-build rootwell
 serves_https
 container_id="$(docker compose -f compose.yaml -p rootwell-volume-ci ps -q rootwell)"
 mounts="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container_id" | grep -v '^$' | sort | paste -sd, -)"
-if [[ "$mounts" != "/data,/key" ]]; then
+if [[ "$mounts" != "/data,/delivery,/key" ]]; then
   echo "server received an unexpected mount: ${mounts}" >&2
   exit 1
 fi

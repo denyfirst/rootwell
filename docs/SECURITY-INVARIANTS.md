@@ -8,6 +8,49 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C134 — What a person asks of renewals needs them, and what they are shown holds no key (ADR 0135, ADR 0136)
+
+**Who may ask.** What changes anything needs a code of the last ten minutes: agreeing to the terms, a DNS
+key given or removed, a renewal turned on, off or tried now, a certificate from names alone, "I have
+installed it", a place on this server, and going on after a restore. So does what makes Rootwell silent.
+Looking where the DNS of a name is, and reading the terms, needs somebody signed in, and changes nothing.
+Every request comes from Rootwell's own pages, holds no field it does not know, and is bounded. Somebody who
+signed out while an answer was on its way gets none, and a question that waited for its turn is not asked.
+
+**What leaves Rootwell for it.** One question at a time, with an end, however many pages are open. The page
+looks again by itself while something runs, and that keeps nobody signed in.
+
+**What is shown.** No key and no secret, and no word of an authority's or a DNS service's answer: each
+reason is one of Rootwell's own sentences. The agreement is a link only when it is at letsencrypt.org, over
+HTTPS. A key a person types is out of the page once it is saved, or once they close the form.
+
+**The lines a person pastes** at Amazon, Azure, BIND or Knot hold names and IDs that were checked letter by
+letter, and nothing else of theirs. They make a key that writes `TXT` records at the names of the proofs and
+nothing more, and take nothing from a user or a key that is there. Where something is not as they expect,
+they stop and change nothing more.
+
+**On the server.** `install.sh` takes `rootwell-deliver` out of the image it checked, with no network and
+no program of the image run, and puts it in place before Rootwell starts, in the same run and of the same
+release. Its folder is root's, and only Rootwell's group may enter it. `rootwell-deliver add` refuses a
+folder others may enter, as Docker makes one where `install.sh` did not. Compose has to give the service that
+folder and the maintenance commands none, and the release's own file gives it read-only.
+
+**After a restore** nothing goes out and nothing is put anywhere until a person says so, and `restore` says it.
+
+Guarded by `TestLinuxEveryChangeOfRenewalsNeedsAFreshCode`, `TestLinuxRenewalsAreShownWithoutASecret`,
+`TestLinuxOneQuestionIsOutAtATime`, `TestLinuxALookAgainKeepsNobodySignedIn`,
+`TestLinuxTheWaysOfTheProofsAreShown`, `TestLinuxThePlacesOnThisServerAreShown`,
+`TestARenewalSaysWhoHasToAct`, `TestNobodyIsAskedToInstallWhatIsOnItsWay`,
+`TestNothingWaitsThatIsSeenInPlace`, `TestBothEnginesEndBeforeTheVaultCloses`,
+`TestAKeyIsReadAsAPersonGivesIt`, `TestAGivenKeyIsKeptAndABadOneIsNot`,
+`TestWhatIsNeededIsGatheredByZone`, `TestTheWayOfEachProofIsShown`, `TestNoWayForNamesThatHaveNone`,
+`TestTheServersOfAServiceTellIt`, `TestARestoreWaitsWhenThereIsSomethingToRenew`,
+`TestLinesForAmazon`, `TestLinesForAzure`, `TestSettingsForAServerOfOnesOwn`, `TestOnlyNamesGetIntoLines`,
+`TestAddNeedsRootwellBeside`, `TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens`,
+`TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse`, `scripts/test-renewals.mjs`,
+`scripts/test-certificates.mjs`, `scripts/test-container-config.mjs`, `scripts/test-install-script.sh`,
+`scripts/test-install-settings.sh` and `scripts/test-install-on-docker.sh`.
+
 ## C133 — Rootwell puts a certificate only where root allowed it, and never without its key (ADR 0136)
 
 What Rootwell's container can say to the server is one sentence: this certificate, with this key, for
@@ -155,7 +198,8 @@ has its place and Rootwell does not use it; one a person added never is.
 not here yet stand in records of their own, which nothing that lists or shows opens. A DNS key that
 was widened after it was given is refused at its next use.
 
-The engine is in no program yet: `TestWorkbenchHasNoNetworkOrProcessImports` holds that.
+The engine runs in `rootwelld` alone, which `TestWorkbenchHasNoNetworkOrProcessImports` holds, and
+what a person may ask of it is C134.
 
 Guarded by `TestACertificateRenewsWithNobodySignedIn`,
 `TestARenewalGoesOnAfterItWasSwitchedOffAnywhere`, `TestARenewalGoesOnAfterAWriteThatFailed`,
@@ -181,8 +225,8 @@ for, to its own hosts alone: through no proxy, after no redirect, and to no addr
 host that an answer names. A name server is asked only at an address of the internet. A DNS
 server that takes updates is the one a person named, at port 53, on the internet or in the
 network Rootwell is in, and never on this machine or where a cloud keeps its secrets. Only a
-test can point a connector elsewhere, and no program holds one yet: their engine (C130) runs
-in none.
+test can point a connector elsewhere. Of the programs only `rootwelld` holds them: no tool, no
+page and not `rootwell-deliver`.
 
 **What may be written.** A deSEC token is refused, before anything is written with it, when it
 can manage tokens, may write by default, may write another type than `TXT` or in every zone,
