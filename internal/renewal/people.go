@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/certstore"
-	"github.com/denyfirst/rootwell/internal/dnsname"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
@@ -115,11 +113,8 @@ func (e *Engine) TurnOn(fingerprint string) (string, error) {
 
 // Get has Rootwell get a new certificate for names, and renew it from then on.
 func (e *Engine) Get(names []string) (string, error) {
-	own := make([]string, len(names))
-	for i, name := range names {
-		own[i] = strings.ToLower(name)
-	}
-	if own = dnsname.Sorted(own); !dnsname.Certificates(own) {
+	own, ok := normal(names)
+	if !ok {
 		return "", ErrNames
 	}
 	return e.add("", own)
@@ -299,13 +294,15 @@ type State struct {
 	Account  Account
 	Places   []Place
 	Renewals []Renewal
-	// Waiting are the certificates that have to be installed.
+	// Waiting are the certificates that have to be installed, as far as Rootwell sees at
+	// this moment: the engine takes one off its list only with its next look.
 	Waiting []Waiting
 }
 
 // State reads what there is to show.
 func (e *Engine) State() (State, error) {
 	var s State
+	var all sight
 	err := e.read(func(t *vault.Tx) (err error) {
 		if s.Held, err = e.held(t); err != nil {
 			return err
@@ -319,18 +316,18 @@ func (e *Engine) State() (State, error) {
 		if s.Renewals, err = renewals(t); err != nil {
 			return err
 		}
-		var all sight
 		if all.waits, err = e.waitList(t); err != nil {
 			return err
 		}
-		if all.certificates, err = e.list(t); err != nil {
-			return err
-		}
-		s.Waiting = all.waiting()
-		return nil
+		all.certificates, err = e.list(t)
+		return err
 	})
 	if err != nil {
 		return State{}, err
 	}
+	for _, w := range e.settled(all, e.now()) {
+		delete(all.waits, w.Certificate)
+	}
+	s.Waiting = all.waiting()
 	return s, nil
 }

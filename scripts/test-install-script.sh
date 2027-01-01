@@ -16,7 +16,9 @@
 # any step is finished by the same line (re-review of 22 December 2026,
 # R2E-1 to R2E-4). So is a first install; one run works at a time, going back
 # reaches one release, and no line to paste removes what is in use (F1 to F6
-# of the same day; ADR 0115).
+# of the same day; ADR 0115). The program for the server's own certificates is
+# always the one of the release that runs, and nobody else on the server gets
+# into its folder (ADR 0136).
 #
 #   sh scripts/test-install-script.sh
 #
@@ -40,6 +42,7 @@ if [ "${1:-}" != --inside ]; then
   # The parts share nothing, so they run at the same time.
   inside cases &
   inside ssh &
+  inside helper &
   inside killed-first &
   inside killed-upgrade &
   inside killed-back &
@@ -47,10 +50,11 @@ if [ "${1:-}" != --inside ]; then
   # A full disk: the backup directory on 64 KiB of memory.
   inside full-disk --tmpfs /srv/rootwell/backup:size=64k &
   # The same for /etc/rootwell: room for the installation, not for an upgrade.
-  inside full-etc --tmpfs /etc/rootwell:size=16k &
+  # And for /usr/local/sbin, where a small program fits.
+  inside full-etc --tmpfs /etc/rootwell:size=16k --tmpfs /usr/local/sbin:size=16k &
   wait
   failed=''
-  for part in cases ssh killed-first killed-upgrade killed-back locked full-disk full-etc; do
+  for part in cases ssh helper killed-first killed-upgrade killed-back locked full-disk full-etc; do
     echo "--- ${part}"
     cat "${out}/${part}"
     test -e "${out}/${part}.passed" || failed="${failed} ${part}"
@@ -66,7 +70,7 @@ if [ "${ROOTWELL_INSTALL_DRILL:-}" != 1 ] || ! test -f /.dockerenv || [ "$(id -u
 fi
 part=${2:-} full_disk=''
 case "${part}" in
-  cases | ssh | killed-first | killed-upgrade | killed-back | locked) ;;
+  cases | ssh | helper | killed-first | killed-upgrade | killed-back | locked) ;;
   full-disk) full_disk=backup ;;
   full-etc) full_disk=etc ;;
   *) echo "no such part: ${part}" >&2; exit 2 ;;
@@ -98,7 +102,8 @@ digest4=sha256:4444444444444444444444444444444444444444444444444444444444444444
 # older release on a vault a newer one opened is seen. It keeps images in the
 # containerd store unless /stub/older-store is there, and is not installed
 # while /stub/no-docker is. Its image prune removes every image, the one in
-# use too, as Docker 25 and 26 do with that store.
+# use too, as Docker 25 and 26 do with that store. A container made and never
+# started is in /stub/taking, and what is copied out of one says its release.
 cat >/usr/bin/docker <<'EOF'
 #!/bin/sh
 # Its own commands, never the wrappers the killed part puts in front of them.
@@ -144,7 +149,31 @@ case "$1" in
       rm) sed -i "/@$3\$/d" "${S}/images"; exit 0 ;;
       prune) : >"${S}/images"; exit 0 ;;
     esac ;;
+  create)
+    [ "$2 $3 $4 $5" = '--label dev.denyfirst.rootwell=install --network none' ] || exit 2
+    grep -qxF "$6" "${S}/images" 2>/dev/null || exit 1
+    echo "$6" >"${S}/taking"
+    echo aaaaaaaaaaaa
+    exit 0 ;;
+  cp)
+    test ! -e "${S}/fail-cp" || exit 1
+    [ "$2" = aaaaaaaaaaaa:/rootwell-deliver ] && test -f "${S}/taking" || exit 1
+    # As a Docker that copied a link, or nothing, would.
+    if test -e "${S}/link-cp"; then ln -s /etc/passwd "$3"; exit 0; fi
+    test ! -e "${S}/no-cp" || exit 0
+    { echo "rootwell-deliver of $(sed 's/.*@sha256:\(.\).*/\1/' "${S}/taking")"; test ! -e "${S}/big-helper" || head -c 32768 /dev/zero; } >"$3"
+    chmod 0555 "$3"
+    exit 0 ;;
+  rm)
+    if [ "$2 $3" = '-f aaaaaaaaaaaa' ]; then rm -f "${S}/taking"; else echo "$*" >>"${S}/removed"; fi
+    exit 0 ;;
   ps)
+    if [ "$4" = --filter ]; then
+      [ "$5" = label=dev.denyfirst.rootwell=install ] || exit 2
+      if test -e "${S}/taking"; then echo aaaaaaaaaaaa; fi
+      exit 0
+    fi
+    if test -e "${S}/taking"; then echo aaaaaaaaaaaa; fi
     if test -e "${S}/container"; then echo 0123456789ab; fi
     if test -e "${S}/other-container"; then echo ba9876543210; fi
     exit 0 ;;
@@ -152,7 +181,7 @@ case "$1" in
     test ! -e "${S}/fail-inspect" || exit 1
     shift 3
     for id in "$@"; do
-      case "${id}" in 0123456789ab) sed 's/.*@//' "${S}/container" ;; ba9876543210) cat "${S}/other-container" ;; *) exit 1 ;; esac
+      case "${id}" in aaaaaaaaaaaa) sed 's/.*@//' "${S}/taking" ;; 0123456789ab) sed 's/.*@//' "${S}/container" ;; ba9876543210) cat "${S}/other-container" ;; *) exit 1 ;; esac
     done
     exit 0 ;;
   compose) shift ;;
@@ -180,7 +209,8 @@ case "$1" in
     elif [ "${service}" = maintenance ] || ! test -e "${S}/no-data"; then mount "$(setting ROOTWELL_DATA_DIR)" /data; fi
     mount "$(setting ROOTWELL_KEY_DIR)" /key
     if [ "${service}" = maintenance ]; then mount "$(setting ROOTWELL_BACKUP_DIR)" /backup
-    elif test -f "${S}/mounts"; then while read -r target source; do mount "${source}" "${target}"; done <"${S}/mounts"; fi
+    elif grep -q 'target: /delivery$' "${file}"; then mount /srv/rootwell/delivery /delivery; fi
+    if [ "${service}" != maintenance ] && test -f "${S}/mounts"; then while read -r target source; do mount "${source}" "${target}"; done <"${S}/mounts"; fi
     starts=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "${file}")
     if test -f "${S}/image-from"; then starts=$(cat "${S}/image-from"); fi
     printf '      "image": "%s",\n' "${starts}"
@@ -188,6 +218,11 @@ case "$1" in
   up)
     if test -e "${S}/fail-up"; then echo 'the container could not be made' >&2; exit 1; fi
     image=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' docker-compose.yml)
+    # Docker makes a folder that is not there, and everybody can enter it.
+    if grep -q 'target: /delivery$' docker-compose.yml && ! test -d /srv/rootwell/delivery; then
+      mkdir -m 0755 /srv/rootwell/delivery
+      touch "${S}/docker-made-it"
+    fi
     if ! grep -qxF "${image}" "${S}/images" 2>/dev/null; then echo "no such image: ${image}" >&2; exit 18; fi
     if [ "$(cat "${S}/container" 2>/dev/null)" != "${image}" ]; then
       : >"${S}/out"
@@ -345,13 +380,26 @@ EOF
 chmod 0755 /usr/bin/apt-get.stub
 mv /usr/bin/apt-get.stub /usr/bin/apt-get
 
-release() { # release folder $1 whose compose file names digest $2
+release() { # release folder $1 whose compose file names digest $2, and mounts what takes certificates unless $3 is old
   mkdir -p "/work/$1"
   printf 'services:\n  rootwell:\n    image: ghcr.io/denyfirst/rootwell@%s\n' "$2" >"/work/$1/docker-compose.yml"
+  [ "${3:-}" = old ] || printf '    volumes:\n      - type: bind\n        source: /srv/rootwell/delivery\n        target: /delivery\n' >>"/work/$1/docker-compose.yml"
 }
-release v1.0.0 "${digest1}"
+# v1.0.0 is from before Rootwell put certificates in their place, as v0.1.0 is.
+release v1.0.0 "${digest1}" old
 release v1.1.0 "${digest2}"
 release v1.2.0 "${digest3}"
+
+helper=/usr/local/sbin/rootwell-deliver
+# The program of the release whose digest begins with $1 is there, root's, and so
+# is its folder, which nobody but root and Rootwell's group gets into. No container
+# is left of taking it out, and no half of it.
+helps() {
+  test "$(cat "${helper}")" = "rootwell-deliver of $1" && test "$(stat -c '%u:%g %a' "${helper}")" = '0:0 755' &&
+    test "$(stat -c '%u:%g %a' /srv/rootwell/delivery)" = '0:65532 750' && no_helper_left && ! test -e "${S}/docker-made-it"
+}
+no_helper_left() { ! test -e "${helper}.new" && ! test -e "${S}/taking"; }
+no_helper() { ! test -e "${helper}" && ! test -e /srv/rootwell/delivery && no_helper_left; }
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -365,7 +413,7 @@ holds() { grep -qF -- "$2" "$1"; }
 lacks() { ! grep -qF -- "$2" "$1"; }
 
 fresh() { # a server without Rootwell; on a full disk, the backup directory is the mount
-  rm -rf /srv/rootwell/data /srv/rootwell/key /srv/elsewhere /tmp/elsewhere /var/tmp/rootwell-install.* "${S}"
+  rm -rf /srv/rootwell/data /srv/rootwell/key /srv/rootwell/delivery "${helper}" "${helper}.new" /srv/elsewhere /tmp/elsewhere /var/tmp/rootwell-install.* "${S}"
   [ "${full_disk}" = etc ] || rm -rf /etc/rootwell
   [ "${full_disk}" = backup ] || rm -rf /srv/rootwell
   mkdir -p "${S}"
@@ -466,6 +514,60 @@ EOF
   check 'with its setup link' holds /tmp/out 'setup#code=STANDIN-SETUP-CODE'
   [ "${failed}" = 0 ] || exit 1
   echo 'locked: all cases pass'
+  exit 0
+fi
+
+if [ "${part}" = helper ]; then
+  # --- The program for this server's own certificates (ADR 0136) --------------------------------
+  fresh
+  if on_terminal v1.1.0 SAVED; then ok 'a first install brings the program for certificates'; else wrong 'a first install with the program failed'; cat /tmp/out; fi
+  check 'it is of that release, and its folder is closed' helps 2
+  rm -f "${helper}"
+  chmod 0755 /srv/rootwell/delivery
+  echo "ghcr.io/denyfirst/rootwell@${digest2}" >"${S}/taking"
+  : >"${S}/calls"
+  if plain v1.1.0; then ok 'the same line again completes'; else wrong 'the same line again failed'; cat /tmp/out; fi
+  check 'it puts back a program that is gone, closes its folder, and removes what a stopped run left' helps 2
+  check 'and no other container' test ! -e "${S}/removed"
+  if plain v1.2.0; then check 'an upgrade brings its own' helps 3; else wrong 'an upgrade with the program failed'; cat /tmp/out; fi
+  if (cd /work/v1.2.0 && sh "${install_sh}" --back) </dev/null >/tmp/out 2>&1; then check 'going back brings the one from before' helps 2; else wrong 'going back with the program failed'; cat /tmp/out; fi
+  installed v1.0.0 "${digest1}"
+  echo old >"${helper}.new"
+  if plain v1.0.0; then check 'a release from before it has none, and takes no half of one' no_helper; else wrong 'a release from before it failed'; cat /tmp/out; fi
+  check 'and none was looked for' lacks "${S}/calls" 'docker create'
+  rmdir "${helper%/*}" || wrong 'the folder for programs is not empty'
+  if plain v1.1.0; then check 'an upgrade from it brings the first one, and a folder for it' helps 2; else wrong 'an upgrade to the program failed'; cat /tmp/out; fi
+  if back; then check 'going back to it leaves the program there' helps 2; else wrong 'going back from the program failed'; cat /tmp/out; fi
+  # The group Rootwell runs as is the one .env names.
+  installed v1.1.0 "${digest2}"
+  sed -i 's/^ROOTWELL_GID=.*/ROOTWELL_GID=1234/' /etc/rootwell/.env
+  if plain v1.1.0; then check 'another group of Rootwell gets into the folder' test "$(stat -c '%u:%g %a' /srv/rootwell/delivery)" = '0:1234 750'; else wrong 'another group stopped it'; cat /tmp/out; fi
+  # Where its own folder cannot be made, that is said, and the same line goes on.
+  installed v1.0.0 "${digest1}"
+  : >/srv/rootwell/delivery
+  if plain v1.1.0; then wrong 'an upgrade went on without the folder'; else ok 'without the folder an upgrade stops'; fi
+  check 'it says so' holds /tmp/out "${helper} and /srv/rootwell/delivery could not be put in place."
+  rm /srv/rootwell/delivery
+  if plain v1.1.0; then check 'the same line then goes on' helps 2; else wrong 'the same line then failed'; cat /tmp/out; fi
+  # What cannot be taken out of the image, or is no file, changes nothing.
+  for how in fail-cp link-cp no-cp; do
+    installed v1.0.0 "${digest1}"
+    touch "${S}/${how}"
+    before=$(all_files)
+    if plain v1.1.0; then wrong "${how}: the upgrade went on without the program"; else ok "${how}: the upgrade stops"; fi
+    check "${how}: it says so" holds /tmp/out "rootwell-deliver could not be taken out of the image; nothing of Rootwell's was changed"
+    check "${how}: and that is so" test "$(all_files)" = "${before}" -a -e "${S}/running" -a "$(grep -c ' stop ' "${S}/calls")" = 0
+    check "${how}: nothing of it is left" no_helper
+  done
+  # Another folder in its place, by an override say, is refused as any other is.
+  installed v1.1.0 "${digest2}"
+  echo '/delivery /mnt/other' >"${S}/mounts"
+  before=$(all_files)
+  if plain v1.1.0; then wrong 'another folder for certificates was taken'; else ok 'another folder for certificates is refused'; fi
+  check 'it says which service' holds /tmp/out 'Docker Compose gives the service rootwell other directories'
+  check 'and changes nothing' unchanged
+  [ "${failed}" = 0 ] || { cat /tmp/out; exit 1; }
+  echo 'helper: all cases pass'
   exit 0
 fi
 
@@ -782,10 +884,15 @@ EOF
     [ "${at}" -gt 15 ] || { wrong "$1: only ${at} steps were tried"; bad=1; }
     [ "${bad}" = 1 ] || ok "$1: killed before each of its $((at - 1)) steps, the line run then finishes it"
   }
-  none_new() { test -z "$(find /etc/rootwell "${b}" -name '*.new' -o -name '*.part')"; }
-  first_line() { on_terminal v1.0.0 SAVED; }
+  # And the program for this server's certificates is the one of the release that
+  # runs; one from before that has none leaves what is there.
+  none_new() {
+    test -z "$(find /etc/rootwell "${b}" -name '*.new' -o -name '*.part')" && no_helper_left || return 1
+    case "$(cat /etc/rootwell/release)" in v1.1.0) helps 2 ;; v1.2.0) helps 3 ;; esac
+  }
+  first_line() { on_terminal v1.1.0 SAVED; }
   after_first() {
-    test "$(cat /etc/rootwell/release)" = v1.0.0 && running && test -f "${d}/data/rootwell.db" && test -f /etc/rootwell/key/instance.key &&
+    test "$(cat /etc/rootwell/release)" = v1.1.0 && running && none_new && test -f "${d}/data/rootwell.db" && test -f /etc/rootwell/key/instance.key &&
       test "$(grep . /tmp/out | tail -n 1 | tr -d '\r')" = '  https://localhost:4180/setup#code=STANDIN-SETUP-CODE'
   }
   before_upgrade() {
@@ -899,6 +1006,15 @@ if [ "${full_disk}" = etc ]; then
   if plain v1.1.0; then wrong 'an upgrade went on with /etc/rootwell full'; else ok 'a full /etc/rootwell stops the upgrade'; fi
   check 'it says why, and that the old release runs' holds /tmp/out '/etc/rootwell could not be written, so nothing changed and Rootwell v1.0.0 runs again. Make room there'
   check 'and that is so' test "$(all_files)" = "${before}" -a -e "${S}/running"
+  check 'nothing of the program for certificates is left either' no_helper
+  # No room for that program: Rootwell is not even stopped.
+  rm -f /etc/rootwell/*.new
+  touch "${S}/big-helper"
+  : >"${S}/calls"
+  if plain v1.1.0; then wrong 'an upgrade went on with /usr/local/sbin full'; else ok 'a full /usr/local/sbin stops the upgrade'; fi
+  check 'it says so' holds /tmp/out "${helper} could not be written, so nothing of Rootwell's was changed: make room there"
+  check 'and that is so, too' test "$(all_files)" = "${before}" -a -e "${S}/running" -a "$(grep -c ' stop ' "${S}/calls")" = 0
+  check 'and no half of it is left' no_helper
   [ "${failed}" = 0 ] || { cat /tmp/out; exit 1; }
   echo 'full /etc: all cases pass'
   exit 0
@@ -1420,7 +1536,7 @@ for synced in each all; do
   plain v1.1.0 || { wrong 'an upgrade whose steps are written down failed'; cat /tmp/out; }
   in_order "an upgrade puts each file on the disk, then the next (${synced})" "${synced}" "${b}/rootwell-before-v1.1.0.db" \
     /etc/rootwell/docker-compose-v1.0.0.yml /etc/rootwell/last-step /etc/rootwell/docker-compose.yml /etc/rootwell/release \
-    /etc/rootwell/rootwell-ca.pem
+    "${helper}" /etc/rootwell/rootwell-ca.pem
   rm "${S}/order"
   back || { wrong 'a way back whose steps are written down failed'; cat /tmp/out; }
   in_order "and so does going back (${synced})" "${synced}" /etc/rootwell/last-step /etc/rootwell/.env /etc/rootwell/docker-compose.yml /etc/rootwell/release \

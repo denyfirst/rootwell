@@ -51,7 +51,7 @@ func TestTheTypefaceIsPublicAndTheEngineRevalidates(t *testing.T) {
 // allowed to compile, and nothing inline.
 func TestEveryPageIsServedUnderTheStrictContentSecurityPolicy(t *testing.T) {
 	g, ready, _ := readyGate(t)
-	pages := map[string]*http.Cookie{"/login": nil, "/setup": nil, "/certificates": ready, "/website-check": ready, "/watched": ready, "/inspect": ready,
+	pages := map[string]*http.Cookie{"/login": nil, "/setup": nil, "/certificates": ready, "/renewals": ready, "/website-check": ready, "/watched": ready, "/inspect": ready,
 		"/convert": ready, "/request": ready, "/account": ready}
 	for route, cookie := range pages {
 		w := call(g, "GET", route, "", cookie)
@@ -80,7 +80,7 @@ func TestEveryPageIsServedUnderTheStrictContentSecurityPolicy(t *testing.T) {
 // and marks itself, and only itself, as the current one.
 func TestEveryMenuListsTheSamePages(t *testing.T) {
 	g, ready, _ := readyGate(t)
-	pages := []string{"/certificates", "/website-check", "/watched", "/inspect", "/convert", "/request", "/alerts", "/account", "/installation"}
+	pages := []string{"/certificates", "/renewals", "/website-check", "/watched", "/inspect", "/convert", "/request", "/alerts", "/account", "/installation"}
 	for _, route := range pages {
 		w := call(g, "GET", route, "", ready)
 		body := w.Body.String()

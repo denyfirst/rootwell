@@ -86,8 +86,9 @@ The pages in the menu:
 | Account | Password, phone codes, recovery codes |
 | Installation | How browsers reach Rootwell; a backup |
 
-**Renewals** comes back to the menu when renewal through ACME works (Phase
-3c, after the first release).
+| Renewals | Certificates Rootwell gets and renews by itself: how each is doing, what it needs, where it goes |
+
+**Renewals** came back to the menu on 1 January 2027 (Phase 3c).
 Users and Activity come later.
 
 **Removed** on 22 November 2026, as noise for a person:
@@ -119,8 +120,8 @@ it were deleted from the code too, ahead of Phase 3c (section 7).
    it every six hours, and writes when it serves another certificate or has a
    problem. Done on 27 November 2026 (ADR 0093).
 3. **Real renewal** with Let's Encrypt, nobody signed in, with a DNS token that
-   opens one small zone and nothing else (Phase 3c, after the first release;
-   ADR 0135).
+   opens one small zone and nothing else (Phase 3c, ADR 0135). On the pages since
+   1 January 2027; out with `v0.2.0`.
 4. **Finishing a request:** the key of a CSR stays in Rootwell, sealed. When
    the CA sends the certificate, Rootwell pairs them and keeps both, and a
    renewal takes the old certificate's place. Done on 27 November 2026
@@ -129,7 +130,8 @@ it were deleted from the code too, ahead of Phase 3c (section 7).
    chain and key) and one for Windows and IIS (PFX), so nobody has to know
    format names. Done on 27 November 2026; the key stays locked with the
    download password, and the ZIP says how each server reads it.
-6. **Delivery** to the server (Phase 3d, after the first release). Later,
+6. **Delivery** to the server Rootwell runs on (Phase 3d, ADR 0136), with the same
+   release. Later,
    through Keybash, which already reaches the servers.
 
 ## 4. Architecture
@@ -411,7 +413,9 @@ The first release, `v0.1.0`, was published on 29 December 2026.
 
 **Next:** renewals and delivery (Phases 3c and 3d), as ADR 0135 plans them.
 They come out together as `v0.2.0`, when all of it is ready; `v0.1.0` stays the
-version people install until then.
+version people install until then. Since 1 January 2027 all of it is on the pages and
+in the install. What is left is a real domain at the real Let's Encrypt, the guide for a
+stolen server or backup, a dry run and the release.
 
 **Later:**
 - roles and invites;

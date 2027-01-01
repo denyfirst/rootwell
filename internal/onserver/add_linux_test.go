@@ -285,6 +285,8 @@ func TestAddNeedsRootwellBeside(t *testing.T) {
 	for name, change := range map[string]func(s *Server) error{
 		"no folder":             func(s *Server) error { return os.Remove(s.at(Folder)) },
 		"a folder of anybody":   func(s *Server) error { return os.Chmod(s.at(Folder), 0o777) },
+		"a folder of Docker's":  func(s *Server) error { return os.Chmod(s.at(Folder), 0o755) },
+		"one others may enter":  func(s *Server) error { return os.Chmod(s.at(Folder), 0o751) },
 		"the program elsewhere": func(s *Server) error { return os.Remove(s.at(Program)) },
 		"a program of anybody":  func(s *Server) error { return os.Chmod(s.at(Program), 0o777) },
 	} {
@@ -381,7 +383,7 @@ func TestWhatSystemdIsTold(t *testing.T) {
 		}
 	}
 	says(t, files["rootwell-deliver@.service"], "\nIPAddressDeny=any\n")
-	says(t, files["rootwell-deliver.socket"], "\nListenStream=/srv/rootwell/delivery/socket\nSocketMode=0666\n", "\nRemoveOnStop=yes\n")
+	says(t, files["rootwell-deliver.socket"], "\nListenStream=/srv/rootwell/delivery/socket\nSocketMode=0666\nDirectoryMode=0700\n", "\nRemoveOnStop=yes\n")
 }
 
 func TestItLooksOnEveryAddressOfTheServer(t *testing.T) {

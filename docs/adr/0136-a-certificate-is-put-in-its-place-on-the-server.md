@@ -192,8 +192,39 @@ rights, no network.
 It was not tried with other versions of systemd, with other systems than Debian, where SELinux may have
 its own rules, or with a program that reads its files over a network.
 
+## How it gets onto the server
+
+`install.sh` brings it since the sixth part, and a person does nothing for it.
+
+**It comes out of the image,** and is no further file to download and check. The image is named by its digest in
+the compose file, which the signed list covers, so the program is the one of that release. `install.sh`
+makes a container of it that never runs and has no network, copies the one file out, and removes the
+container. What comes out has to be a file and no link. The release offers the program by itself too, for
+those who look at what they run as root.
+
+**It is swapped together with the compose file,** in an upgrade and on the way back, and before Rootwell
+starts, for the two speak one version. It is written beside the one before first. When it cannot be taken
+out or there is no room for it, nothing of Rootwell's is changed and the release that runs goes on.
+Going back to `v0.1.0`, which knows nothing of it, leaves it there unused.
+
+**Its folder is made before Rootwell starts.** Docker makes a folder that is missing by itself, and then
+everybody on the server may enter it. Whoever can enter it could hand over a certificate in
+Rootwell's name. `install.sh` makes it root's, with Rootwell's group and nobody else in it, and sets
+that right at each run. Where somebody runs the image without `install.sh`, `rootwell-deliver add`
+refuses a folder that others may enter, and says what to do.
+
+**Nothing listens until a person adds a place.** The units for systemd are made with the first place and
+go with the last.
+
+**Another folder is refused.** The program knows one, so an override that mounts something else there
+would look as if it worked. `install.sh` holds Compose to that one for the service and to none for the
+maintenance commands. The release's own compose file gives it read-only.
+
+**Removing Rootwell** begins with `rootwell-deliver remove` for each place, which the lines in
+`docs/install.md` do. The websites keep their files.
+
 ## The work
 
-This part brings the program, the way the two speak, and the side in Rootwell that decides when.
-`install.sh`, the image and the pages follow with the sixth part, so that nothing of it can be
-reached before, and `v0.1.0` can still be mended from `main`.
+The fifth part of ADR 0135 brought the program, the way the two speak, and the side in Rootwell that
+decides when. `install.sh`, the image and the pages followed with the sixth, so that nothing of it could
+be reached before.

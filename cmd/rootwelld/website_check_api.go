@@ -344,7 +344,7 @@ func (g *gate) checkWatched(ctx context.Context) error {
 			return trouble
 		}
 		if g.notify != nil {
-			subject, text := watchMessage(*change, g.alertSite)
+			subject, text := watchMessage(*change, g.keeps(change.Site.Leaf), g.alertSite)
 			told, err := g.notify(ctx, subject, text)
 			if trouble == nil {
 				trouble = err

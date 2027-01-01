@@ -19,7 +19,9 @@ for os in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64.exe; d
 		printf '%s %s\n' "${tool}" "${os}" >"${good}/${tool}_${tag}_${os}"
 	done
 done
-for arch in amd64 arm64; do printf 'rootwelld %s\n' "${arch}" >"${good}/rootwelld_${tag}_linux_${arch}"; done
+for service in rootwelld rootwell-deliver; do
+	for arch in amd64 arm64; do printf '%s %s\n' "${service}" "${arch}" >"${good}/${service}_${tag}_linux_${arch}"; done
+done
 printf 'image\n' >"${good}/rootwell-image_${tag}.tar"
 printf 'services: {}\n' >"${good}/docker-compose.yml"
 printf '#!/bin/sh\n' >"${good}/install.sh"
@@ -112,7 +114,8 @@ release
 } >"${tmp}/edited" && mv "${tmp}/edited" "${tmp}/case/SHA256SUMS"
 refused 'a name listed twice' 'more than once'
 for required in install.sh docker-compose.yml BUILD "rootwell-image_${tag}.tar" \
-	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64"; do
+	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64" \
+	"rootwell-deliver_${tag}_linux_amd64" "rootwell-deliver_${tag}_linux_arm64"; do
 	release
 	grep -vF "  ${required}" "${tmp}/case/SHA256SUMS" >"${tmp}/edited" && mv "${tmp}/edited" "${tmp}/case/SHA256SUMS"
 	rm "${tmp}/case/${required}"

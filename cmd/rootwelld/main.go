@@ -513,6 +513,9 @@ func serve(dir, keyFile, assetsDir string, listen []string) error {
 			time.Sleep(time.Hour)
 		}
 	}()
+	// They end before the vault closes: a step that is cut off goes on with the next
+	// start (ADR 0135).
+	defer gate.work(os.Stderr)()
 	return serveUntil(server, listeners, stop, os.Stdout)
 }
 

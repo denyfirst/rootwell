@@ -80,6 +80,7 @@ type authority interface {
 // resolver is the DNS as it is asked.
 type resolver interface {
 	Follow(ctx context.Context, name string) (string, error)
+	Zone(ctx context.Context, name string) (string, []string, error)
 	Servers(ctx context.Context, zone string) ([][]netip.AddrPort, error)
 	Look(ctx context.Context, servers [][]netip.AddrPort, record, value string) (dnslook.Shown, error)
 }

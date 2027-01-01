@@ -58,6 +58,7 @@ Description=Rootwell hands over certificates here
 [Socket]
 ListenStream=` + Folder + `/socket
 SocketMode=0666
+DirectoryMode=0700
 Accept=yes
 MaxConnections=4
 RemoveOnStop=yes

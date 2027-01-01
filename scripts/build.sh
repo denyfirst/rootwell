@@ -53,10 +53,12 @@ trap 'rm -rf -- "$work"' EXIT
 # reproduction of it, which is the point of the file.
 #
 # The offline tools run wherever somebody holds a certificate. rootwelld keeps
-# keys only on Linux, so it is built for the processors a server has.
+# keys only on Linux, so it is built for the processors a server has, and so is
+# rootwell-deliver, which runs beside it on the server itself (ADR 0136).
 targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64"
 commands="rootwell rootwell-probe"
 servers="linux/amd64 linux/arm64"
+services="rootwelld rootwell-deliver"
 
 # -trimpath removes the local module path, CGO_ENABLED=0 removes the host C
 # toolchain, -buildvcs=false keeps the embedded VCS stamp from varying with
@@ -93,10 +95,12 @@ for target in $servers; do
     os="${target%/*}"
     arch="${target#*/}"
 
-    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-        go build -trimpath -buildvcs=false \
-            -ldflags "-s -w ${stamp}" \
-            -o "${out}/rootwelld_${tag}_${os}_${arch}" "./cmd/rootwelld"
+    for service in $services; do
+        CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+            go build -trimpath -buildvcs=false \
+                -ldflags "-s -w ${stamp}" \
+                -o "${out}/${service}_${tag}_${os}_${arch}" "./cmd/${service}"
+    done
 done
 
 # The pages rootwelld serves: the workbench as it is committed, the browser
@@ -119,7 +123,7 @@ CGO_ENABLED=0 GOOS=js GOARCH=wasm \
         -o "${work}/assets/rootwell.wasm" "./cmd/rootwell-browser"
 cp -- "$(go env GOROOT)/lib/wasm/wasm_exec.js" "${work}/assets/wasm_exec.js"
 
-# The container image, out of the Linux rootwelld above, the pages and the
+# The container image, out of the two Linux programs above, the pages and the
 # public roots, and the compose file that starts it by its digest.
 #
 # Built by internal/ociimage rather than by Docker, because a Docker build

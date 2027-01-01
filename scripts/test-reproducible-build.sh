@@ -93,10 +93,11 @@ compare_outputs() {
 compare_outputs
 
 # Every artifact a release carries is there: the two offline tools for five
-# platforms, rootwelld for two, the image, its compose file and install.sh.
+# platforms, rootwelld and rootwell-deliver for two, the image, its compose file
+# and install.sh.
 count="$(cd "$proof_root/first/output" && ls -A | wc -l)"
-if [[ "$count" != 15 ]]; then
-  echo "The build made ${count} artifacts, not the release's 15" >&2
+if [[ "$count" != 17 ]]; then
+  echo "The build made ${count} artifacts, not the release's 17" >&2
   exit 1
 fi
 

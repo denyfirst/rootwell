@@ -92,6 +92,7 @@ var reaching = map[string][]string{
 	"cmd/rootwelld/certificate_api.go":   {"net/http"},
 	"cmd/rootwelld/request_api.go":       {"net/http"},
 	"cmd/rootwelld/alerts_api.go":        {"net/http"},
+	"cmd/rootwelld/renewals_api.go":      {"net/http"},
 	"cmd/rootwelld/watch_api.go":         {"net/http"},
 	"cmd/rootwelld/website_check_api.go": {"net/http"},
 
@@ -147,8 +148,7 @@ func reaches(path string) bool {
 		path == "golang.org/x/net" || strings.HasPrefix(path, "golang.org/x/net/")
 }
 
-// onlyFrom are packages that only the files named may import. One with no file is
-// for nobody yet.
+// onlyFrom are packages that only the files named may import.
 var onlyFrom = map[string][]string{
 	module + "internal/ociimage":         {"internal/ociimage/rootwell-image/main.go"},
 	module + "internal/websiteprobe":     {"cmd/rootwelld/website_check_api.go"},
@@ -158,24 +158,25 @@ var onlyFrom = map[string][]string{
 	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go"},
 	"golang.org/x/net/dns/dnsmessage": {"internal/dnslook/dnslook.go"},
 	// The engine of the renewals alone uses these.
-	module + "internal/letsencrypt": {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
-	module + "internal/desec":       {"internal/renewal/places.go", "internal/renewal/reasons.go"},
-	module + "internal/route53":     {"internal/renewal/places.go"},
-	module + "internal/azuredns":    {"internal/renewal/places.go"},
-	module + "internal/dnsupdate":   {"internal/renewal/places.go"},
+	module + "internal/letsencrypt": {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/given.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
+	module + "internal/desec":       {"internal/renewal/given.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
+	module + "internal/route53":     {"internal/renewal/given.go", "internal/renewal/places.go"},
+	module + "internal/azuredns":    {"internal/renewal/given.go", "internal/renewal/places.go"},
+	module + "internal/dnsupdate":   {"internal/renewal/given.go", "internal/renewal/places.go"},
 	module + "internal/dnsplace": {"internal/desec/desec.go", "internal/route53/route53.go", "internal/azuredns/azuredns.go",
-		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
-	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
+		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/given.go", "internal/renewal/paths.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
+	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/paths.go", "internal/renewal/reasons.go"},
 	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go", "internal/renewal/engine.go"},
 	// What Rootwell says to the program beside it, and what each side makes of it.
 	module + "internal/handover": {"internal/delivery/delivery.go", "internal/delivery/reasons.go", "internal/delivery/run.go",
 		"internal/onserver/add_linux.go", "internal/onserver/place.go", "internal/onserver/serve_linux.go", "internal/onserver/server_linux.go"},
-	module + "internal/delivery": {"internal/renewal/engine.go", "internal/renewal/installed.go"},
+	module + "internal/delivery": {"internal/renewal/engine.go", "internal/renewal/installed.go", "cmd/rootwelld/gate.go", "cmd/rootwelld/renewals_api.go"},
 	// What it does as root is in no other program.
 	module + "internal/onserver": {"cmd/rootwell-deliver/main_linux.go"},
-	// The service will be the one that runs it. Until its pages are here, no program
-	// reaches Let's Encrypt or anybody's DNS.
-	module + "internal/renewal": nil,
+	// The service alone runs it. A restore is where its hold begins.
+	module + "internal/renewal": {"cmd/rootwelld/gate.go", "cmd/rootwelld/renewals_api.go", "cmd/rootwelld/keys_linux.go"},
+	// The lines a person runs at Amazon or Azure are made there, and nowhere else.
+	module + "internal/narrowkey": {"internal/renewal/given.go"},
 }
 
 func TestWorkbenchHasNoNetworkOrProcessImports(t *testing.T) {

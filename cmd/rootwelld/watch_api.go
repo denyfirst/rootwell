@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/watchstore"
 )
 
@@ -107,19 +109,31 @@ func dayOf(value string) string {
 	return t.UTC().Format("2 Jan 2006")
 }
 
+// keeps says whether the certificate is one that is kept here and that no newer one has
+// replaced.
+func (g *gate) keeps(fingerprint string) bool {
+	records, _, err := g.certificates.List()
+	return err == nil && slices.ContainsFunc(records, func(r publicinventory.Record) bool { return r.Fingerprint == fingerprint && r.ReplacedBy == "" })
+}
+
 // watchMessage says what changed on a watched website, every problem not told
 // yet, and a link to check it again. It holds only the target the person
 // entered, dates, and sentences of Rootwell's own: nothing the server wrote
-// (ADR 0100).
-func watchMessage(c watchstore.Change, link func(string) string) (string, string) {
+// (ADR 0100). ours says that the certificate it serves now is one that is kept here: a
+// renewed one that arrived is no reason to worry.
+func watchMessage(c watchstore.Change, ours bool, link func(string) string) (string, string) {
 	site := c.Site
 	problems := strings.Join(c.Problems, " ")
 	var subject string
 	var b strings.Builder
 	switch {
 	case c.NewCertificate:
-		subject = "Rootwell: " + site.Target + " now serves another certificate"
-		b.WriteString(site.Target + " now serves another certificate")
+		serves := "another certificate"
+		if ours {
+			serves = "the certificate you keep in Rootwell"
+		}
+		subject = "Rootwell: " + site.Target + " now serves " + serves
+		b.WriteString(site.Target + " now serves " + serves)
 		if end := dayOf(site.NotAfter); end != "" {
 			b.WriteString(", until " + end)
 		}

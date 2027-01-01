@@ -21,6 +21,14 @@ services:
         source: ${ROOTWELL_KEY_DIR:?set a separate absolute private key path}
         target: /key
         read_only: true
+      # Where a program of this server takes new certificates, once root set it up
+      # with rootwell-deliver add; until then it is empty (ADR 0136).
+      - type: bind
+        source: /srv/rootwell/delivery
+        target: /delivery
+        read_only: true
+        bind:
+          create_host_path: true
     # Docker keeps the server's output in three files of at most 10 MB, the
     # older two compressed, and drops the oldest: anybody who reaches the port
     # can make the server write a line (ADR 0099).

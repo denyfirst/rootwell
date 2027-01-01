@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/alerts"
-	"github.com/denyfirst/rootwell/internal/renewal"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
@@ -38,12 +37,11 @@ func (l *ownLab) renewed(t *testing.T, next ownIssued, older string) {
 	l.generation++
 }
 
-// The engine of the renewals is not started by any program yet. This holds it to the
-// real pages: Rootwell shows its own renewed certificate by itself, and nobody is asked
-// to install that one.
+// Rootwell shows its own renewed certificate by itself, and nobody is asked to install
+// that one.
 func TestLinuxRootwellsOwnCertificateRenewsWithNobody(t *testing.T) {
 	l := newOwnLab(t)
-	e := renewal.New(l.v, l.g.certificates, l.g.showsOwn, func() { l.g.renewOwn(io.Discard) })
+	e := l.g.renewals
 	first := l.issueEC(t, 30, ownName)
 	l.save(t, first, first.key, "")
 	l.mustChoose(t, ownName, first.fingerprint)
@@ -64,11 +62,18 @@ func TestLinuxRootwellsOwnCertificateRenewsWithNobody(t *testing.T) {
 		}
 		return out
 	}
-	// Without a renewal alerts hear of just what they hear of today.
+	// Without a renewal alerts hear of every certificate nothing replaced, and of the one
+	// Rootwell shows.
 	by := func(a, b alerts.Certificate) int { return cmp.Compare(a.Fingerprint, b.Fingerprint) }
-	today, err := l.g.alertCertificates()
+	records, _, err := l.g.certificates.List()
 	if err != nil {
 		t.Fatal(err)
+	}
+	var today []alerts.Certificate
+	for _, r := range records {
+		if c, ok := alerts.About(r); ok && (r.ReplacedBy == "" || l.g.showsOwn(r.Fingerprint)) {
+			today = append(today, c)
+		}
 	}
 	theirs, err := e.Alerts()
 	if err != nil {

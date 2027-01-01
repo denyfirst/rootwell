@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -46,6 +47,27 @@ func (r Reason) again(tries int) time.Duration {
 		return 5 * time.Minute
 	}
 	return min(time.Hour<<min(tries-2, 5), day)
+}
+
+// Say tells a person why what they asked for was not done.
+func Say(err error) string {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return "It is not there any more."
+	case errors.Is(err, ErrReplaced):
+		return "A newer certificate has taken this one's place. Choose that one."
+	case errors.Is(err, ErrNoKey):
+		return "Rootwell does not have the key of this certificate. Add it first: a website needs both."
+	case errors.Is(err, ErrNames):
+		return "The certificate is not for every name this place needs."
+	case errors.Is(err, ErrTaken):
+		return "Another certificate goes there already. Stop that one first."
+	case errors.Is(err, ErrNobody):
+		return "The server is not set up for this yet. Run there: sudo rootwell-deliver add"
+	case errors.Is(err, handover.ErrMalformed):
+		return "Rootwell and rootwell-deliver on the server are not of the same version. Finish the upgrade there."
+	}
+	return "rootwell-deliver on the server did not answer. Look there with: sudo rootwell-deliver list"
 }
 
 // Text says in plain words what is wrong with d and what to do, or "" when nothing is.

@@ -206,6 +206,48 @@ func TestTheWayOfARecordIsFollowed(t *testing.T) {
 	}
 }
 
+func TestTheZoneOfARecordIsFound(t *testing.T) {
+	many := make([]string, maxServers+3)
+	for i := range many {
+		many[i] = fmt.Sprintf("ns%02d.many.example.", i)
+	}
+	records := map[string][]string{
+		"example.com. NS":      {"NS2.Host.Example.", "ns1.host.example."},
+		"in.example.com. NS":   {"ns.other.example."},
+		"com. NS":              {"a.gtld.example."},
+		"strange.example. NS":  {"a/b.example."},
+		"many.example.net. NS": many,
+	}
+	server := serveDNS(t, records)
+	k := NewAt(server.at)
+	for name, want := range map[string]struct {
+		zone    string
+		servers []string
+		err     error
+	}{
+		"_acme-challenge.shop.example.com": {"example.com", []string{"ns1.host.example", "ns2.host.example"}, nil},
+		"a.in.example.com":                 {"in.example.com", []string{"ns.other.example"}, nil},
+		"example.com":                      {"example.com", []string{"ns1.host.example", "ns2.host.example"}, nil},
+		"_acme-challenge.nobody.com":       {"", nil, ErrNoZone},
+		"x.strange.example":                {"", nil, ErrNoZone},
+		"*.example.com":                    {"", nil, ErrInput},
+		"com":                              {"", nil, ErrInput},
+	} {
+		zone, servers, err := k.Zone(context.Background(), name)
+		if zone != want.zone || !slices.Equal(servers, want.servers) || !errors.Is(err, want.err) || (err == nil) != (want.err == nil) {
+			t.Errorf("Zone(%q) = %q %q, %v", name, zone, servers, err)
+		}
+	}
+	if zone, servers, err := k.Zone(context.Background(), "a.many.example.net"); zone != "many.example.net" || len(servers) != maxServers || err != nil {
+		t.Errorf("a zone with many servers: %q, %d of them, %v", zone, len(servers), err)
+	}
+	// Silence is not a zone that is not there.
+	server.but(func(s *zoneServer) { s.code = dnsmessage.RCodeServerFailure })
+	if _, _, err := k.Zone(context.Background(), "shop.example.com"); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("a resolver that failed: %v", err)
+	}
+}
+
 func TestAResolverThatCannotTellIsNotTheLastWord(t *testing.T) {
 	broken := serveDNS(t, nil).but(func(s *zoneServer) { s.code = dnsmessage.RCodeServerFailure })
 	silent := serveDNS(t, nil).but(func(s *zoneServer) { s.silent = true })

@@ -23,6 +23,8 @@
 #     user the container runs as;
 #   - makes the vault, showing its recovery code once (you type SAVED);
 #   - starts Rootwell;
+#   - puts rootwell-deliver, which can keep the certificates of this server's
+#     programs up to date, in /usr/local/sbin; it does nothing until you say so;
 #   - where this server's SSH does not let you through to it, asks whether to
 #     allow your account that one port, and changes nothing without a yes;
 #   - prints how to open it: the SSH line with this server's address and port,
@@ -103,6 +105,8 @@ etc=/etc/rootwell
 srv=/srv/rootwell
 uid=65532
 repository=ghcr.io/denyfirst/rootwell
+helper=/usr/local/sbin/rootwell-deliver
+taking=dev.denyfirst.rootwell=install
 label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
 
 # Docker Compose in the installation's directory, so that it reads .env and
@@ -246,7 +250,44 @@ settle() { sync "$1" 2>/dev/null || sync; }
 # The new files a stopped run left beside those they were to replace.
 drop_new() {
   rm -f -- "${etc}/.env.new" "${etc}/release.new" "${etc}/last-step.new" "${etc}/rootwell-ca.pem.new" \
-    "${etc}/docker-compose.yml.new" "${etc}"/docker-compose-v*.yml.new
+    "${etc}/docker-compose.yml.new" "${etc}"/docker-compose-v*.yml.new "${helper}.new"
+}
+# The program that puts certificates in their place on this server (ADR 0136). It
+# comes out of the image, whose digest the signature covers, so it is always of
+# the release that runs. A release from before it mounts no /delivery, and has
+# none: one that is there already stays, and nothing asks it for anything. The
+# container it is taken out of never starts.
+hands_over() { grep -Eq '^[[:space:]]*target: /delivery$' "$1"; }
+no_taking() { # one that a stopped run left
+  for left in $(docker ps -a -q --filter "label=${taking}" 2>/dev/null); do docker rm -f "${left}" >/dev/null 2>&1 || true; done
+}
+take_helper() {
+  hands_over "${release_compose}" || return 0
+  taken=no
+  if from_image=$(docker create --label "${taking}" --network none "${ref}") &&
+    docker cp "${from_image}:/rootwell-deliver" "${work}/rootwell-deliver" >/dev/null &&
+    test -f "${work}/rootwell-deliver" && ! test -L "${work}/rootwell-deliver"; then taken=yes; fi
+  no_taking
+  [ "${taken}" = yes ] || stopped "${helper##*/} could not be taken out of the image; nothing of Rootwell's was changed"
+}
+# It is written beside the one before, as the installation's files are.
+helper_beside() {
+  rm -f -- "${helper}.new"
+  hands_over "${release_compose}" || return 0
+  { { test -d "${helper%/*}" || install -d -m 0755 "${helper%/*}"; } &&
+    install -m 0755 "${work}/rootwell-deliver" "${helper}.new" && sync "${helper}.new"; } && return
+  rm -f -- "${helper}.new"
+  stopped "${helper} could not be written, so nothing of Rootwell's was changed: make room there, then run this again"
+}
+# Its folder is there before Rootwell starts, for Docker would make one that is open
+# to everybody on this server: it is root's, and Rootwell's group may enter it.
+helper_swap() {
+  test -f "${helper}.new" || return 0
+  its=$(setting ROOTWELL_GID)
+  case "${its}" in '' | *[!0-9]*) its=${uid} ;; esac
+  { install -d -o root -g "${its}" -m 0750 "${srv}/delivery" &&
+    mv -- "${helper}.new" "${helper}" && settle "${helper%/*}"; } \
+    || stopped "${helper} and ${srv}/delivery could not be put in place. See why above, then run the same line again"
 }
 
 # --- Checks -----------------------------------------------------------------
@@ -488,8 +529,14 @@ check_services() {
   for service in rootwell maintenance; do
     config=$(compose --profile maintenance config --format json "${service}" 2>/dev/null) \
       || refuse "Docker Compose cannot read the files in ${etc}; see: cd ${etc} && sudo docker compose config"
-    wanted=$(printf '/data %s\n/key %s\nimage %s' "${data}" "${keydir}" "${here}")
-    [ "${service}" = rootwell ] || wanted=$(printf '/backup %s\n%s' "${backup}" "${wanted}")
+    wanted=$(printf '/key %s\nimage %s' "${keydir}" "${here}")
+    if [ "${service}" = maintenance ]; then
+      wanted=$(printf '/backup %s\n/data %s\n%s' "${backup}" "${data}" "${wanted}")
+    elif hands_over "${etc}/docker-compose.yml"; then
+      wanted=$(printf '/data %s\n/delivery %s\n%s' "${data}" "${srv}/delivery" "${wanted}")
+    else
+      wanted=$(printf '/data %s\n%s' "${data}" "${wanted}")
+    fi
     [ "$(mounted "${config}")" = "${wanted}" ] \
       || refuse "Docker Compose gives the service ${service} other directories than ${etc}/.env names, or another image than the release's: name each directory there, and mount nothing more and change no image in an override. See: cd ${etc} && sudo docker compose --profile maintenance config ${service}"
   done
@@ -1049,6 +1096,7 @@ fi
 # load leaves the server as it was. The one of a release that runs may be gone
 # too, as after a docker image prune -a.
 fetch_image
+take_helper
 
 # The release this server runs, started again: with what .env and an
 # override say now, and checked by its own lines. An upgrade stopped once its
@@ -1070,6 +1118,8 @@ if [ "${same}" = yes ] && [ "${back}" != yes ]; then
     say "This server runs ${version} already; starting it again"
   fi
   which_vault
+  helper_beside
+  helper_swap
   compose stop rootwell >/dev/null 2>&1 || true
   keep_authority
   { start && started; } || stopped "Rootwell ${version} did not start; ${hint}"
@@ -1111,6 +1161,7 @@ stop_it() {
 }
 
 if [ "${back}" = yes ]; then
+  helper_beside
   stop_it
   say "Restoring ${copy}, the vault from before the upgrade to ${upper}, into ${fresh}"
   # By the release that made that vault, with its own compose file and the
@@ -1138,6 +1189,7 @@ if [ "${back}" = yes ]; then
   # release may open the restored vault, and this line restores another one.
   # The older release never opens a vault a newer one has opened.
   swap last-step .env docker-compose.yml release
+  helper_swap
   way=went-back
   keep_authority
   say "Starting Rootwell ${version}"
@@ -1152,6 +1204,7 @@ if [ "${upgrade}" = yes ]; then
   [ "${version}" != "${current}" ] || stopped "${from} here is another build of ${version} than the one this server runs; nothing of Rootwell's was changed. Download the release again"
   copy="${backup}/rootwell-before-${version}.db"
   which_vault
+  helper_beside
   stop_it
   say "Copying the vault to ${copy}"
   # Held while it is copied: a maintenance command in another terminal, or a
@@ -1175,6 +1228,7 @@ if [ "${upgrade}" = yes ]; then
   # All that going back needs is in place before the new compose file is.
   { mv -- "${copy}.part" "${copy}" && settle "${backup}"; } || again "${copy} could not be put in place" "See why above"
   swap "docker-compose-${current}.yml" last-step docker-compose.yml release
+  helper_swap
   way=upgrading lower=${current} upper=${version}
   keep_authority
   say "Starting Rootwell ${version}"
@@ -1187,6 +1241,7 @@ if [ "${upgrade}" = yes ]; then
   exit 0
 fi
 
+helper_beside
 say "Making ${data}, ${keydir} and ${backup}, private to user ${uid}"
 install -d -m 0755 "${etc}" "${srv}"
 install -d -m 0700 -o "${uid}" -g "${uid}" "${data}" "${keydir}" "${backup}"
@@ -1207,6 +1262,7 @@ rm -f -- "${etc}/last-step"
 # The settings first: without them Docker Compose does not read the compose
 # file, and this run again would stop at that.
 swap .env docker-compose.yml release
+helper_swap
 
 say 'Making the vault. Its recovery code comes now: write it down, then type SAVED.'
 line="sudo sh install.sh --version=${version}"

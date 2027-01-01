@@ -100,7 +100,10 @@ yet because it is still being made.
 3. makes the vault's, the key's and the backups' directories,
    `/srv/rootwell/data`, `/etc/rootwell/key` and `/srv/rootwell/backup`,
    private to the user the container runs as, `65532`, and writes the
-   compose file and its settings to `/etc/rootwell`;
+   compose file and its settings to `/etc/rootwell`. From `v0.2.0` on it also takes
+   one small program out of the image, `/usr/local/sbin/rootwell-deliver`, and makes
+   the folder `/srv/rootwell/delivery`. Both do nothing until you
+   [use them](#certificates-of-websites-on-this-server);
 4. makes the vault. The terminal shows, once, the instance key's
    **recovery code** (`RW1-` and groups of letters and digits). Write it
    down, keep it offline and away from this server, then type `SAVED`, in
@@ -344,6 +347,9 @@ with the release it runs, load the image and start it.
 | Instance key | `/etc/rootwell/key` |
 | Vault | `/srv/rootwell/data` |
 | Backups to restore from | `/srv/rootwell/backup` |
+| The program that puts certificates in their place on this server | `/usr/local/sbin/rootwell-deliver` |
+| Which files it may replace, one file for each website | `/etc/rootwell/delivery` |
+| The folder in which Rootwell reaches it | `/srv/rootwell/delivery` |
 
 The backup directory is on the same disk as the vault: it guards against a
 bad change, such as an upgrade, not against losing the disk. Keep backups
@@ -420,6 +426,33 @@ sudo docker compose up -d rootwell
 certificate. More is in
 [`RECOVERY.md`](RECOVERY.md#with-a-certificate-of-your-own).
 
+## Certificates of websites on this server
+
+From `v0.2.0` on, Rootwell can keep the certificate of a website up to date by itself when the
+website runs on this same server. What Rootwell may replace, you say here once
+for each website, as root:
+
+```sh
+sudo rootwell-deliver add
+```
+
+It shows the certificates that nginx, Apache and HAProxy use here, and asks
+which one Rootwell is to keep up to date. The settings of your web server stay as
+they are. Then open the certificate in Rootwell and choose
+**Put it on this server**.
+
+- `sudo rootwell-deliver list` shows what it keeps up to date, and
+  `sudo rootwell-deliver remove` with the name of one ends that. The files stay,
+  and your website goes on with them.
+- It needs systemd, as Debian and Ubuntu have it.
+- Rootwell itself sees none of these files. All it can say is which of its
+  certificates is for which of the places you made; the program looks at each one
+  before it takes it
+  ([ADR 0136](adr/0136-a-certificate-is-put-in-its-place-on-the-server.md)).
+
+On other servers you install a new certificate yourself. The **Renewals** page
+and the alerts say when there is one.
+
 ## Backups and recovery
 
 Backups, restore, a move to another server, a lost phone or password, a lost key
@@ -449,7 +482,7 @@ moving to. `install.sh` finds the vault and upgrades it instead:
    `/etc/rootwell/docker-compose-OLD.yml`, writes down in
    `/etc/rootwell/last-step` which upgrade this is, puts the new compose file
    in place and starts it. If these cannot be written, nothing else changes
-   either;
+   either. `rootwell-deliver` is always the one of the release that runs;
 4. once the new release runs, it removes every Rootwell image no container
    uses, picked by the label each one carries, so no other image on the
    server is touched, and the vault copies and compose files earlier upgrades
@@ -499,6 +532,10 @@ more first; they start it again and change nothing else.
   release that ran starts again.
 - The certificates come back as they were before the upgrade; anything done
   after it is not in the copy.
+- If Rootwell renewed certificates by itself, that waits now, as after any
+  restore: press **Go on with renewals** on the Renewals page.
+- `v0.1.0` renews nothing by itself and puts nothing in its place. Websites keep
+  the certificate they have.
 - The upgrade removed the older image: Docker fetches it again by its
   digest. A server that should not reach `ghcr.io` takes that release's image
   file, with `--image=` and its path after `--back`.
@@ -519,13 +556,16 @@ downloaded to install again included:
 
 ```sh
 cd /etc/rootwell && sudo docker compose down
+for f in delivery/*.json; do test ! -e "$f" || { f="${f##*/}"; sudo rootwell-deliver remove "${f%.json}"; }; done
 sudo docker image prune -a -f --filter label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
-cd && sudo rm -rf /srv/rootwell /etc/rootwell && rm -rf rootwell-v*
+cd && sudo rm -rf /srv/rootwell /etc/rootwell /usr/local/sbin/rootwell-deliver && rm -rf rootwell-v*
 ```
 
 That removes the container, every Rootwell image (an older or newer one
 left by going back too, picked by the label each one carries), the vault,
-the key file, the backups on this server and the downloads. If you moved a
+the key file, the backups on this server and the downloads. The second line ends
+what Rootwell did for websites on this server. They keep the certificate and key they
+have, and from then on nobody renews them. If you moved a
 directory in `.env` to a place outside `/srv/rootwell` and `/etc/rootwell`, it is
 still there: look at `grep _DIR= /etc/rootwell/.env` before the lines, and remove it
 too. Docker stays. Then remove Rootwell's authority from

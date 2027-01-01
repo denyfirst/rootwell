@@ -11,21 +11,21 @@
 #
 # OLD and NEW are what scripts/build.sh wrote for v0.0.0-rc1 and v0.0.0-rc2.
 # Docker needs its newer image store, which loads a release's image file, so
-# nothing is fetched. It writes /etc/rootwell and /srv/rootwell, uses port
-# 4180 and removes what it made, so it is for a machine thrown away after:
+# nothing is fetched. It writes /etc/rootwell, /srv/rootwell and
+# /usr/local/sbin/rootwell-deliver, uses port 4180 and removes what it made, so it is for a machine thrown away after:
 # it asks for ROOTWELL_INSTALL_DRILL=1, and stops where Rootwell is installed.
 set -eu
 
 [ "$#" = 2 ] || { echo 'usage: test-install-on-docker.sh OLD NEW' >&2; exit 2; }
 old=$(cd "$1" && pwd)
 new=$(cd "$2" && pwd)
-etc=/etc/rootwell srv=/srv/rootwell
+etc=/etc/rootwell srv=/srv/rootwell helper=/usr/local/sbin/rootwell-deliver
 label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
 if [ "${ROOTWELL_INSTALL_DRILL:-}" != 1 ] || [ "$(id -u)" != 0 ]; then
   echo 'this drill installs Rootwell as root: run it on a machine thrown away after, with ROOTWELL_INSTALL_DRILL=1' >&2
   exit 1
 fi
-if [ -e "${etc}" ] || [ -e "${srv}" ] || [ -n "$(docker ps -aq --filter "label=${label}")" ]; then
+if [ -e "${etc}" ] || [ -e "${srv}" ] || [ -e "${helper}" ] || [ -n "$(docker ps -aq --filter "label=${label}")" ]; then
   echo 'Rootwell is installed on this machine: nothing was done' >&2
   exit 1
 fi
@@ -35,7 +35,7 @@ made=no
 cleanup() {
   if [ "${made}" = yes ]; then
     (cd "${etc}" 2>/dev/null && docker compose down --remove-orphans >/dev/null 2>&1) || true
-    rm -rf -- "${etc}" "${srv}"
+    rm -rf -- "${etc}" "${srv}" "${helper}" "${helper}.new"
   fi
   rm -rf -- "${tmp}"
 }
@@ -99,6 +99,17 @@ runs() { # $1 a release: it is the one installed, and the one Docker runs
     [ "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${id}")" = "$1" ] &&
     [ "$(cat "${etc}/release")" = "$1" ]
 }
+# The program that puts certificates in their place came out of the image: it is
+# the one of the release that runs, only root can change it, nobody else gets
+# into its folder, and that folder is what Rootwell sees and cannot write
+# (ADR 0136). The container it was taken out of is gone.
+helps() {
+  [ "$("${helper}" --version)" = "rootwell-deliver $2" ] || wrong "after $1, ${helper} is $("${helper}" --version 2>&1), not of $2"
+  [ "$(stat -c '%u:%g %a' "${helper}" "${srv}/delivery" | tr '\n' ' ')" = '0:0 755 0:65532 750 ' ] || wrong "after $1, others get at ${helper} or into its folder"
+  sees=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/delivery"}}{{.Source}} {{.RW}}{{end}}{{end}}' "${id}")
+  [ "${sees}" = "${srv}/delivery false" ] || wrong "after $1, Rootwell sees '${sees}' at /delivery"
+  [ -z "$(docker ps -aq --filter label=dev.denyfirst.rootwell=install)" ] || wrong "after $1, the container the program was taken out of is left"
+}
 data() { sed -n 's/^ROOTWELL_DATA_DIR=//p' "${etc}/.env"; }
 state() { # $1 what was done, $2 the release that must run, $3 the authority it must have, $4 its data directory
   [ "${status}" = 0 ] || wrong "$1 ended with ${status}"
@@ -106,6 +117,7 @@ state() { # $1 what was done, $2 the release that must run, $3 the authority it 
   [ "$(authority)" = "$3" ] || wrong "after $1, another vault answers"
   [ "$(data)" = "$4" ] || wrong "after $1, the vault is in $(data), not in $4"
   kept "$1"
+  helps "$1" "$2"
   echo "ok    $1"
 }
 

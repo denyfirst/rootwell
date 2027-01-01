@@ -272,15 +272,16 @@
   // ── What needs you ─────────────────────────────────────────────────────
   // Above the list, what to do next, each with the step that does it. It
   // comes from what Rootwell knows: when the certificates end, the renewals
-  // waiting, the alert settings with the last send, and the watched
-  // websites. Those two are read once, and the strip waits for both answers,
-  // or their failure, so it does not change its mind while the page opens.
+  // waiting, the alert settings with the last send, the watched websites, and
+  // what Rootwell renews and installs by itself. Those three are read once, and
+  // the strip waits for every answer, or its failure, so it does not change its
+  // mind while the page opens.
 
   const attention = $("attention");
   const attentionList = $("attention-list");
   const attentionCount = $("attention-count");
   const allClear = $("all-clear");
-  // { alerts, sites } once read; either is null when it could not be read.
+  // { alerts, sites, self } once read; each is null when it could not be read.
   let side = null;
   // What the strip shows now: drawn again only when it changes, so an edit
   // on the list does not replay its entrance.
@@ -309,13 +310,15 @@
   }
 
   async function loadSide() {
-    const [alerts, watch] = await Promise.all([peek("/api/alerts"), peek("/api/watch")]);
+    const [alerts, watch, self] = await Promise.all([peek("/api/alerts"), peek("/api/watch"), peek("/api/renewals")]);
     // An answer that is not the one the page knows counts as none.
     side = {
       alerts: alerts && Array.isArray(alerts.log) ? { email: !!alerts.email, telegram: !!alerts.telegram, last: alerts.log[0] && typeof alerts.log[0] === "object" ? alerts.log[0] : null } : null,
       sites: watch && Array.isArray(watch.sites) ? watch.sites.filter((s) => s && typeof s.target === "string" && s.target) : null,
+      self: self && ["renewals", "waiting", "deliveries"].every((part) => Array.isArray(self[part])) ? self : null,
     };
     drawAttention();
+    if (open) drawSelf(open);
   }
 
   // Text from the server is shown as text, and kept short.
@@ -329,6 +332,50 @@
     filter = kind;
     draw();
     if (typeof list.scrollIntoView === "function") list.scrollIntoView({ block: "start" });
+  }
+
+  const renewalOf = (record) => side && side.self ? side.self.renewals.find((r) => r.certificate === record.fingerprint) : undefined;
+  const needsPerson = (what) => !!(what.trouble && what.trouble.person);
+
+  // A certificate Rootwell renews is nobody's work while its last 14 days have
+  // not begun. One whose renewal needs a person has its own line.
+  function cared(record, now) {
+    const renewal = renewalOf(record);
+    return !!renewal && !side.self.held && (needsPerson(renewal) || Date.parse(record.not_after) - now > 14 * 24 * 60 * 60 * 1000);
+  }
+
+  // What Rootwell does by itself and cannot end without a person.
+  function selfItems(self, now) {
+    const items = [];
+    const there = ["Renewals", "/renewals"];
+    const name = (fingerprint, names) => {
+      const record = recordOf(fingerprint);
+      return record ? nameOf(record) : ui.unicodeName((names || [])[0] || "") || "A certificate";
+    };
+    if (self.held && self.renewals.length) {
+      items.push({ kind: "soon", icon: "renew", title: "Renewals wait",
+        detail: "Rootwell came back from a backup, and renews nothing until you say so.", action: there });
+    }
+    const stuck = self.renewals.filter((r) => {
+      const record = recordOf(r.certificate);
+      return needsPerson(r) && !self.held && !(record && kindOf(record, now) === "bad");
+    });
+    if (stuck.length) {
+      const first = name(stuck[0].certificate, stuck[0].names);
+      items.push({ kind: "bad", icon: "renew", title: stuck.length > 1 ? stuck.length + " certificates cannot be renewed" : first + " cannot be renewed",
+        detail: (stuck.length > 1 ? first + ": " : "") + clip(stuck[0].trouble.text), action: there });
+    }
+    const failed = self.deliveries.filter(needsPerson);
+    if (failed.length) {
+      items.push({ kind: "bad", icon: "lock", title: failed.length > 1 ? failed.length + " places on this server lack their certificate" : clip(failed[0].place) + " lacks its new certificate",
+        detail: (failed.length > 1 ? clip(failed[0].place) + ": " : "") + clip(failed[0].trouble.text), action: there });
+    }
+    if (self.waiting.length) {
+      const first = name(self.waiting[0].certificate);
+      items.push({ kind: "soon", icon: "file", title: self.waiting.length > 1 ? self.waiting.length + " new certificates are to be installed" : "The new " + first + " is to be installed",
+        detail: self.waiting.length > 1 ? "The first: " + first + "." : "Rootwell got it. " + (self.waiting[0].before ? "Your servers use the one before until you install it." : "Put it where it is to be used."), action: there });
+    }
+    return items;
   }
 
   // The steps for certificates that have ended, or end within 30 days: one
@@ -346,6 +393,11 @@
     if (kind === "early") {
       return [{ kind, icon: "alert", title: nameOf(first) + " is not valid yet",
         detail: when + ". Browsers refuse it until then.", action: ["Open", () => showSheet(first)] }];
+    }
+    const self = renewalOf(first);
+    if (self) {
+      return [{ kind, icon: kind === "bad" ? "bad" : "alert", title: nameOf(first) + (kind === "bad" ? " has ended" : " ends soon"),
+        detail: when + ". " + (side.self.held ? "Renewals wait since the restore." : self.trouble ? clip(self.trouble.text) : "Rootwell is renewing it."), action: ["Renewals", "/renewals"] }];
     }
     const renewing = waiting.some((q) => q.renews === first.fingerprint);
     const named = (first.dns_names || []).length || (first.ip_addresses || []).length;
@@ -421,15 +473,16 @@
     const byStart = (a, b) => Date.parse(a.not_before) - Date.parse(b.not_before);
     const items = [
       ...certificateItems(current.filter((r) => kindOf(r, now) === "bad").sort(byEnd), "bad", now),
-      ...certificateItems(current.filter((r) => kindOf(r, now) === "soon").sort(byEnd), "soon", now),
+      ...certificateItems(current.filter((r) => kindOf(r, now) === "soon" && !cared(r, now)).sort(byEnd), "soon", now),
       ...certificateItems(current.filter((r) => kindOf(r, now) === "early").sort(byStart), "early", now),
+      ...(side.self ? selfItems(side.self, now) : []),
       ...(side.sites ? siteItems(side.sites) : []),
       ...(side.alerts ? alertItems(side.alerts) : []),
     ];
     const order = { bad: 0, soon: 1, early: 1, info: 2 };
     items.sort((a, b) => order[a.kind] - order[b.kind]);
-    // "Nothing needs you" is said only when both other answers came back.
-    const next = items.length || !side.alerts || !side.sites ? null : current.filter((r) => kindOf(r, now) === "good").sort(byEnd)[0];
+    // "Nothing needs you" is said only when every other answer came back.
+    const next = items.length || !side.alerts || !side.sites || !side.self ? null : current.filter((r) => kindOf(r, now) === "good" || cared(r, now)).sort(byEnd)[0];
     const key = JSON.stringify([items.map((i) => [i.kind, i.title, i.detail, i.action[0]]), next && [next.fingerprint, ui.lifetime(next.not_before, next.not_after, now).text]]);
     if (key === shownAttention) return;
     shownAttention = key;
@@ -473,6 +526,9 @@
   const sheetStatus = $("sheet-status");
   const website = $("sheet-website");
   const sheetNote = $("sheet-note");
+  const sheetSelf = $("sheet-self");
+  const sheetSelfText = $("sheet-self-text");
+  const sheetSelfLinks = $("sheet-self-links");
   const renewButton = $("sheet-renew");
   const downloadPanel = $("download-panel");
   const keyPanel = $("key-panel");
@@ -607,6 +663,7 @@
     // with a renewal waiting, and one that names nothing have none.
     renewButton.hidden = !!record.replaced_by || waiting.some((q) => q.renews === record.fingerprint) ||
       !((record.dns_names || []).length || (record.ip_addresses || []).length);
+    drawSelf(record);
     drawPlaces(record);
     if (!same || document.activeElement !== owner) owner.value = record.owner || "";
     const host = (record.dns_names || []).find((n) => !n.startsWith("*.")) || ((record.dns_names || [])[0] || "").replace(/^\*\./, "") || (record.ip_addresses || [])[0] || "";
@@ -623,6 +680,29 @@
     sheet.hidden = false;
     sheetScrim.hidden = false;
     if (location.hash !== "#" + hashOf(record)) history.replaceState(null, "", "#" + hashOf(record));
+  }
+
+  // What Rootwell does with the certificate by itself, or could.
+  function drawSelf(record) {
+    const renewal = renewalOf(record);
+    const placed = side && side.self ? side.self.deliveries.filter((d) => d.certificate === record.fingerprint).map((d) => clip(d.place)) : [];
+    const mayRenew = !renewal && !record.authority && (record.dns_names || []).length > 0 && !(record.ip_addresses || []).length;
+    const mayPut = record.has_private_key && record.key_status === "matched" && !placed.length;
+    // Until Rootwell has said what it renews, nothing is offered.
+    sheetSelf.hidden = !side || !!record.replaced_by || !(renewal || placed.length || mayRenew || mayPut);
+    if (sheetSelf.hidden) return;
+    const words = [];
+    if (renewal) words.push(side.self.held ? "Rootwell renews it once you let renewals go on." : renewal.trouble ? clip(renewal.trouble.text) : renewal.works ? "Rootwell is at work on it now." :
+      "Rootwell renews it by itself" + (renewal.at ? ", about " + ui.formatDate(renewal.at) : "") + ".");
+    else if (mayRenew) words.push("Rootwell can get the next one from Let's Encrypt before this one ends.");
+    if (placed.length) words.push("It goes to " + placed.join(" and ") + " on this server.");
+    sheetSelfText.textContent = words.join(" ");
+    sheetSelfText.hidden = !words.length;
+    const link = (text, href) => { const a = ui.el("a", "btn btn-secondary btn-sm", text); a.href = href; return a; };
+    sheetSelfLinks.replaceChildren(...[
+      renewal || placed.length ? link("Renewals", "/renewals") : null,
+      mayRenew ? link("Renew it by itself", "/renewals#" + hashOf(record)) : null,
+      mayPut ? link("Put it on this server", "/renewals#put-" + hashOf(record)) : null].filter(Boolean));
   }
 
   // What became of the certificate: replaced by a newer one, or a renewal

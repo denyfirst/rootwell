@@ -39,7 +39,7 @@ func TestABrowserKeepsThePagesFilesThoughAnImageRecordsNoTimes(t *testing.T) {
 		}
 	}
 	routes := []string{"/schibsted-grotesk.woff2", "/page-key.js", "/auth.js", "/qr.js", "/codes.js", "/passkey.js",
-		"/watched.js", "/website-check.js", "/certificate-pfx.js", "/certificate-pfx-worker.js"}
+		"/watched.js", "/website-check.js", "/renewals.js", "/certificate-pfx.js", "/certificate-pfx-worker.js"}
 	for route := range workbenchFiles {
 		routes = append(routes, route)
 	}

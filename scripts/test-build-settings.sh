@@ -46,7 +46,7 @@ chmod +x "${tmp}/bin/go"
 failed=0
 wrong() { echo "WRONG: $1" >&2; failed=1; }
 builds=$(grep -lE '^call build ' "${tmp}"/calls/* | wc -l)
-[ "${builds}" = 13 ] || wrong "build.sh made ${builds} programs, not the release's 13, so this looked at less than a release"
+[ "${builds}" = 15 ] || wrong "build.sh made ${builds} programs, not the release's 15, so this looked at less than a release"
 for name in ${known} GOWASM; do
   case " ${machines//$'\n'/ } ${says} " in *" ${name} "*) continue ;; esac
   for call in "${tmp}"/calls/*; do

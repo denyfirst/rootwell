@@ -105,6 +105,7 @@ EOF
 # shellcheck disable=SC2059 # as above
 printf "${apart}ROOTWELL_DATA_DIR=/srv/rootwell/data\n" >"${etc}/.env"
 own='/data /srv/rootwell/data\n/key /etc/rootwell/key\n'
+service_own="${own}/delivery /srv/rootwell/delivery\n" # the way to the server's own programs (ADR 0136)
 template=$(sed -n 's/^    image: //p' "${etc}/docker-compose.yml" | sort -u)
 override() { # with override $2 (as printf takes it), service $3 mounts the lines $4 (also so), and starts the release's image unless $5 says otherwise
 	# shellcheck disable=SC2059 # as above
@@ -115,26 +116,27 @@ override() { # with override $2 (as printf takes it), service $3 mounts the line
 	fi
 }
 listen='services:\n  rootwell:\n    command: ["serve", "/data", "/key/instance.key", "/assets", "--listen", "192.168.1.5"]\n'
-override 'an address to listen on' "${listen}" rootwell "${own}"
+override 'an address to listen on' "${listen}" rootwell "${service_own}"
 override 'an address to listen on' "${listen}" maintenance "${own}/backup /srv/rootwell/backup\n"
 service='services:\n  rootwell:\n'
 # Compose keeps one source for a place, the override's.
-override 'another vault for the service' "${service}    volumes:\n      - type: bind\n        source: /mnt/other\n        target: /data\n" rootwell '/data /mnt/other\n/key /etc/rootwell/key\n'
-override 'another vault, written short' "${service}    volumes:\n      - /mnt/other:/data\n" rootwell '/data /mnt/other\n/key /etc/rootwell/key\n'
+override 'another vault for the service' "${service}    volumes:\n      - type: bind\n        source: /mnt/other\n        target: /data\n" rootwell '/data /mnt/other\n/delivery /srv/rootwell/delivery\n/key /etc/rootwell/key\n'
+override 'another vault, written short' "${service}    volumes:\n      - /mnt/other:/data\n" rootwell '/data /mnt/other\n/delivery /srv/rootwell/delivery\n/key /etc/rootwell/key\n'
 override 'and not for the maintenance commands' "${service}    volumes:\n      - /mnt/other:/data\n" maintenance "${own}/backup /srv/rootwell/backup\n"
-override 'a named volume for the vault' "${service}    volumes:\n      - vault:/data\nvolumes:\n  vault:\n" rootwell '/data vault\n/key /etc/rootwell/key\n'
-override 'a file over the vault' "${service}    volumes:\n      - /mnt/other.db:/data/rootwell.db\n" rootwell "${own}/data/rootwell.db /mnt/other.db\n"
-override 'a place without a source' "${service}    volumes:\n      - /data/inner\n" rootwell "${own}/data/inner \n"
-override 'memory over the vault, written long' "${service}    volumes:\n      - type: tmpfs\n        target: /data/inner\n" rootwell "${own}/data/inner \n"
-override 'memory over the vault, written short' "${service}    tmpfs: /data/inner\n" rootwell "${own}tmpfs \"/data/inner\"\n"
-override 'a secret over the vault' "${service}    secrets:\n      - source: other\n        target: /data/rootwell.db\nsecrets:\n  other:\n    file: /mnt/other.db\n" rootwell "${own}/data/rootwell.db other\n"
-override 'a setting file put somewhere' "${service}    configs:\n      - other\nconfigs:\n  other:\n    file: /mnt/other\n" rootwell "${own}somewhere other\n"
-override 'the way to Docker itself' "${service}    use_api_socket: true\n" rootwell "${own}use_api_socket\n"
-override "another container's places" "${service}    volumes_from:\n      - container:other\n" rootwell "${own}volumes_from \"container:other\"\n"
-override 'another image' "${service}    image: example.org/other:1\n" rootwell "${own}" 'image example.org/other:1\n'
+override 'another way to the programs of the server' "${service}    volumes:\n      - /mnt/other:/delivery\n" rootwell "${own}/delivery /mnt/other\n"
+override 'a named volume for the vault' "${service}    volumes:\n      - vault:/data\nvolumes:\n  vault:\n" rootwell '/data vault\n/delivery /srv/rootwell/delivery\n/key /etc/rootwell/key\n'
+override 'a file over the vault' "${service}    volumes:\n      - /mnt/other.db:/data/rootwell.db\n" rootwell "${service_own}/data/rootwell.db /mnt/other.db\n"
+override 'a place without a source' "${service}    volumes:\n      - /data/inner\n" rootwell "${service_own}/data/inner \n"
+override 'memory over the vault, written long' "${service}    volumes:\n      - type: tmpfs\n        target: /data/inner\n" rootwell "${service_own}/data/inner \n"
+override 'memory over the vault, written short' "${service}    tmpfs: /data/inner\n" rootwell "${service_own}tmpfs \"/data/inner\"\n"
+override 'a secret over the vault' "${service}    secrets:\n      - source: other\n        target: /data/rootwell.db\nsecrets:\n  other:\n    file: /mnt/other.db\n" rootwell "${service_own}/data/rootwell.db other\n"
+override 'a setting file put somewhere' "${service}    configs:\n      - other\nconfigs:\n  other:\n    file: /mnt/other\n" rootwell "${service_own}somewhere other\n"
+override 'the way to Docker itself' "${service}    use_api_socket: true\n" rootwell "${service_own}use_api_socket\n"
+override "another container's places" "${service}    volumes_from:\n      - container:other\n" rootwell "${service_own}volumes_from \"container:other\"\n"
+override 'another image' "${service}    image: example.org/other:1\n" rootwell "${service_own}" 'image example.org/other:1\n'
 override 'and not for the maintenance commands' "${service}    image: example.org/other:1\n" maintenance "${own}/backup /srv/rootwell/backup\n"
-override 'an image built here' "${service}    build: .\n" rootwell "${own}" "build\nimage ${template}\n"
-override 'another service beside it' 'services:\n  other:\n    image: example.org/other:1\n    volumes:\n      - /mnt/other:/data\n' rootwell "${own}"
+override 'an image built here' "${service}    build: .\n" rootwell "${service_own}" "build\nimage ${template}\n"
+override 'another service beside it' 'services:\n  other:\n    image: example.org/other:1\n    volumes:\n      - /mnt/other:/data\n' rootwell "${service_own}"
 
 # Going back restores into a directory .env does not name yet: the one in
 # the environment counts, with the kept compose file and the override given.

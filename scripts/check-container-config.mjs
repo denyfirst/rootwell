@@ -29,11 +29,14 @@ const releaseImage = /^ghcr\.io\/denyfirst\/rootwell@sha256:[0-9a-f]{64}$/;
 const directory = (value) => typeof value === 'string' && /^(\/[A-Za-z0-9_-][A-Za-z0-9._-]*){2,}$/.test(value);
 
 // Exactly these places, each a directory of the host and nothing more said
-// about it than whether it is read-only.
+// about it than whether it is read-only, and that Docker makes the one that
+// certificates are handed over in where it is missing.
+const delivery = '/delivery';
 const mounts = (...targets) => (volumes) => Array.isArray(volumes) &&
   same(targets.sort())(volumes.map((mount) => mount?.target).sort()) &&
   volumes.every((mount) => object(mount) && mount.type === 'bind' && directory(mount.source) &&
-    Object.entries(mount).every(([key, value]) => ['type', 'source', 'target', 'read_only'].includes(key) || unset(value)));
+    Object.entries(mount).every(([key, value]) => ['type', 'source', 'target', 'read_only'].includes(key) || unset(value) ||
+      (mount.target === delivery && key === 'bind' && members({ create_host_path: true })(value))));
 
 const both = {
   image: (value) => value === developmentImage || (typeof value === 'string' && releaseImage.test(value)),
@@ -51,7 +54,7 @@ const services = {
     // On a stop, rootwelld rewrites its vault file without the pages routine
     // writes freed; Docker waits this long before it kills (ADR 0103).
     stop_grace_period: is('30s'),
-    volumes: mounts('/data', '/key'),
+    volumes: mounts('/data', '/key', delivery),
     // Anybody who reaches the port can make the server write a line, so
     // Docker keeps its output rotated: three files of at most 10 MB (ADR 0099).
     logging: (value) => object(value) && Object.keys(value).sort().join() === 'driver,options' &&
@@ -114,6 +117,10 @@ export function checkContainerConfig(config, environment) {
   }
   // The server reads the instance key and never writes it.
   requireBoundary(mount(server, '/key').read_only === true, 'server.key');
+  // It connects to the program that puts certificates in their place, and writes
+  // nothing there. That place is one, for the program knows no other (ADR 0136).
+  requireBoundary(mount(server, delivery).read_only === true, 'server.delivery');
+  requireBoundary(mount(server, delivery).source === '/srv/rootwell/delivery', 'server.delivery source');
   // Maintenance only reads backups: restore never writes or removes one.
   requireBoundary(mount(maintenance, '/backup').read_only === true, 'maintenance.backup');
 }

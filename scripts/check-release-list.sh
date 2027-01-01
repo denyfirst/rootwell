@@ -55,7 +55,8 @@ twice=$(printf '%s\n' "${names}" | LC_ALL=C sort | uniq -d)
 [ -z "${twice}" ] || refuse "SHA256SUMS lists $(printf '%s' "${twice}" | tr '\n' ' ')more than once"
 
 for required in install.sh docker-compose.yml BUILD "rootwell-image_${tag}.tar" \
-	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64"; do
+	"rootwelld_${tag}_linux_amd64" "rootwelld_${tag}_linux_arm64" \
+	"rootwell-deliver_${tag}_linux_amd64" "rootwell-deliver_${tag}_linux_arm64"; do
 	printf '%s\n' "${names}" | grep -qxF -- "${required}" ||
 		refuse "SHA256SUMS does not list ${required}"
 done

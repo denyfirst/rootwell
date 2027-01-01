@@ -425,7 +425,7 @@ func TestLinuxANewerCertificateTakesTheShownOnesPlaceByItself(t *testing.T) {
 	// The page says why, and the one that stays in use is still reminded of.
 	reminded := func(fingerprint string) bool {
 		t.Helper()
-		listed, err := l.g.alertCertificates()
+		listed, err := l.g.renewals.Alerts()
 		if err != nil {
 			t.Fatal(err)
 		}

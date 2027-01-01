@@ -1,6 +1,6 @@
-// Package dnslook asks the DNS the three things a renewal has to know (ADR 0135):
-// where the record that proves a name leads, which servers hold its zone, and
-// whether each of them shows the proof yet.
+// Package dnslook asks the DNS the four things a renewal has to know (ADR 0135):
+// where the record that proves a name leads, which zone holds it, which servers hold
+// that zone, and whether each of them shows the proof yet.
 //
 // Go's own resolver answers none of them well: it does not tell a CNAME whose
 // target has no records from no CNAME, and that is what the first look at a name
@@ -59,6 +59,8 @@ var (
 	// ErrLinks is a name whose CNAMEs go in a circle, are too many, or lead to a
 	// name that cannot hold a record.
 	ErrLinks = errors.New("dnslook: the CNAMEs of the name lead nowhere")
+	// ErrNoZone is a name that no zone holds: nobody has registered it.
+	ErrNoZone = errors.New("dnslook: no zone holds the name")
 	// ErrInput is a name that is not asked for.
 	ErrInput = errors.New("dnslook: invalid name")
 )
@@ -334,6 +336,25 @@ func (k *Asker) Follow(ctx context.Context, name string) (string, error) {
 		name = a.names[0]
 	}
 	return "", ErrLinks // too many, or a circle
+}
+
+// Zone returns the zone that holds name, and the names of the servers it is at. What
+// is only a zone of other people's names, such as com, is none.
+func (k *Asker) Zone(ctx context.Context, name string) (string, []string, error) {
+	if !dnsname.Record(name) {
+		return "", nil, ErrInput
+	}
+	for zone := name; strings.Contains(zone, "."); _, zone, _ = strings.Cut(zone, ".") {
+		a, err := k.resolve(ctx, zone, dnsmessage.TypeNS)
+		if err != nil {
+			return "", nil, err
+		}
+		servers := slices.DeleteFunc(dnsname.Sorted(a.names), func(s string) bool { return !dnsname.Record(s) })
+		if len(servers) > 0 {
+			return zone, servers[:min(len(servers), maxServers)], nil
+		}
+	}
+	return "", nil, ErrNoZone
 }
 
 // Servers returns the addresses of each name server of zone.

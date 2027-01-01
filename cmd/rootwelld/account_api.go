@@ -18,12 +18,16 @@ import (
 
 // readJSON reads exactly one JSON object with known fields into v.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return readJSONWithin(w, r, v, 4096)
+}
+
+func readJSONWithin(w http.ResponseWriter, r *http.Request, v any, most int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		http.Error(w, "JSON body required", http.StatusUnsupportedMediaType)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, most)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {

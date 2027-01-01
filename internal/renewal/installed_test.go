@@ -505,11 +505,14 @@ func TestAlertsWhileRenewalsWait(t *testing.T) {
 	if _, there := w.about(e)[old]; there {
 		t.Error("alerts hear of the old one, before the engine took it off its list")
 	}
-	if len(w.state(e).Waiting) != 1 {
-		t.Error("alerts changed the list")
+	if waits := w.state(e).Waiting; len(waits) != 0 {
+		t.Errorf("the page shows what nobody has to do any more: %+v", waits)
 	}
-	if _, err := e.once(context.Background()); err != nil || len(w.state(e).Waiting) != 0 {
-		t.Errorf("it still waits: %v", err)
+	if len(w.listed(e)) != 1 {
+		t.Error("alerts or the page changed the list")
+	}
+	if _, err := e.once(context.Background()); err != nil || len(w.listed(e)) != 0 {
+		t.Errorf("it is still on the list: %v", err)
 	}
 }
 
@@ -637,11 +640,11 @@ func TestWhatCameSinceStaysOnTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, was := range []wait{{Certificate: old, First: true, Since: w.now}, {Certificate: old, Since: w.now.Add(-day)}, {Certificate: old[:len(old)-2] + "00", Since: w.now}} {
-		if err := e.forget([]wait{was}); err != nil || len(w.state(e).Waiting) != 1 {
-			t.Errorf("%+v: %v, %+v", was, err, w.state(e).Waiting)
+		if err := e.forget([]wait{was}); err != nil || len(w.listed(e)) != 1 {
+			t.Errorf("%+v: %v, %+v", was, err, w.listed(e))
 		}
 	}
-	if err := e.forget([]wait{is}); err != nil || len(w.state(e).Waiting) != 0 {
+	if err := e.forget([]wait{is}); err != nil || len(w.listed(e)) != 0 {
 		t.Errorf("itself: %v", err)
 	}
 }
@@ -710,4 +713,17 @@ func TestEveryReasonHasItsWords(t *testing.T) {
 			t.Errorf("%d names: %q", len(c.names), got)
 		}
 	}
+}
+
+// listed is the list as it is written, whatever is seen in use.
+func (w *world) listed(e *Engine) map[string]wait {
+	w.t.Helper()
+	var all map[string]wait
+	if err := e.read(func(t *vault.Tx) (err error) {
+		all, err = e.waitList(t)
+		return err
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+	return all
 }
