@@ -605,6 +605,20 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   assert.deepEqual(p.posts().slice(from), [["renewals/installed", { fingerprint: fp("CC") }]]);
   await p.press(p.$("account-key"));
   assert.deepEqual(p.posts().at(-1), ["renewals/account-key", {}]);
+  // Somebody may have taken the account meanwhile. Then one step leads to another one.
+  world.answers = { "/api/renewals/account-key": [409, { error: "Let's Encrypt does not know the account.", terms: true }], "/api/renewals/terms": { terms: account.terms } };
+  await p.press(p.$("account-key"));
+  assert.equal(p.says("way-title"), "A new account at Let's Encrypt");
+  assert.deepEqual(["way-names", "way-terms", "way-dns", "way-on"].map((id) => p.$(id).hidden), [true, false, true, true]);
+  assert.equal(p.says("way-status"), "Let's Encrypt does not know the account.");
+  await p.press(p.$("agree"));
+  assert.deepEqual(p.posts().at(-1), ["renewals/agree", { terms: account.terms }]);
+  assert.equal(p.$("way").hidden, true);
+  assert.match(p.says("status"), /^Rootwell has a new account at Let's Encrypt\. A CAA record .* needs the new line/);
+  world.answers = { "/api/renewals/account-key": [409, { error: "Let's Encrypt did not answer." }] };
+  await p.press(p.$("account-key"));
+  assert.equal(p.$("way").hidden, true);
+  assert.equal(p.says("status"), "Let's Encrypt did not answer.");
 
   // A refusal is said; without a code nothing changes; a session that ended says so.
   world.answers["/api/renewals/now"] = [409, { error: "It is at work already." }];

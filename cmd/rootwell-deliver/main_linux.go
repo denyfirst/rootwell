@@ -20,10 +20,10 @@ import (
 
 const usage = `Rootwell puts certificates in their place on this server.
 
-  sudo rootwell-deliver add           choose a certificate that Rootwell keeps up to date
-  sudo rootwell-deliver list          show what it keeps up to date
-  sudo rootwell-deliver remove NAME   stop that for one of them; its files stay
-  sudo rootwell-deliver repair        have systemd listen for Rootwell again
+  sudo /usr/local/sbin/rootwell-deliver add           choose a certificate that Rootwell keeps up to date
+  sudo /usr/local/sbin/rootwell-deliver list          show what it keeps up to date
+  sudo /usr/local/sbin/rootwell-deliver remove NAME   stop that for one of them; its files stay
+  sudo /usr/local/sbin/rootwell-deliver repair        have systemd listen for Rootwell again
 
   rootwell-deliver --version
   rootwell-deliver --licences

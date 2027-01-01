@@ -65,13 +65,13 @@ func Say(err error) string {
 	case errors.Is(err, ErrTaken):
 		return "Another certificate goes there already. Stop that one first."
 	case errors.Is(err, ErrNobody):
-		return "The server is not set up for this yet. Run there: sudo rootwell-deliver add"
+		return "The server is not set up for this yet. Run there: sudo /usr/local/sbin/rootwell-deliver add"
 	case errors.Is(err, handover.ErrMalformed):
 		return "Rootwell and rootwell-deliver on the server are not of the same version. Finish the upgrade there."
 	case errors.Is(err, handover.ErrNoAnswer):
 		return withoutAnswer
 	}
-	return "rootwell-deliver on the server did not answer. Look there with: sudo rootwell-deliver list"
+	return "rootwell-deliver on the server did not answer. Look there with: sudo /usr/local/sbin/rootwell-deliver list"
 }
 
 const (
@@ -98,13 +98,13 @@ func (d Delivery) Text() string {
 	case Ended:
 		return "The certificate has ended. A newer one goes there once Rootwell has it."
 	case Nobody:
-		return "rootwell-deliver does not answer on the server. Look there with: sudo rootwell-deliver list"
+		return "rootwell-deliver does not answer on the server. Look there with: sudo /usr/local/sbin/rootwell-deliver list"
 	case NoAnswer:
 		return withoutAnswer
 	case Changed:
 		return "Somebody has put another certificate there since. Rootwell leaves it alone until you have it put there again."
 	case Reason(handover.NoPlace):
-		return "The server has no such place any more. Add it there again with: sudo rootwell-deliver add"
+		return "The server has no such place any more. Add it there again with: sudo /usr/local/sbin/rootwell-deliver add"
 	case Reason(handover.OtherNames):
 		return "The certificate is not for every name this place needs."
 	case Reason(handover.NotNow):
@@ -114,7 +114,7 @@ func (d Delivery) Text() string {
 	case Reason(handover.Unfit):
 		return "The server cannot use this certificate for a website."
 	case Reason(handover.NoFiles):
-		return "Its files on the server are missing, or not safe to replace. This says more there: sudo rootwell-deliver list"
+		return "Its files on the server are missing, or not safe to replace. This says more there: sudo /usr/local/sbin/rootwell-deliver list"
 	case Reason(handover.NotWritten):
 		return "The files could not be written on the server. Look whether its disk is full. This says more there: " + journal
 	case Reason(handover.Busy):
@@ -122,7 +122,7 @@ func (d Delivery) Text() string {
 	case Reason(handover.Unseen):
 		return "It is in place, but the website does not show it. Look whether the settings of " + program + " name these files, and whether it reads them only when it starts."
 	case Reason(handover.Partly):
-		return "The website shows it, but not every program there that reads these files took it. Which ones those are says: sudo rootwell-deliver list. Their own logs say why. Rootwell does not try again until you say so."
+		return "The website shows it, but not every program there that reads these files took it. Which ones those are says: sudo /usr/local/sbin/rootwell-deliver list. Their own logs say why. Rootwell does not try again until you say so."
 	case Reason(handover.Stopped):
 		return "It is in place, but " + program + " does not run."
 	case Reason(handover.Refused):

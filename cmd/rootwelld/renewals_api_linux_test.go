@@ -398,7 +398,16 @@ func TestLinuxOneQuestionIsOutAtATime(t *testing.T) {
 func TestLinuxStolenKeysAreShownAndSaid(t *testing.T) {
 	g, cookie, e := readyGate(t)
 	a, _ := atHome(g)
+	// What agreeing to the terms mends says so, and nothing else does.
+	a.err = renewal.ErrNoAccount
+	if w := post(t, e, cookie, "/api/renewals/account-key", map[string]any{}); w.code != http.StatusConflict || !strings.Contains(string(w.body), `"terms":true`) {
+		t.Errorf("another key without an account: %d %s", w.code, w.body)
+	}
+	a.err = nil
 	plant(t, e.v)
+	if w := post(t, e, cookie, "/api/renewals/off", map[string]any{"id": "0123456789abcdef0123456789abcdef"}); w.code != http.StatusConflict || strings.Contains(string(w.body), "terms") {
+		t.Errorf("a refusal for another reason: %d %s", w.code, w.body)
+	}
 	fingerprint := kept(t, e, cookie, "shop.example.org")
 	on := post(t, e, cookie, "/api/renewals/on", map[string]any{"fingerprint": fingerprint})
 	var made struct{ ID string }
@@ -480,7 +489,7 @@ func TestLinuxThePlacesOnThisServerAreShown(t *testing.T) {
 	if code, body := ask("/api/deliveries/places", map[string]any{"fingerprint": "AA"}); code != http.StatusOK || body != `{"ready":false,"places":[]}` {
 		t.Errorf("never set up: %d %s", code, body)
 	}
-	if code, body := ask("/api/deliveries/attach", map[string]any{"place": "shop", "fingerprint": "AA"}); code != http.StatusConflict || !strings.Contains(body, "sudo rootwell-deliver add") {
+	if code, body := ask("/api/deliveries/attach", map[string]any{"place": "shop", "fingerprint": "AA"}); code != http.StatusConflict || !strings.Contains(body, "sudo /usr/local/sbin/rootwell-deliver add") {
 		t.Errorf("never set up, and tied: %d %s", code, body)
 	}
 	s.err = nil

@@ -8,28 +8,36 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
-## C135 — A key somebody else may have is replaced at once, and its certificate revoked once nothing uses it (ADR 0135)
+## C135 — A key somebody else may have is replaced at once, and its certificate revoked on a person's word (ADR 0135)
 
 **Everything such a person could have is replaced.** At a person's word, for one certificate or for all,
 each one Rootwell renews comes anew with a new key, without waiting for a day or a pause. An order that ran
 at that moment is not trusted either: what comes of it is replaced again. The certificates before are
-on the list too, until they end.
+on the list too, until they end. So are those that Rootwell got and nothing renews any more. Before a person
+says so for all, they read the names of the certificates whose keys are here and that Rootwell does not replace.
 
-**What is in use is not revoked.** A certificate is left alone while a newer one has not its place, while a
-server waits for a person to install the newer one, while a watched website or Rootwell's own pages show it,
-and while it lies at a place on this server. What cannot be read counts as in use. Only a person, with a code of
-the last ten minutes, has it revoked before that, after they read what it does to the website.
+**Nothing is revoked without a person's word.** A server that Rootwell does not know of may use the old one,
+so what Rootwell sees is never enough. The word is one of two, each with a code of the last ten minutes: that
+the new one is installed everywhere, or that the old one is to be revoked now, whatever uses it. Before
+either, the page says what it does to a website. After the first, Rootwell still waits while a watched website
+or its own pages show the old one, and while it lies at a place on this server. What cannot be read counts as in
+use.
 
 **It is done, and it is said.** What is to be revoked is in the vault before anything goes out, as a whole
-certificate, so deleting it from the list takes back nothing. Stopped at any point, Rootwell goes on. What
-fails is shown and tried again, ever more seldom, and holds up no renewal. Nothing is revoked after a restore
-until a person lets renewals go on.
+certificate, so deleting it from the list takes back nothing. Stopped at any point, Rootwell goes on. What it
+waits for is shown, and whether it waits for a person. What fails is shown and tried again, ever more seldom,
+and holds up no renewal. Nothing is revoked after a restore until a person lets renewals go on.
+
+**An account somebody else took** is followed by one with a key that was made for it, and never by one with the
+old key.
 
 **Only Rootwell's own.** It asks to revoke nothing but what it got itself and a person named, always for the reason
 that the key is known, and only at Let's Encrypt's own address. Where a person brought the certificate, the page
 says who has to revoke it.
 
 Guarded by `TestAStolenKeyIsReplacedAndItsCertificateRevoked`, `TestWhatIsInUseIsNotRevoked`,
+`TestNothingIsRevokedWithoutAPersonsWord`, `TestAPersonReadsWhyItIsNotRevokedYet`,
+`TestAKnownKeyIsFollowedToItsCertificate`, `TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey`,
 `TestAPersonHasItRevokedAtOnce`, `TestAKeyThatIsMadeAlreadyIsReplacedToo`, `TestEveryKeyIsReplaced`,
 `TestAStolenKeyWaitsForNoPause`, `TestADeletedCertificateIsStillRevoked`,
 `TestARevocationThatFailsIsTriedAgain`, `TestARevocationNeedsTheAccount`,
@@ -52,13 +60,17 @@ signed out while an answer was on its way gets none, and a question that waited 
 looks again by itself while something runs, and that keeps nobody signed in.
 
 **What is shown.** No key and no secret, and no word of an authority's or a DNS service's answer: each
-reason is one of Rootwell's own sentences. The agreement is a link only when it is at letsencrypt.org, over
+reason is one of Rootwell's own sentences. Where no message can go out, neither by e-mail nor by Telegram, the
+page says that nobody hears of a renewal that needs a person. The agreement is a link only when it is at letsencrypt.org, over
 HTTPS. A key a person types is out of the page once it is saved, or once they close the form.
 
 **The lines a person pastes** at Amazon, Azure, BIND or Knot hold names and IDs that were checked letter by
 letter, and nothing else of theirs. They make a key that writes `TXT` records at the names of the proofs and
 nothing more, and take nothing from a user or a key that is there. Where something is not as they expect,
-they stop and change nothing more.
+they stop and change nothing more. For a server that gives the key some names already, the lines are those that
+are missing. Lines that Amazon would cut are not shown.
+
+**A key made anew** has to be able to write all that the one before it was needed for, or the one before stays.
 
 **On the server.** `install.sh` takes `rootwell-deliver` out of the image it checked, with no network and
 no program of the image run, and puts it in place before Rootwell starts, in the same run and of the same
@@ -76,6 +88,8 @@ Guarded by `TestLinuxEveryChangeOfRenewalsNeedsAFreshCode`, `TestLinuxRenewalsAr
 `TestAKeyIsReadAsAPersonGivesIt`, `TestAGivenKeyIsKeptAndABadOneIsNot`,
 `TestWhatIsNeededIsGatheredByZone`, `TestTheWayOfEachProofIsShown`, `TestNoWayForNamesThatHaveNone`,
 `TestTheServersOfAServiceTellIt`, `TestARestoreWaitsWhenThereIsSomethingToRenew`,
+`TestANewKeyIsGoodForAllTheOldOneWas`, `TestANewTokenIsGoodForAllTheOldOneWas`,
+`TestAKeyForAZoneOfProofsIsMadeAnew`, `TestALookSaysWhatIsMissing`,
 `TestLinesForAmazon`, `TestLinesForAzure`, `TestSettingsForAServerOfOnesOwn`, `TestOnlyNamesGetIntoLines`,
 `TestAddNeedsRootwellBeside`, `TestLinuxRestoreWritesABackupOnlyIntoAnEmptyDirectoryAndOnlyIfItOpens`,
 `TestTheImageIsTheServiceItsPagesAndTheRootsAndNothingElse`, `scripts/test-renewals.mjs`,
@@ -89,19 +103,28 @@ that place. Which files a place has, for which names it is, and which program re
 file that only root can write. A request that holds anything else is refused whole.
 
 `rootwell-deliver` runs as root and takes nothing Rootwell says on trust. It refuses a certificate that
-is not for every name of the place, is not valid today, was issued before the one that is there, is one
-of an authority, or whose key is another one. It writes both anew from what it read. It leaves alone
-files that are links, that somebody else than root can change, or that hold something it would lose.
+is not for every name of the place, is not valid today, is one of an authority, or whose key is another
+one. It also refuses one that was issued before the one that is there, unless that one is over or a server
+made it for itself. It writes both anew from what it read, with the owner, the group, the rights and the
+access list of the files before. It leaves alone files that are links, that somebody else than root can
+change, or that hold something it would lose.
 
 Whenever the server is switched off, and whatever the disk refuses, the files are a certificate and its
-own key once the server has started again, before any web server reads them. When the web server does
+own key once the server has started again, before any web server reads them. One that no program was seen
+to take has then given way to the one before, as long as that one is valid. When the web server does
 not take a new certificate, stops answering with it, or shows it without those that lead to its root,
-the one before comes back. A program is not restarted again for one it has.
+the one before comes back. A program that reads its files only when it starts is not restarted for one
+it has, unless it was never seen with it.
+
+Every program that root named for the files is told, and one that did not take them is told of. A program
+in a container is told by a signal to its first process, and only while that is the process Docker named.
 
 Rootwell counts a certificate as in place only when the website shows it, or, where nobody can look,
 when the program took it. One it could not put there is told of, with the reason, in Rootwell's own
-words. After a restore nothing is handed over until a person says so. A place somebody else changed is
-left alone.
+words. After a restore nothing is handed over until a person says so. Rootwell says what it put there
+before. Where something else lies, also a newer one, nothing is changed until a person asks for it.
+
+Only root can hold the lock that requests wait for.
 
 No other program of Rootwell holds what this one does as root, and this one holds nothing that opens the
 vault. It is started for one request, by systemd, with nothing writable but the folders of its places.
@@ -124,6 +147,10 @@ Guarded by `TestRootwellHandsACertificateOver`, `TestWhatIsNoRequestChangesNothi
 `TestWhatAWebsiteShows`, `TestACertificateThisServerTrusts`,
 `TestOnlySystemdStartsIt`, `TestWhatAPersonTypes`, `TestHowLongACommandMayTake`,
 `TestTheNewestCertificateGoesToTheServer`, `TestWhatCanBeTiedToAPlace`,
+`TestWhatNobodyTookGoesBackAtTheStart`, `TestWhatRootwellDidNotPutThereStays`,
+`TestWhatRootwellMayHavePutThere`, `TestEveryProgramThatReadsTheFilesIsTold`,
+`TestOneMoreProgramForThePlace`, `TestWhatDockerSaysOfAContainer`, `TestASignalReachesOneProcess`,
+`TestAProgramThatStartsSlowly`, `TestSystemdIsPutRight`,
 `TestWhatFailsIsTriedAgainInItsTime`, `TestSomebodyWhoChangedItIsLeftAlone`,
 `TestNothingGoesOutAfterARestore`, `TestACertificateRootwellPutsInPlaceNeedsNobody`,
 `TestAPersonHearsWhyItIsNotInPlace`, `TestACertificateAPersonSavedIsToldOfToo`,
@@ -177,9 +204,10 @@ when a key is given and each time it is used. In a zone whose own name is one fo
 do, for nothing else can stand there.
 
 Whatever the key, a value is written only at a name that begins with `_acme-challenge`, or in such a
-zone, and only when it has the form of a proof. Other values at that name stay, also those that
-somebody writes at the same moment: a set is put in another's place only while it is the one that was
-read.
+zone, and only when it has the form of a proof. Other values at that name stay. At Amazon and Azure also those
+that somebody writes at the same moment: a set is put in another's place only while it is the one that was
+read. A `CNAME` that a wildcard gives for the name of a proof leads Rootwell nowhere: the proof is written
+at the name itself, where it counts.
 
 An answer to a DNS update says that something was done only with the key's own signature over it and
 over the question. Without one it can refuse, and nothing else.
@@ -199,7 +227,8 @@ Guarded by `TestAKeyIsHeldToProofs`, `TestWhatAKeyIsAskedFor`, `TestAZoneForProo
 `TestAzureRefusalsAndFailures`, `TestUpdateKeyIsHeldToProofs`,
 `TestUpdatesChangeOnlyTheirOwnValues`, `TestAnAnswerNobodySignedSaysNothing`,
 `TestUpdateRefusalsAndFailures`, `TestAPlaceIsOneOfThoseThereAre`,
-`TestANewKeyIsForTheSamePlace`, `FuzzRoute53Answer`, `FuzzAzureAnswer` and `FuzzUpdateAnswer`;
+`TestANewKeyIsForTheSamePlace`, `TestOnlyNamesForProofsTakeThem`, `TestAGrantHoldsWhatItNames`,
+`TestAWildcardLeadsNoProofAway`, `TestAProofIsWrittenUnderAWildcard`, `FuzzRoute53Answer`, `FuzzAzureAnswer` and `FuzzUpdateAnswer`;
 and, where the servers are installed, by `TestRealServersHoldAKeyToProofs` and
 `TestBINDProvesANameFromEndToEnd`.
 
@@ -213,7 +242,10 @@ and the certificate, its key and the end of the order are one write.
 **It takes back.** A proof is on the list of what has to go before it is in the DNS, and leaves the
 list only once it is out. The key of a try that failed is deleted with it.
 
-**It asks for little.** One order runs at a time. Rootwell asks for at most three certificates a week
+**It asks for little.** One order runs at a time, and none that would find no room in the list of
+certificates. Renewals that fail wait for those that are well. A certificate that is not valid yet by the
+server's clock is asked for again in the same order, and no other is made for it. When that clock is far
+ahead, nothing is deleted. Rootwell asks for at most three certificates a week
 with the same names, or five to replace a key somebody else may have (C135). After a failure it waits an
 hour, then longer, up to a day.
 
@@ -245,6 +277,10 @@ Guarded by `TestACertificateRenewsWithNobodySignedIn`,
 `TestARenewalFollowsWhatAPersonDid`, `TestDNSKeysAreCheckedKeptAndForgotten`,
 `TestDeSECAsAPlace`, `TestOneOrderAtATime`, `TestTheSameNamesWaitForTheirOrder`,
 `TestOldCertificatesGo`, `TestRecordsAreStrictAndHoldNoKey`, `TestRun`,
+`TestNoCertificateIsMadeWithoutRoom`, `TestAClockBehindMakesNoCertificateInVain`,
+`TestAClockFarAheadDeletesNothing`, `TestThoseThatFailWaitForTheOthers`,
+`TestACertificateWithOddDatesIsRenewedBeforeItEnds`, `TestNothingIsAgreedToThatHasNoAddress`,
+`TestAPersonHearsThatTheServerWaitsSinceTheRestore`, `TestANameAWildcardSpeaksForIsLeftOut`,
 `TestACertificateRootwellGotTakesTheOldOnesPlace` and
 `TestOnlyWhatRootwellGotAndReplacedIsForgotten`; and against Let's Encrypt's own test authority by
 `TestLabRenewalFromEndToEnd` and `TestLabRenewalGoesOnAfterItWasSwitchedOff`.
@@ -264,7 +300,10 @@ page and not `rootwell-deliver`.
 can manage tokens, may write by default, may write another type than `TXT` or in every zone,
 or may write in a zone that holds something else than proofs at names that are not for them.
 Only a value that has the form of a proof is written or removed, and only that value: what
-else stands at the same name stays. What holds the other keys to this is C131.
+else stands at the same name stays. deSEC changes a set as a whole and cannot be asked to do so only while
+it is as it was. So Rootwell reads it right before, and a value that another program writes in that moment
+can be lost. Its requests stay within the limits deSEC documents for an account, and a wait deSEC asks
+for is kept. What holds the other keys to this is C131.
 
 **What is taken.** A certificate is returned only when its key is the one the request was made
 with, its names are exactly those asked for, counting the kinds Go passes over, it is for
@@ -287,7 +326,8 @@ Guarded by `TestConnectorsReachTheirOwnHostsAlone`, `TestWhatIsForTestsStaysInTe
 `TestDeSECClientTakesOnlyWhatItCanSend`, `TestRecordsOfAnotherNameAreNotTheAnswer`,
 `TestTheServersOfAZoneAreOnTheInternet`, `TestDeSECTokenMayWriteProofsAndNothingElse`,
 `TestDeSECZoneForProofsHoldsNothingElse`, `TestDeSECTokenThatIsNotOneIsRefused`,
-`TestDeSECChangesOnlyItsOwnValues`, `TestDeSECRefusesWhatIsNoProof`,
+`TestDeSECChangesOnlyItsOwnValues`, `TestDeSECRefusesWhatIsNoProof`, `TestDeSECIsAskedLittle`,
+`TestAServerOnThisMachineIsNamedAsSuch`,
 `TestDeSECAnswersThatCannotBeReadRefuse`, `TestOnlyTheCertificateAskedForIsTaken`,
 `TestACertificateForSomebodyElseIsNotReturned`, `TestOnlyARequestForTheOrdersNamesIsSent`,
 `TestAnOrderIsForTheNamesAskedFor`, `TestAFailureIsAReasonAndNeverTheAuthoritysWords`,
@@ -2338,7 +2378,8 @@ The development Compose service runs the daemon on the Linux host's network:
 on loopback, and on a LAN address only when a `compose.override.yaml` adds
 `--listen` (C112). It mounts two private directories: the data directory at
 `/data`, and a separate key directory at `/key`, read-only, that holds the
-instance key file (C107). Offline maintenance runs `init`, `setup-code`,
+instance key file (C107). A third, `/delivery`, is read-only too, and holds
+nothing but the socket of `rootwell-deliver` (C133). Offline maintenance runs `init`, `setup-code`,
 `key-restore`, `serving-names`, `key-export`, `key-rotate` and `restore`. It
 has no network, and mounts `/key` read-write, for those that write the key
 file (`init`, `key-restore`, `key-rotate`, and `restore` without one), and the

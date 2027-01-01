@@ -195,7 +195,7 @@ func TestTheAccountsKeyChangesWhateverHappens(t *testing.T) {
 		check(w, e, before, true)
 	}
 	w := newWorld(t)
-	if err := w.engine().NewAccountKey(ctx); !errors.Is(err, ErrNoAccount) {
+	if err := w.engine().NewAccountKey(ctx); !NeedsTerms(err) || NeedsTerms(ErrNoPlace) || NeedsTerms(nil) {
 		t.Errorf("without an account: %v", err)
 	}
 }
@@ -1089,6 +1089,10 @@ func TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey(t *testing.T) {
 		w.run(e, w.troubled(e))
 		if r := w.only(e).Trouble.Reason; r != NoAccount || !strings.Contains(r.Text(nil), "a copy of Rootwell's keys") {
 			t.Errorf("it is said as %q: %q", r, r.Text(nil))
+		}
+		// Who asks for another key for it hears the same, and that agreeing mends it.
+		if err := e.NewAccountKey(ctx); !NeedsTerms(err) || !strings.Contains(Say(err), "somebody has taken it. Agree to the terms again") {
+			t.Errorf("another key: %v, %q", err, Say(err))
 		}
 		w.refuse = func(string) error { return fails(letsencrypt.ErrDown) }
 		if err := e.Agree(ctx, agreement); !errors.Is(err, letsencrypt.ErrDown) || len(w.accounts) != 1 {

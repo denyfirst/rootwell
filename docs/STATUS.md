@@ -389,8 +389,8 @@ real domain (ADR 0135); until then `v0.1.0` is the version to install.
   release key ([`releasing.md`](releasing.md), [`verify.md`](verify.md),
   ADR 0094):
   - `scripts/build.sh` makes every release file: `rootwell` and
-    `rootwell-probe` for Linux, macOS and Windows, `rootwelld` for Linux on
-    amd64 and arm64, the container image and the compose file that starts
+    `rootwell-probe` for Linux, macOS and Windows, `rootwelld` and
+    `rootwell-deliver` for Linux on amd64 and arm64, the container image and the compose file that starts
     it by digest;
   - a workflow builds from the signed tag and cannot sign; the maintainer
     rebuilds, compares and signs `SHA256SUMS`; another workflow rebuilds

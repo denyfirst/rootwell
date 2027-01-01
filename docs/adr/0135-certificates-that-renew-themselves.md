@@ -443,9 +443,10 @@ certificate or for all of them. The rest is Rootwell's:
    it is replaced again.
 2. The old one goes on a list, as a whole certificate. It is revoked from there even when somebody
    deletes it meanwhile. What the old one replaced is on that list too, until it ends.
-3. It is revoked once nothing is seen to use it: no watched website, no place on this server, not
-   Rootwell's own pages, and no server whose new certificate nobody has called installed yet. What
-   cannot be read counts as in use.
+3. It is revoked once the person says that the new one is installed everywhere, and nothing is seen to
+   use the old one: no watched website, no place on this server, and not Rootwell's own pages. What
+   cannot be read counts as in use. (At first it was revoked without that word, as soon as nothing was
+   seen to use it. See "What a fresh reading changed".)
 
 **Revoking first would shut the visitors out.** A browser that looks refuses the website from then on, and
 only the person knows whether that is worse than what somebody does with the key. So there is a button,
@@ -482,16 +483,68 @@ stand-in for deSEC and a real nginx:
 - **A backup of that moment, restored.** Nothing went out, though a renewal was due.
 - **Then the three steps for a stolen copy, from the page alone.** Ten seconds after "Go on with renewals" the
   website showed a certificate with a new key, and a few seconds later both certificates before it were revoked.
+  Since the fresh reading, a person says first that the new one is installed.
 
 That walk found one thing, which is mended: the page did not follow a revocation that was about to
 happen, and showed the old state until somebody loaded it again.
+
+## What a fresh reading changed
+
+After the seven parts, everything since `v0.1.0` was read once more by readers who had not written it. What
+they found is mended. This is what it changed in what was decided above:
+
+- **Nothing is revoked without a person's word.** Rootwell had an old certificate revoked as soon as one
+  watched website or one place showed the new one. A second server with the same certificate, which Rootwell
+  knows nothing of, would have shut its visitors out, for good. What Rootwell sees can hold a revocation back,
+  and never allow one. The word is "It is installed", or "Revoke now", and both say what follows.
+- **The order after a copy was taken is another.** The password and the phone come right after the new
+  instance key, for whoever can sign in could take the new keys too. And the `CAA` record belongs to the
+  steps, and is no longer only an offer: with an old DNS key somebody may have proven the names for an account of
+  their own, which then needs no DNS key for a while.
+- **An account somebody took is followed by one with a new key.** Agreeing again used the key that was there,
+  which is the one they have.
+- **A name that a wildcard beside it speaks for is left out,** for Let's Encrypt refuses both in one order.
+  Where a person types both, the page says so.
+- **A `CNAME` that a wildcard gives is none for the proof.** It is gone at the moment the proof is written at
+  that name.
+- **A key that replaces another has to be good for all of it.** Rootwell keeps the one before until then. One
+  token at deSEC may serve several domains, and the page lists them together.
+- **At deSEC a value of another program can be lost,** when that program writes at the same name in the moment
+  between Rootwell's look and its change. deSEC knows no "only if it is as it was". Borte and Rootwell on
+  one record would be such a case. Names of their own avoid it.
+- **A clock that is wrong has its own reason.** A certificate that is not valid yet by the server's clock was
+  called a mistake of Let's Encrypt, and the next order would have brought another. When the clock is far
+  ahead, nothing that goes by it is deleted.
+- **A list that is full is found before the order,** and not after a certificate was made that has no room.
+- **When the account was taken, one press leads on.** "Make a new key" said that the terms have to be agreed to, and
+  the page had no way to do that. Now it opens that step.
+
+## One more module
+
+The reader for the DNS takes questions and answers apart with `dns/dnsmessage` of `golang.org/x/net`, the seventh
+module a release is built with. This record was missing until the fresh reading.
+
+- **Whose it is:** the Go project's, under Go's own licence, and moved along with every version of Go. Go's
+  standard library carries a copy of this package and uses it for every name it looks up, but does not offer it to
+  programs. Rootwell needs it to ask one name server of its choice, and to see a `CNAME` that leads nowhere.
+- **How much of it:** this one package. It imports nothing but two packages of the standard library, and brings no
+  other module. One file of Rootwell uses it, which `internal/architecture/dependencies_test.go` holds.
+- **Its faults:** the Go project lists 39 for the whole module on 1 January 2027, nearly all in its readers for
+  HTML and HTTP/2, which no release contains. One is in this package: an answer with a broken `SVCB` or `HTTPS` record ended
+  the program (GO-2026-5942). It is mended since `v0.56.0`, and Rootwell has `v0.65.0`. `govulncheck` reads it on every
+  change, and every night.
+- **Its limits:** an answer is at most 64 KiB, and is read with a time limit. `FuzzDNSAnswer` holds that no answer ends
+  Rootwell.
+- **Instead of it** there would be a reader of our own for what anybody on the way can send. Borte made the same choice.
 
 ## Tried, and still to be tried
 
 - Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a
   `CNAME` that leads to a name without records yet, which is what the first look at a name
   finds. So Rootwell gets a small reader for that one question, as Borte has.
-- Still open: how long deSEC takes today with 25 names in one order. It takes 300 changes a day for a zone.
+- deSEC takes 300 changes a day for a zone, and 50 questions a minute for an account. Rootwell asks for all proofs
+  of a zone at once and writes them at once, so 25 names need a few requests. This is held by a test, and was not
+  tried with deSEC itself.
 
 ## Sources
 

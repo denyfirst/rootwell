@@ -459,7 +459,14 @@ func renewalRefused(w http.ResponseWriter, err error) {
 		http.Error(w, "the renewals could not be read or kept", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusConflict, map[string]string{"error": renewal.Say(err)})
+	writeJSON(w, http.StatusConflict, refusalOutput{renewal.Say(err), renewal.NeedsTerms(err)})
+}
+
+// refusalOutput is what a person reads, and whether agreeing to the terms of Let's
+// Encrypt mends it.
+type refusalOutput struct {
+	Error string `json:"error"`
+	Terms bool   `json:"terms,omitempty"`
 }
 
 type deliveryInput struct {

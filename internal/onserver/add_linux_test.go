@@ -554,7 +554,7 @@ func TestSystemdIsPutRight(t *testing.T) {
 		if change(); name == "no longer that place" {
 			continue
 		}
-		if err := s.List(t.Context(), &out); err == nil || !strings.Contains(err.Error(), "sudo rootwell-deliver repair") {
+		if err := s.List(t.Context(), &out); err == nil || !strings.Contains(err.Error(), "sudo /usr/local/sbin/rootwell-deliver repair") {
 			t.Errorf("%s: %v", name, err)
 		}
 		m.silent = false

@@ -1116,7 +1116,7 @@ func TestWhatIsListed(t *testing.T) {
 	}
 	var said strings.Builder
 	if err := s.List(t.Context(), &said); err == nil || !strings.Contains(err.Error(), "these in /etc/rootwell/delivery cannot be used: broken. ") ||
-		!strings.Contains(err.Error(), "sudo rootwell-deliver repair") {
+		!strings.Contains(err.Error(), "sudo /usr/local/sbin/rootwell-deliver repair") {
 		t.Errorf("the one that is broken, and systemd that knows nothing: %v", err)
 	}
 	if want := "mail\n  its files cannot be used: it is not there\n  /etc/mail/mail.pem\n  read by container mail\n" +

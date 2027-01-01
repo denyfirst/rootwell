@@ -141,7 +141,7 @@ func (s *Server) Add(ctx context.Context, in io.Reader, out io.Writer) error {
 		case !p.reads() || slices.Contains(have[at].programs(), p.called()):
 			return errors.New("these files are kept up to date already, as " + have[at].name + ". Nothing was changed")
 		case !have[at].reads():
-			return errors.New("these files are kept up to date already, as " + have[at].name + ", with no program that is told. To name one: sudo rootwell-deliver remove " + have[at].name + ", and then start this again. Nothing was changed")
+			return errors.New("these files are kept up to date already, as " + have[at].name + ", with no program that is told. To name one: sudo /usr/local/sbin/rootwell-deliver remove " + have[at].name + ", and then start this again. Nothing was changed")
 		}
 		return s.join(ctx, t, have[at], p.place)
 	}
@@ -661,7 +661,7 @@ func (s *Server) save(ctx context.Context, p place, edit func(place) (place, err
 	before := ""
 	if edit == nil {
 		if _, err := os.Lstat(at); !errors.Is(err, fs.ErrNotExist) {
-			return errors.New(at + " is there already. If nothing is kept up to date by that name, take it away first: sudo rootwell-deliver remove " + p.name)
+			return errors.New(at + " is there already. If nothing is kept up to date by that name, take it away first: sudo /usr/local/sbin/rootwell-deliver remove " + p.name)
 		}
 		if slices.ContainsFunc(have, func(h place) bool { return overlap(h, p) }) {
 			return errors.New("these files are kept up to date already. Nothing was changed")
@@ -724,7 +724,7 @@ func (s *Server) List(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	if len(all) == 0 {
-		t.say("Rootwell keeps nothing up to date on this server. This adds something: sudo rootwell-deliver add\n")
+		t.say("Rootwell keeps nothing up to date on this server. This adds something: sudo /usr/local/sbin/rootwell-deliver add\n")
 	}
 	for _, p := range all {
 		what := "its files cannot be used"
@@ -744,10 +744,10 @@ func (s *Server) List(ctx context.Context, out io.Writer) error {
 	}
 	var wrong []error
 	if len(damaged) > 0 {
-		wrong = append(wrong, fmt.Errorf("these in %s cannot be used: %s. rootwell-deliver did not make them so, or somebody else than root can change them. Take each away with sudo rootwell-deliver remove and its name, and add it again", Places, strings.Join(damaged, ", ")))
+		wrong = append(wrong, fmt.Errorf("these in %s cannot be used: %s. rootwell-deliver did not make them so, or somebody else than root can change them. Take each away with sudo /usr/local/sbin/rootwell-deliver remove and its name, and add it again", Places, strings.Join(damaged, ", ")))
 	}
 	if len(all) > 0 && !s.arranged(ctx, all) {
-		wrong = append(wrong, errors.New("systemd does not listen for Rootwell as it should. This puts it right: sudo rootwell-deliver repair"))
+		wrong = append(wrong, errors.New("systemd does not listen for Rootwell as it should. This puts it right: sudo /usr/local/sbin/rootwell-deliver repair"))
 	}
 	return errors.Join(wrong...)
 }

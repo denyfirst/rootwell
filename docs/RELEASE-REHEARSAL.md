@@ -26,8 +26,8 @@ The install and backup commands are in
   backup; `rootwelld restore` has its own tests.
 - **Reproducible build:** two separate checkouts and build caches run the
   release's own `scripts/build.sh` on the same commit. Every file a release
-  carries must match byte for byte: the offline tools, `rootwelld`, the
-  container image and its compose file. A changed or missing output fails
+  carries must match byte for byte: the offline tools, `rootwelld`, `rootwell-deliver`,
+  the container image and its compose file. A changed or missing output fails
   the check.
 
 None of this is a cross-version upgrade on a real host, a live CA or
@@ -47,8 +47,10 @@ Cloudflare test, or an independent audit.
   installer as that review left them, `v0.1.0-rc8` the first with the signing
   and build scripts as ADR 0122 left them, and `v0.1.0-rc9`, `v0.1.0-rc10` and
   `v0.1.0-rc15` the first with the signing script as ADR 0124, ADR 0125 and ADR
-  0133 left it. No release script has changed since; `v0.1.0-rc11` to
-  `v0.1.0-rc14` were made for the owner's test on a rented server.
+  0133 left it; `v0.1.0-rc11` to `v0.1.0-rc14` were made for the owner's test on a
+  rented server. Since `v0.1.0` the build, the check of the list and the installer
+  have changed, for `rootwell-deliver` belongs to a release now. A dry run with them,
+  `v0.2.0-rc1`, is still to come.
 - **Install, upgrade, going back and removal**, on a new Ubuntu machine on
   30 November 2026, from release builds signed with a throwaway key: the
   upgrade kept everything, going back restored the copy it made, Rootwell

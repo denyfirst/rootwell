@@ -72,12 +72,12 @@ git merge-base --is-ancestor "${commit}" "${main}" ||
 	refuse "${tag} is on ${commit}, which is not in ${main}'s history: a release is cut from the default branch"
 
 # Pasted as they stand: a page that still names another release, or none,
-# would hand a person an older one or nothing.
+# would hand a person an older one or nothing. The lines for Windows say $V = "…".
 case "${tag}" in
 *-rc*) ;;
 *)
 	for page in docs/install.md docs/verify.md; do
-		lines=$(git show "${commit}:${page}" 2>/dev/null | tr -d '\r' | sed -n 's/^V=//p' | LC_ALL=C sort -u)
+		lines=$(git show "${commit}:${page}" 2>/dev/null | tr -d '\r' | sed -n -e 's/^V=//p' -e 's/^\$V = "\(.*\)"$/\1/p' | LC_ALL=C sort -u)
 		[ "${lines}" = "${tag}" ] ||
 			refuse "${tag}'s own ${page} does not set V=${tag} in its lines, and nothing else"
 	done

@@ -66,10 +66,12 @@ signed() { # $1 key, $2 tag, [$3 commit]
 	git -c user.signingkey="${tmp}/$1" tag -s -m "$2" "$2" "${3:-HEAD}"
 }
 
-pages() { # $1 the release install.md's two blocks name, $2 the one verify.md names
+# $1 the release install.md's two blocks name, $2 the one verify.md names, [$3 the
+# second block's], [$4 the one in the lines for Windows]
+pages() {
 	mkdir -p docs
 	printf 'Paste:\nV=%s\nand:\nV=%s\n' "$1" "${3-$1}" >docs/install.md
-	printf 'V=%s\n' "$2" >docs/verify.md
+	printf 'V=%s\nand on Windows:\n$V = "%s"\n' "$2" "${4-$2}" >docs/verify.md
 	git add docs
 }
 
@@ -96,6 +98,9 @@ signed maintainer v1.1.3
 pages v1.1.4 v1.1.4
 commit 'the pages name the next release'
 signed maintainer v1.1.4
+pages v1.1.5 v1.1.5 v1.1.5 v1.1.4
+commit 'the lines for Windows still name the release before'
+signed maintainer v1.1.5
 git tag v1.0.2
 git tag -a -m 'not signed' v1.0.3
 signed stranger v1.0.4
@@ -153,6 +158,7 @@ refused v1.1.0 'a release its verify page does not name' "v1.1.0's own docs/veri
 refused v1.1.1 'a release one of its install blocks does not name' "v1.1.1's own docs/install.md does not set V=v1.1.1"
 refused v1.1.2 'a release whose install page names none' "v1.1.2's own docs/install.md does not set V=v1.1.2"
 refused v1.1.3 'a release without an install page' "v1.1.3's own docs/install.md does not set V=v1.1.3"
+refused v1.1.5 'a release its lines for Windows do not name' "v1.1.5's own docs/verify.md does not set V=v1.1.5"
 refused v1.0.2 'a lightweight tag' 'not an annotated tag'
 refused v1.0.3 'an annotated tag nobody signed' 'not signed by a key in'
 refused v1.0.4 'a tag signed by a key nobody trusts' 'not signed by a key in'

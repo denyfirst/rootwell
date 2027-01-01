@@ -39,10 +39,10 @@
     }
     const text = await response.text();
     if (!response.ok) {
-      let said = "";
-      try { said = JSON.parse(text).error || ""; } catch { said = ""; }
+      let said = "", terms = false;
+      try { ({ error: said, terms } = JSON.parse(text)); } catch { said = ""; }
       const ended = response.status === 401;
-      throw Object.assign(new Error(typeof said === "string" && said && said.length < 400 ? said : ended ? "Your session has ended. Sign in again." : "That did not work. Try again."), { ended });
+      throw Object.assign(new Error(typeof said === "string" && said && said.length < 400 ? said : ended ? "Your session has ended. Sign in again." : "That did not work. Try again."), { ended, terms: terms === true });
     }
     return text ? JSON.parse(text) : null;
   }
@@ -404,7 +404,8 @@
 
   // ── The way of a renewal ───────────────────────────────────────────────
   // kind: "new" for typed names, "own" for a certificate that is here, "mend" for a
-  // renewal that waits for a person, and "key" for a new key in the place of one.
+  // renewal that waits for a person, "key" for a new key in the place of one, and "terms"
+  // for another account when Let's Encrypt does not know the one there is.
 
   const steps = ["way-names", "way-terms", "way-dns", "way-on"];
   const marks = steps.map((id) => $(id).querySelector(".way-mark"));
@@ -426,9 +427,13 @@
     for (const input of $("way").querySelectorAll("input:not([type=radio])")) input.value = "";
     note();
     tell();
-    $("way-title").textContent = way.kind === "key" ? "A new DNS key" : way.kind === "mend" ? "Mend the renewal of " + short(way.names) : "New renewal";
-    $("way-names").hidden = $("way-terms").hidden = $("way-on").hidden = way.kind === "key";
-    if (way.kind === "key") $("way-dns").setAttribute("data-alone", ""); else $("way-dns").removeAttribute("data-alone");
+    $("way-title").textContent = way.kind === "key" ? "A new DNS key" : way.kind === "terms" ? "A new account at Let's Encrypt" : way.kind === "mend" ? "Mend the renewal of " + short(way.names) : "New renewal";
+    // A new key and a new account are one step each.
+    const alone = { key: "way-dns", terms: "way-terms" }[way.kind];
+    for (const id of steps) {
+      $(id).hidden = Boolean(alone) && id !== alone;
+      if (id === alone) $(id).setAttribute("data-alone", ""); else $(id).removeAttribute("data-alone");
+    }
     drawOwn();
     $("way").hidden = false;
     draw();
@@ -471,6 +476,7 @@
 
   function stepNow() {
     if (way.kind === "key") return 2;
+    if (way.kind === "terms") return 1;
     if (!way.names.length) return 0;
     if (!state.account || way.terms) return 1;
     return !way.paths || way.paths.some((p) => !p.place) ? 2 : 3;
@@ -488,7 +494,7 @@
     $("way-terms-done").textContent = state.account ? "You agreed to its terms on " + ui.formatDate(state.account.agreed) : "";
     $("way-dns-done").textContent = "Rootwell can write every proof it needs.";
     // Whoever uses the keyboard goes on where the page does.
-    if (way.step !== undefined && way.step !== now && way.kind !== "key") $(steps[now]).querySelector("h4").focus();
+    if (way.step !== undefined && way.step !== now && !["key", "terms"].includes(way.kind)) $(steps[now]).querySelector("h4").focus();
     way.step = now;
     if (now === 1) void readTerms();
     if (now === 2) {
@@ -525,7 +531,7 @@
       mine.link = got.terms;
       $("terms").hidden = false;
       $("agree").disabled = false;
-      note();
+      note("bad", mine.why);
     } catch (failure) {
       if (way !== mine) return;
       mine.link = "";
@@ -728,6 +734,11 @@
     }
     await load();
     if (way !== mine) return;
+    if (mine.kind === "terms") {
+      closeWay();
+      tell("good", "Rootwell has a new account at Let's Encrypt. A CAA record that names the one before needs the new line, under “Let nobody else get certificates for your names”.");
+      return;
+    }
     mine.terms = false;
     note();
     drawWay();
@@ -745,7 +756,14 @@
   $("turn-on").addEventListener("click", (event) => press(event.currentTarget, status, turnOn));
 
   $("go-on").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/go-on", {}, "Renewals go on.")));
-  $("account-key").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/account-key", {}, "The account has a new key, and the old one opens nothing any more.")));
+  $("account-key").addEventListener("click", (event) => press(event.currentTarget, $("status"), async () => {
+    try {
+      await change("/api/renewals/account-key", {}, "The account has a new key, and the old one opens nothing any more.");
+    } catch (failure) {
+      if (!failure.terms) throw failure;
+      openWay({ kind: "terms", why: failure.message });
+    }
+  }));
   $("stolen").addEventListener("click", (event) => press(event.currentTarget, $("status"), async () => {
     const renewed = new Set(state.renewals.map((r) => r.certificate));
     const others = records.filter((r) => r.has_private_key && !r.replaced_by && !renewed.has(r.fingerprint) && Date.parse(r.not_after) > Date.now());

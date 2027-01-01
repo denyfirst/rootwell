@@ -232,9 +232,6 @@ func (e *Engine) NewAccountKey(ctx context.Context) error {
 	}
 	defer e.give()
 	a, err := e.account(ctx) // ends an earlier change first
-	if errors.Is(err, letsencrypt.ErrAccount) {
-		return ErrNoAccount
-	}
 	if err != nil {
 		return err
 	}

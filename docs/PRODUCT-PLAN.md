@@ -85,7 +85,6 @@ The pages in the menu:
 | Alerts | Where Rootwell writes when a certificate comes close to its end |
 | Account | Password, phone codes, recovery codes |
 | Installation | How browsers reach Rootwell; a backup |
-
 | Renewals | Certificates Rootwell gets and renews by itself: how each is doing, what it needs, where it goes |
 
 **Renewals** came back to the menu on 1 January 2027 (Phase 3c).

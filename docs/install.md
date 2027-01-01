@@ -433,7 +433,7 @@ website runs on this same server. What Rootwell may replace, you say here once
 for each website, as root:
 
 ```sh
-sudo rootwell-deliver add
+sudo /usr/local/sbin/rootwell-deliver add
 ```
 
 It shows the certificates that nginx, Apache and HAProxy use here, and asks
@@ -441,10 +441,15 @@ which one Rootwell is to keep up to date. The settings of your web server stay a
 they are. Then open the certificate in Rootwell and choose
 **Put it on this server**.
 
-- `sudo rootwell-deliver list` shows what it keeps up to date, and
-  `sudo rootwell-deliver remove` with the name of one ends that. The files stay,
+- `sudo /usr/local/sbin/rootwell-deliver list` shows what it keeps up to date, and
+  `remove` with the name of one, in place of `list`, ends that. The files stay,
   and your website goes on with them.
-- It needs systemd, as Debian and Ubuntu have it.
+- Does another program, a mail server say, read the same files? `add` offers to
+  have that one told too.
+- If `list` says that nothing listens for Rootwell, `repair` in its place mends
+  that.
+- It needs systemd, as Debian and Ubuntu have it. A website in a container of its own
+  works too.
 - Rootwell itself sees none of these files. All it can say is which of its
   certificates is for which of the places you made; the program looks at each one
   before it takes it
@@ -531,7 +536,10 @@ more first; they start it again and change nothing else.
   it only if everything in it opens with the key file. If it does not, the
   release that ran starts again.
 - The certificates come back as they were before the upgrade; anything done
-  after it is not in the copy.
+  after it is not in the copy. A certificate that Rootwell got since then stays on
+  the website, but nobody is reminded of its end: write its day down, or add it again.
+- Do not restore a backup the newer release made under the older one: it may not show
+  the certificates in it.
 - If Rootwell renewed certificates by itself, that waits now, as after any
   restore: press **Go on with renewals** on the Renewals page.
 - `v0.1.0` renews nothing by itself and puts nothing in its place. Websites keep
@@ -556,7 +564,7 @@ downloaded to install again included:
 
 ```sh
 cd /etc/rootwell && sudo docker compose down
-for f in delivery/*.json; do test ! -e "$f" || { f="${f##*/}"; sudo rootwell-deliver remove "${f%.json}"; }; done
+for f in delivery/*.json; do test ! -e "$f" || { f="${f##*/}"; sudo /usr/local/sbin/rootwell-deliver remove "${f%.json}"; }; done
 sudo docker image prune -a -f --filter label=org.opencontainers.image.source=https://github.com/denyfirst/rootwell
 cd && sudo rm -rf /srv/rootwell /etc/rootwell /usr/local/sbin/rootwell-deliver && rm -rf rootwell-v*
 ```

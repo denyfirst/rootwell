@@ -406,7 +406,7 @@ var says = []struct {
 	{dnsplace.ErrDown, "The DNS service did not answer. Try again in a moment."},
 	{dnsplace.ErrAnswer, "The DNS service answered with something Rootwell cannot use."},
 
-	{letsencrypt.ErrAccount, "Let's Encrypt does not know Rootwell's account any more. Agree to its terms again: that makes a new one."},
+	{letsencrypt.ErrAccount, "Let's Encrypt does not know Rootwell's account any more. If nobody of yours closed it, somebody has taken it. Agree to the terms again: that makes a new account, with a new key."},
 	{letsencrypt.ErrTerms, "The terms changed a moment ago. Read them again."},
 	{letsencrypt.ErrLimit, "Let's Encrypt asks to wait. Try again in an hour."},
 	{letsencrypt.ErrDown, "Let's Encrypt did not answer. Try again in a moment."},
@@ -414,6 +414,12 @@ var says = []struct {
 
 	{certstore.ErrFull, "Rootwell keeps 500 certificates, and has no room for another. Delete some that nobody needs."},
 	{context.DeadlineExceeded, "It took too long. Try again in a moment."},
+}
+
+// NeedsTerms reports whether what a person asked for was not done because Rootwell has no
+// account at Let's Encrypt, or none any more. Agreeing to the terms makes one.
+func NeedsTerms(err error) bool {
+	return errors.Is(err, ErrNoAccount) || errors.Is(err, letsencrypt.ErrAccount)
 }
 
 // Say tells a person why what they asked for was not done. It holds nothing Let's

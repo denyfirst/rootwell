@@ -39,7 +39,7 @@ server goes in. The socket is not on the network, and only Rootwell's user reach
 Once for each website, on the server:
 
 ```
-sudo rootwell-deliver add
+sudo /usr/local/sbin/rootwell-deliver add
 ```
 
 It shows the certificates that nginx, Apache and HAProxy use on this server, and asks which one
@@ -49,6 +49,12 @@ settings changes: the same files stay in use, with new content.
 Where a website has no certificate yet, it makes the two files with a placeholder in them, and says
 which lines go into the settings. For another program it asks for the files and for the program.
 Files that are links, as Certbot makes them, are left to who made them.
+
+Where several programs read the same files, as a web server and a mail server may, one place holds up to
+six of them. `add` offers to put a further program to a place that is there.
+
+`list` shows the places and what is wrong with one, and says when nothing listens for Rootwell. `repair` then
+makes the units for systemd anew and has it listen again.
 
 Then, in Rootwell, on the certificate: "Put it on this server", which needs a fresh code. From then on
 each newer one goes there by itself, whether Rootwell renewed it or a person saved it.
@@ -62,7 +68,10 @@ It takes nothing on trust from Rootwell, for that is the side that is open to br
   another one,
 - one that was issued before the one that is there: a Rootwell brought back from an old copy must not
   put an old certificate over a new one. When each was issued counts, and not when it ends, or nobody
-  could go from a certificate of a year to one of 45 days,
+  could go from a certificate of a year to one of 45 days. One that is over, or that a server made for
+  itself, holds nothing back,
+- any certificate where something lies that Rootwell did not put there. With each request Rootwell names
+  what it may have put there before. Only when a person has it put there, whatever is there is replaced,
 - certificates that do not sign each other in the order they came,
 - files that are links, or in a folder where somebody else than root can write.
 
@@ -76,13 +85,20 @@ Owner, group, rights and access list of the files stay as they were.
 2. The files that are there are kept, under names of their own, until the program has taken the new ones.
    After that they stay as "previous".
 3. The new ones take their place, the key first and then the certificate.
-4. The program reads them: a reload, or a restart where it knows no reload.
+4. The program reads them: a reload, or a restart where it knows no reload. Further programs of the place
+   follow once the first has taken them. Where one of these does not, the files stay, and a person is told.
 5. The helper asks the website on this server for its certificate and compares. It trusts nobody while it
    asks, so it refuses every certificate, and the visit ends before anything is said. The log of the web
    server may name such visits: they come from the server itself, and end with "bad certificate".
 
 A program that knows only a restart is restarted for a new certificate, and never again for the same
 one: each restart takes it away from who uses it.
+
+**A program in a container gets the signal `HUP` from the helper itself,** sent to its first process. Docker
+offers `docker kill --signal=HUP` for this. But Docker takes any `docker kill` for a person's wish to stop the
+container, and does not start it again when the server starts (tried with Docker 29.1). So Docker is asked for
+the process, the process is held, and Docker is asked once more whether it is still that one before the signal
+goes. One that has ended is started with `docker restart`.
 
 **The files before come back** when the web server does not take the new ones, or when it answered
 before and no longer does. So a certificate that is wrong for the web server does not take the website down.
@@ -96,8 +112,9 @@ such a file out, and says how to have all of it in one.
 
 **A server that is switched off between the two files** would have a key that is not the
 certificate's, and its web server would not start. So the program also runs once at each start of the
-server, before any web server, and finishes what was begun or takes it back. If it was a new certificate
-that no program had tried yet, the one before is still kept, and can still come back.
+server, before any web server, and finishes what was begun or takes it back. A new certificate that no program
+was seen to take goes back then, as long as the one before is valid: the web server would start with one
+that may be wrong for it, and nobody would look. Rootwell had no answer, and hands it over again.
 
 ### When it counts as done
 
@@ -111,19 +128,23 @@ the files and did not complain.
 - **It tries again** after five minutes, an hour, two hours, and so on up to a day. What the web server
   refused is tried once a day, for each try has it read all of its settings.
 - **It does not try again by itself** when the program did not start with the new certificate, no
-  longer answered, or showed it without those that lead to its root. Another try would trouble the
+  longer answered, or showed it without those that lead to its root, or when a further program at the place did
+  not take it. Another try would trouble the
   website once more. A person says "again", or a newer certificate comes.
 - **The reminders of the old certificate go on,** and say why the new one is not in place. This also
   holds for a certificate a person saved, which nobody would be reminded of otherwise.
 - **Once a day Rootwell looks whether its certificate is still there.** When somebody put another one
-  there, it says so on its page and leaves it alone: they may have had a reason.
+  there, it says so on its page and leaves it alone: they may have had a reason. A newer certificate does not
+  go there either, until a person has it put there again.
+- **When the helper ends without an answer,** Rootwell says that, and names the line that shows its log.
 - **After a restore** nothing is put anywhere until a person says "Go on".
 
 ### The program's own rights
 
 The helper is root, for it changes root's files. What it may do is still kept small. Systemd starts it
 for one request, with nothing of the server writable but the folders of its places, no way out but
-to the website on this server, and few of root's powers. It keeps nothing, opens no port, and reads at
+to the website on this server, and few of root's powers: those over the owner and the rights of files, and, only where
+a place has a container, the one to signal another user's process. It keeps nothing, opens no port, and reads at
 most one small request. The one way it has to other programs is to ask systemd or Docker for a reload
 or a restart, and it asks for the one that stands in the place's file.
 
