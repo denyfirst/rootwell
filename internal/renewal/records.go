@@ -30,6 +30,7 @@ const (
 	kindMade       = "renewal-made"        // when certificates were asked for, by their names
 	kindHold       = "renewal-hold"        // there while nothing may go out
 	kindWait       = "renewal-wait"        // a certificate whose newer one is not installed, as far as is known
+	kindRevoke     = "renewal-revoke"      // a certificate whose key somebody else may have
 
 	maxPlaces = 10
 )
@@ -63,8 +64,10 @@ type Order struct {
 	ID   string `json:"id"`
 	Step Step   `json:"step"`
 	// Trial is an order that proves the names and stops before the certificate.
-	Trial bool      `json:"trial,omitempty"`
-	Began time.Time `json:"began"`
+	Trial bool `json:"trial,omitempty"`
+	// Exposed says that somebody else may have the key made for it: another follows.
+	Exposed bool      `json:"exposed,omitempty"`
+	Began   time.Time `json:"began"`
 	// Address is where the order is at Let's Encrypt.
 	Address string `json:"address,omitempty"`
 	// Written is when the proofs were in the DNS, and Shown when every name server

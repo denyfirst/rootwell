@@ -155,7 +155,7 @@ var onlyFrom = map[string][]string{
 	module + "internal/browserpfximport": {"cmd/rootwell-browser/pfx_import_js.go"},
 	// The Go team's ACME client, and their reader of DNS messages, stay where what
 	// they are given and give back is held to Rootwell's own rules.
-	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go"},
+	"golang.org/x/crypto/acme":        {"internal/letsencrypt/account.go", "internal/letsencrypt/letsencrypt.go", "internal/letsencrypt/order.go", "internal/letsencrypt/revoke.go"},
 	"golang.org/x/net/dns/dnsmessage": {"internal/dnslook/dnslook.go"},
 	// The engine of the renewals alone uses these.
 	module + "internal/letsencrypt": {"internal/renewal/account.go", "internal/renewal/engine.go", "internal/renewal/given.go", "internal/renewal/order.go", "internal/renewal/reasons.go"},
@@ -170,7 +170,7 @@ var onlyFrom = map[string][]string{
 	// What Rootwell says to the program beside it, and what each side makes of it.
 	module + "internal/handover": {"internal/delivery/delivery.go", "internal/delivery/reasons.go", "internal/delivery/run.go",
 		"internal/onserver/add_linux.go", "internal/onserver/place.go", "internal/onserver/serve_linux.go", "internal/onserver/server_linux.go"},
-	module + "internal/delivery": {"internal/renewal/engine.go", "internal/renewal/installed.go", "cmd/rootwelld/gate.go", "cmd/rootwelld/renewals_api.go"},
+	module + "internal/delivery": {"internal/renewal/engine.go", "internal/renewal/installed.go", "internal/renewal/revoke.go", "cmd/rootwelld/gate.go", "cmd/rootwelld/renewals_api.go"},
 	// What it does as root is in no other program.
 	module + "internal/onserver": {"cmd/rootwell-deliver/main_linux.go"},
 	// The service alone runs it. A restore is where its hold begins.

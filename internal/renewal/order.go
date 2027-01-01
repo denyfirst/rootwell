@@ -26,7 +26,7 @@ import (
 // begin starts an order for r. A trial makes no key: it ends before the
 // certificate. The key of any other is sealed before Let's Encrypt is asked for
 // anything.
-func (e *Engine) begin(r Renewal, trial bool, old saved) error {
+func (e *Engine) begin(r Renewal, trial bool, s sight) error {
 	now := e.now()
 	var key []byte
 	defer func() { clear(key) }()
@@ -38,12 +38,16 @@ func (e *Engine) begin(r Renewal, trial bool, old saved) error {
 		}); err != nil {
 			return err
 		}
-		if len(m.At) >= perWeek {
+		most := perWeek
+		if slices.ContainsFunc(s.revocations, func(o Revocation) bool { return o.Certificate == r.Certificate }) {
+			most = perWeekMost
+		}
+		if len(m.At) >= most {
 			first := slices.MinFunc(m.At, time.Time.Compare)
 			return e.failed(r, &refusal{reason: OwnLimit, wait: first.Add(week).Sub(now)})
 		}
 		var err error
-		if key, err = keyLike(old); err != nil {
+		if key, err = keyLike(s.certificates[r.Certificate]); err != nil {
 			return e.failed(r, err)
 		}
 	}
@@ -449,7 +453,13 @@ func (e *Engine) finishing(ctx context.Context, r Renewal) error {
 		if err := put(t, kindWait, e.waitID(waits.Certificate), waits); err != nil {
 			return err
 		}
-		*r = Renewal{ID: r.ID, Names: r.Names, Added: r.Added, Certificate: fingerprint, Proven: now, Last: now}
+		exposed := r.Order.Exposed
+		*r = Renewal{ID: r.ID, Names: r.Names, Added: r.Added, Certificate: fingerprint, Proven: now, Last: now, Soon: exposed}
+		if exposed {
+			if err := e.expose(t, fingerprint, chain[0]); err != nil {
+				return err
+			}
+		}
 		return remove(t, kindNewKey, r.ID)
 	})
 	if err == nil {

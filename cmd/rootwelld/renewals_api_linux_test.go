@@ -155,7 +155,7 @@ func kept(t *testing.T, e *testEnv, cookie *http.Cookie, name string) string {
 
 func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 	g, cookie, e := readyGate(t)
-	if out, _ := renewalsOf(t, e, cookie); out.Held || out.Account != nil || out.Places == nil || out.Renewals == nil || out.Waiting == nil || out.Deliveries == nil {
+	if out, _ := renewalsOf(t, e, cookie); out.Held || out.Account != nil || out.Places == nil || out.Renewals == nil || out.Waiting == nil || out.Deliveries == nil || out.Revocations == nil {
 		t.Fatalf("with nothing yet: %+v", out)
 	}
 	atHome(g)
@@ -214,7 +214,7 @@ func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 // changes are every address that changes something, and looks those that only ask.
 var (
 	renewalChanges = []string{"/api/renewals/agree", "/api/renewals/account-key", "/api/renewals/key", "/api/renewals/key/remove", "/api/renewals/on", "/api/renewals/get",
-		"/api/renewals/off", "/api/renewals/now", "/api/renewals/installed", "/api/renewals/go-on", "/api/deliveries/attach", "/api/deliveries/detach", "/api/deliveries/now"}
+		"/api/renewals/off", "/api/renewals/now", "/api/renewals/installed", "/api/renewals/stolen", "/api/renewals/revoke", "/api/renewals/go-on", "/api/deliveries/attach", "/api/deliveries/detach", "/api/deliveries/now"}
 	renewalLooks = []string{"/api/renewals/terms", "/api/renewals/paths", "/api/deliveries/places"}
 )
 
@@ -359,6 +359,61 @@ func TestLinuxOneQuestionIsOutAtATime(t *testing.T) {
 			t.Error("the turn was not passed on")
 		}
 	})
+}
+
+// What is to be revoked is shown with what a person needs to know, and without the
+// certificate itself.
+func TestLinuxStolenKeysAreShownAndSaid(t *testing.T) {
+	g, cookie, e := readyGate(t)
+	a, _ := atHome(g)
+	plant(t, e.v)
+	fingerprint := kept(t, e, cookie, "shop.example.org")
+	on := post(t, e, cookie, "/api/renewals/on", map[string]any{"fingerprint": fingerprint})
+	var made struct{ ID string }
+	if on.code != http.StatusOK || json.Unmarshal(on.body, &made) != nil {
+		t.Fatalf("turned on: %d %s", on.code, on.body)
+	}
+	for _, c := range []struct {
+		route string
+		in    map[string]any
+		code  int
+	}{
+		{"stolen", map[string]any{"id": "0123456789abcdef0123456789abcdef"}, http.StatusConflict},
+		{"stolen", map[string]any{"id": made.ID}, http.StatusOK},
+		{"stolen", map[string]any{}, http.StatusOK},
+		// A person saved it, so it is replaced alone.
+		{"revoke", map[string]any{"fingerprint": fingerprint}, http.StatusConflict},
+		{"revoke", map[string]any{}, http.StatusConflict},
+	} {
+		if w := post(t, e, cookie, "/api/renewals/"+c.route, c.in); w.code != c.code {
+			t.Errorf("%s %v: %d %s", c.route, c.in, w.code, w.body)
+		}
+	}
+	state, err := a.Engine.State()
+	if err != nil || len(state.Renewals) != 1 || !state.Renewals[0].Soon || len(state.Revocations) != 0 || state.Own[fingerprint] {
+		t.Errorf("%+v, %v", state, err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); len(out.Renewals) != 1 || out.Renewals[0].Ours {
+		t.Errorf("one that a person saved: %+v", out.Renewals)
+	}
+
+	when := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	state.Own = map[string]bool{fingerprint: true}
+	state.Revocations = []renewal.Revocation{
+		{Certificate: "AA", DER: []byte("DER-OF-IT"), Names: []string{"a.example.org"}, Ends: when, Since: when, Now: true},
+		{Certificate: "BB", Names: []string{"b.example.org"}, Ends: when, Tries: 1, Trouble: renewal.NoAccount, Next: when},
+		{Certificate: "CC", Names: []string{"c.example.org"}, Ends: when, Done: when},
+	}
+	a.state = &state
+	out, body := renewalsOf(t, e, cookie)
+	if strings.Contains(body, "DER-OF-IT") || strings.Contains(body, "REVSLU9GLUlU") || !out.Renewals[0].Ours || len(out.Revocations) != 3 {
+		t.Fatalf("%s", body)
+	}
+	one, two, three := out.Revocations[0], out.Revocations[1], out.Revocations[2]
+	if one.Certificate != "AA" || one.Names[0] != "a.example.org" || !one.Ends.Equal(when) || !one.Now || one.Text != "" || !one.Done.IsZero() ||
+		!strings.Contains(two.Text, "Agree to its terms again") || !two.Next.Equal(when) || two.Now || !three.Done.Equal(when) {
+		t.Errorf("%s", body)
+	}
 }
 
 // The page asks again by itself while something runs. That is nobody's use of it.

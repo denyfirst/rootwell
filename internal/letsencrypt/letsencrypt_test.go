@@ -429,6 +429,54 @@ func TestTheAccountsKeyIsChanged(t *testing.T) {
 	}
 }
 
+// The reason is always that somebody else may have the key. One that was revoked before
+// is what was asked for.
+func TestACertificateIsRevoked(t *testing.T) {
+	ctx := context.Background()
+	a, c := startAuthority(t)
+	a.account = true
+	der := issue(t, leaf(testNames), a.ca.middle, newKey(t).Public(), a.ca.middleKey).Raw
+	if err := c.Revoke(ctx, der); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"certificate":"` + base64.RawURLEncoding.EncodeToString(der) + `","reason":1}`; a.payloads["/revoke"] != want {
+		t.Errorf("it was asked for %s", a.payloads["/revoke"])
+	}
+	a.say["/revoke"] = problem(400, "alreadyRevoked", nil)
+	if err := c.Revoke(ctx, der); err != nil {
+		t.Errorf("revoked before: %v", err)
+	}
+	for _, refused := range []struct {
+		say  func(http.ResponseWriter, *http.Request) bool
+		want error
+	}{
+		{problem(403, "unauthorized", nil), ErrAnswer}, {problem(400, "malformed", nil), ErrAnswer},
+		{problem(500, "serverInternal", nil), ErrDown}, {problem(429, "rateLimited", nil), ErrLimit},
+	} {
+		a.say["/revoke"] = refused.say
+		if err := c.Revoke(ctx, der); !errors.Is(err, refused.want) || strings.Contains(err.Error(), words) {
+			t.Errorf("refused: %v, not %v", err, refused.want)
+		}
+	}
+	asked := len(a.seen)
+	for _, bad := range [][]byte{nil, []byte("no certificate"), der[:len(der)-1]} {
+		if err := c.Revoke(ctx, bad); !errors.Is(err, ErrInput) || len(a.seen) != asked {
+			t.Errorf("no certificate, and it was asked for: %v", err)
+		}
+	}
+	a, c = startAuthority(t)
+	if err := c.Revoke(ctx, der); !errors.Is(err, ErrAccount) || count(a.seen, "/revoke") != 0 {
+		t.Errorf("a key without an account: %v", err)
+	}
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("another host was asked") }))
+	defer other.Close()
+	a, c = startAuthority(t)
+	a.account, a.field, a.elsewhere = true, "revokeCert", other.URL+"/x"
+	if err := c.Revoke(ctx, der); !errors.Is(err, ErrAnswer) {
+		t.Errorf("an address elsewhere: %v", err)
+	}
+}
+
 func TestAnOrderIsForTheNamesAskedFor(t *testing.T) {
 	ctx := context.Background()
 	for what, names := range map[string][]string{

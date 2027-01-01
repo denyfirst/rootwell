@@ -8,6 +8,37 @@ This list guards the CLI, certificate-inspection, offline TLS verification,
 and certificate/private-key match boundaries. File-writing invariants are
 added with the code that first creates those risks.
 
+## C135 — A key somebody else may have is replaced at once, and its certificate revoked once nothing uses it (ADR 0135)
+
+**Everything such a person could have is replaced.** At a person's word, for one certificate or for all,
+each one Rootwell renews comes anew with a new key, without waiting for a day or a pause. An order that ran
+at that moment is not trusted either: what comes of it is replaced again. The certificates before are
+on the list too, until they end.
+
+**What is in use is not revoked.** A certificate is left alone while a newer one has not its place, while a
+server waits for a person to install the newer one, while a watched website or Rootwell's own pages show it,
+and while it lies at a place on this server. What cannot be read counts as in use. Only a person, with a code of
+the last ten minutes, has it revoked before that, after they read what it does to the website.
+
+**It is done, and it is said.** What is to be revoked is in the vault before anything goes out, as a whole
+certificate, so deleting it from the list takes back nothing. Stopped at any point, Rootwell goes on. What
+fails is shown and tried again, ever more seldom, and holds up no renewal. Nothing is revoked after a restore
+until a person lets renewals go on.
+
+**Only Rootwell's own.** It asks to revoke nothing but what it got itself and a person named, always for the reason
+that the key is known, and only at Let's Encrypt's own address. Where a person brought the certificate, the page
+says who has to revoke it.
+
+Guarded by `TestAStolenKeyIsReplacedAndItsCertificateRevoked`, `TestWhatIsInUseIsNotRevoked`,
+`TestAPersonHasItRevokedAtOnce`, `TestAKeyThatIsMadeAlreadyIsReplacedToo`, `TestEveryKeyIsReplaced`,
+`TestAStolenKeyWaitsForNoPause`, `TestADeletedCertificateIsStillRevoked`,
+`TestARevocationThatFailsIsTriedAgain`, `TestARevocationNeedsTheAccount`,
+`TestNothingIsRevokedWhileItIsHeld`, `TestAStolenKeyIsReplacedWhateverHappens`,
+`TestTheListOfStolenKeysIsReadStrictly`, `TestACertificateIsRevoked`,
+`TestLinuxStolenKeysAreShownAndSaid`, `TestLinuxEveryChangeOfRenewalsNeedsAFreshCode` and
+`scripts/test-renewals.mjs`; and against Let's Encrypt's own test authority by
+`TestLabCertificateFromEndToEnd` and `TestLabRenewalFromEndToEnd`.
+
 ## C134 — What a person asks of renewals needs them, and what they are shown holds no key (ADR 0135, ADR 0136)
 
 **Who may ask.** What changes anything needs a code of the last ten minutes: agreeing to the terms, a DNS
@@ -183,7 +214,8 @@ and the certificate, its key and the end of the order are one write.
 list only once it is out. The key of a try that failed is deleted with it.
 
 **It asks for little.** One order runs at a time. Rootwell asks for at most three certificates a week
-with the same names, and after a failure it waits an hour, then longer, up to a day.
+with the same names, or five to replace a key somebody else may have (C135). After a failure it waits an
+hour, then longer, up to a day.
 
 **It hides nothing.** A try that failed says why, for which names, and since when it has been
 failing. What only a person can mend is told apart from what passes. A vault that cannot be read

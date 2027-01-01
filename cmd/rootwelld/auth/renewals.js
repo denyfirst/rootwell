@@ -109,12 +109,16 @@
 
   // ── A question before something that cannot be taken back ──────────────
 
+  // also is a choice within it. Whether it was taken stands in #ask-also afterwards.
   let answer = null;
-  function ask(title, text, go) {
+  function ask(title, text, go, also) {
     if (answer) answer(false);
     $("ask-title").textContent = title;
     $("ask-text").textContent = text;
     $("ask-yes").textContent = go;
+    $("ask-also").checked = false;
+    $("ask-also-text").textContent = also || "";
+    $("ask-more").hidden = !also;
     $("ask").hidden = $("scrim").hidden = false;
     $("ask-no").focus();
     return new Promise((done) => {
@@ -183,8 +187,10 @@
         lines.push(r.at ? "The next one: about " + ui.formatDate(r.at) : "Rootwell asks Let's Encrypt when the next one is due");
         if (r.proven) lines.push("The names were proven last on " + ui.formatDate(r.proven));
         buttons.push(button("Renew now", "btn-secondary", async () => {
-          if (await ask("Renew " + short(r.names) + " now?", "Rootwell gets the next certificate, with a new key, before it is due. That is right after somebody else may have seen the key. Every server that uses the old one then needs the new one.", "Renew now")) {
-            await change("/api/renewals/now", { id: r.id }, "");
+          if (await ask("Renew " + short(r.names) + " now?", "Rootwell gets the next certificate, with a new key, before it is due. Every server that uses the old one then needs the new one." +
+            (r.ours ? "" : " If somebody else may have the old key, ask whoever issued that certificate to revoke it: Rootwell can do so only with those it got itself."), "Renew now",
+          r.ours ? "Somebody else may have the key. Have the old certificate revoked once nothing uses it." : "")) {
+            await change($("ask-also").checked ? "/api/renewals/stolen" : "/api/renewals/now", { id: r.id }, "");
           }
         }));
       }
@@ -238,6 +244,45 @@
     }));
   }
 
+  // Certificates whose key somebody else may have: each is revoked once nothing uses it.
+  // What keeps one from it, as far as this page knows: the new one is not here, or nobody
+  // said that it is installed.
+  function kept(k) {
+    const record = recordOf(k.certificate);
+    return record && !record.replaced_by ? "The new one is still to come. This one is revoked once it is in its place."
+      : state.waiting.some((w) => w.before === k.certificate) ? "It is revoked once the new one is in its place. Say so above when you installed it." : "";
+  }
+  function drawKnown() {
+    const all = state.revocations;
+    $("known").hidden = !all.length;
+    $("known-list").replaceChildren(...all.map((k) => {
+      const lines = [];
+      let pill = ["pill-soon", "Waits"];
+      if (k.done) {
+        pill = ["pill-good", "Revoked"];
+        lines.push("Let's Encrypt revoked it on " + ui.formatDate(k.done));
+      } else if (k.text) {
+        pill = ["pill-soon", "Tries again"];
+        lines.push(trouble(k));
+        if (k.next) lines.push("The next try: " + when(k.next));
+      } else if (state.held) {
+        lines.push("Everything waits since the restore");
+      } else if (k.now) {
+        pill = ["pill-plain", "At work"];
+        lines.push(el("small", "busy", "Asking Let's Encrypt to revoke it"));
+      } else {
+        lines.push(kept(k) || "It is revoked as soon as nothing is seen to use it.");
+      }
+      lines.push("It ends on " + ui.formatDate(k.ends));
+      return row("certificate", short(k.names), lines, pill, k.done || state.held || k.now && !k.text ? [] : [
+        button("Revoke now", "btn-ghost", async () => {
+          if (await ask("Revoke it now?", "Do this when somebody uses the key already, or when nothing uses this certificate any more. Browsers may refuse every website that still shows it. It cannot be taken back.", "Revoke now")) {
+            await change("/api/renewals/revoke", { fingerprint: k.certificate }, "");
+          }
+        })]);
+    }));
+  }
+
   const kinds = { desec: "deSEC", route53: "Amazon Route 53", azure: "Azure DNS", own: "Your DNS server" };
   function rights(place) {
     const each = place.grants.map((g) => g.record ? show(g.record) : place.kind === "desec" ? "every proof in " + show(g.zone) : "the proofs of " + show(g.zone));
@@ -286,10 +331,11 @@
     drawRenewals();
     drawWaiting();
     drawHere();
+    drawKnown();
     drawKeys();
     drawAuthority();
     // While a renewal is set up, the page is about that alone.
-    if (way) for (const id of ["renewals", "waiting", "here", "keys", "authority"]) $(id).hidden = true;
+    if (way) for (const id of ["renewals", "waiting", "here", "known", "keys", "authority"]) $(id).hidden = true;
   }
 
   // Asks again by itself only while something is on its way, and only in a page that
@@ -319,7 +365,8 @@
       if (!quiet || now !== drawn) draw();
       drawn = now;
     }
-    const busy = state && !state.held && (state.renewals.some((r) => r.works || r.step) || state.deliveries.some((d) => d.waits && !d.trouble));
+    const busy = state && !state.held && (state.renewals.some((r) => r.works || r.step) || state.deliveries.some((d) => d.waits && !d.trouble) ||
+      state.revocations.some((k) => !k.done && !k.text && (k.now || !kept(k))));
     if (busy) timer = setTimeout(() => { if (document.hidden) again = true; else void load(true); }, askAgain);
   }
   let again = false;
@@ -654,6 +701,11 @@
 
   $("go-on").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/go-on", {}, "Renewals go on.")));
   $("account-key").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/account-key", {}, "The account has a new key, and the old one opens nothing any more.")));
+  $("stolen").addEventListener("click", (event) => press(event.currentTarget, $("status"), async () => {
+    if (await ask("Get every certificate anew?", "Rootwell gets a new one, with a new key, for each renewal now. Every server that uses an old one needs the new one; Rootwell's own it does by itself. The old ones are revoked once nothing uses them.", "Replace them all")) {
+      await change("/api/renewals/stolen", { id: "" }, state.held ? "New certificates come once renewals go on." : "New certificates are on their way.");
+    }
+  }));
 
   // ── Where on this server ───────────────────────────────────────────────
 

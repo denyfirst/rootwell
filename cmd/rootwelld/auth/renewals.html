@@ -170,6 +170,10 @@
     <div class="card-head"><h3 id="here-title">On this server</h3></div>
     <div class="card-body stack" id="here-list"></div>
   </section>
+  <section class="card arrive" id="known" aria-labelledby="known-title" hidden>
+    <div class="card-head"><h3 id="known-title">Old ones whose key somebody may have</h3></div>
+    <div class="card-body stack" id="known-list"></div>
+  </section>
   <section class="card arrive" id="keys" aria-labelledby="keys-title" hidden>
     <div class="card-head"><h3 id="keys-title">DNS keys</h3></div>
     <div class="card-body stack" id="keys-list"></div>
@@ -184,10 +188,17 @@
           <div class="copy"><code id="caa"></code><button class="btn btn-secondary btn-sm" type="button" data-copy="caa">Copy</button></div>
         </div>
       </details>
-      <details class="more"><summary>Change the key of the account</summary>
+      <details class="more"><summary>Somebody may have a copy of this server or of a backup</summary>
         <div class="stack gap-top">
-          <p class="meta">If somebody may have seen this server's disk, a new key shuts them out at Let's Encrypt. The account and your certificates stay.</p>
-          <button class="btn btn-secondary btn-sm" id="account-key" type="button">Make a new key</button>
+          <p class="meta">Then they may have every key that is in it. These three steps, in this order, make them useless. Your websites stay open.</p>
+          <ol class="steps">
+            <li><div><strong>New DNS keys</strong><span>Press Replace at each one under “DNS keys”, and delete the old one where it was made.</span></div></li>
+            <li><div><strong>A new key for the account at Let's Encrypt</strong><span>The account and your certificates stay.</span>
+              <div class="gap-top"><button class="btn btn-secondary btn-sm" id="account-key" type="button">Make a new key</button></div></div></li>
+            <li><div><strong>New certificates, with new keys</strong><span>The old ones are revoked once nothing uses them any more.</span>
+              <div class="gap-top"><button class="btn btn-secondary btn-sm" id="stolen" type="button">Replace them all</button></div></div></li>
+          </ol>
+          <p class="meta">A copy holds more than this: your password, and the keys of certificates you saved yourself. The recovery guide goes through all of it: If a copy may have been taken.</p>
         </div>
       </details>
     </div>
@@ -198,7 +209,8 @@
 <div class="scrim" id="scrim" hidden></div>
 <div class="dialog" id="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title" hidden>
   <div class="dialog-head"><h2 id="ask-title"></h2></div>
-  <div class="dialog-body"><p id="ask-text"></p></div>
+  <div class="dialog-body stack"><p id="ask-text"></p>
+    <label class="check" id="ask-more" hidden><input id="ask-also" type="checkbox"><span id="ask-also-text"></span></label></div>
   <div class="dialog-foot"><button class="btn btn-ghost" id="ask-no" type="button">Leave it</button><button class="btn" id="ask-yes" type="button"></button></div>
 </div>
 <div class="dialog" id="put" role="dialog" aria-modal="true" aria-labelledby="put-title" hidden>

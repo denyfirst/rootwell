@@ -265,6 +265,8 @@ and **Move to a new phone** if you changed phones since.
 
 For a server that is gone, or that you want to leave. You need a backup and the
 recovery code of the key it was made with; everything else is in the backup. If
+the old server or its disk may be in other hands, go on afterwards with
+[If a copy may have been taken](RECOVERY.md#if-a-copy-may-have-been-taken). If
 the old server still runs, make the backup, then stop Rootwell there
 (`cd /etc/rootwell && sudo docker compose down`): two of them would both send
 alerts, and what you change in one is missing in the other.
@@ -292,7 +294,7 @@ alerts, and what you change in one is missing in the other.
    name, password and phone, as on the old one. Computers that trusted the old
    server's authority trust the new one's: it is the same.
 5. If Rootwell renewed certificates by itself, press **Go on with renewals** on the
-   Renewals page, once the old server is stopped.
+   Renewals page, once the old server is stopped or nobody can reach it any more.
 6. If it kept websites on the old server up to date, and they moved here too, run
    `sudo rootwell-deliver add` for each
    ([`install.md`](install.md#certificates-of-websites-on-this-server)). On the

@@ -236,14 +236,17 @@ real domain (ADR 0135); until then `v0.1.0` is the version to install.
 - The page shows each renewal with its next step, what went wrong in plain words, and
   whether it needs a person. Alerts tell it too, and remind until the new certificate is
   in use where the old one was.
+- After a stolen server or backup a person presses one button: each certificate comes anew
+  with a new key, and Rootwell has the old ones revoked once nothing is seen to use them. The
+  recovery guide has the order of all steps.
 - A renewed certificate goes to the websites on Rootwell's own server by itself (Phase
   3d, ADR 0136): `rootwell-deliver`, which `install.sh` puts there, writes the files root
   allowed, has the web server read them, and looks whether the website shows them. On
   other servers a person installs each one.
 - Tried from the page alone on 1 January 2027, with Let's Encrypt's own test
   authority and a real nginx: a first certificate was shown by the website, and the next one
-  took its place there with nobody doing anything. Not tried yet: a real domain at the
-  real Let's Encrypt.
+  took its place there with nobody doing anything. So did one in which Rootwell was killed
+  34 times. Not tried yet: a real domain at the real Let's Encrypt.
 
 **HTTPS (Linux only)**
 - `rootwelld` answers only over HTTPS, with TLS 1.3, on port 4180. Plain HTTP

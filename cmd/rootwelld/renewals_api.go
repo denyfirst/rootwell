@@ -31,6 +31,8 @@ type renewer interface {
 	TurnOff(id string) error
 	Now(id string) error
 	Installed(fingerprint string) error
+	Stolen(id string) error
+	Revoke(fingerprint string) error
 	GoOn() error
 }
 
@@ -68,12 +70,13 @@ func (g *gate) work(messages io.Writer) (halt func()) {
 
 type renewalsOutput struct {
 	// Held says that nothing goes out since a restore, until a person says so.
-	Held       bool             `json:"held"`
-	Account    *accountOutput   `json:"account"`
-	Places     []placeOutput    `json:"places"`
-	Renewals   []renewalOutput  `json:"renewals"`
-	Waiting    []waitingOutput  `json:"waiting"`
-	Deliveries []deliveryOutput `json:"deliveries"`
+	Held        bool               `json:"held"`
+	Account     *accountOutput     `json:"account"`
+	Places      []placeOutput      `json:"places"`
+	Renewals    []renewalOutput    `json:"renewals"`
+	Waiting     []waitingOutput    `json:"waiting"`
+	Deliveries  []deliveryOutput   `json:"deliveries"`
+	Revocations []revocationOutput `json:"revocations"`
 }
 
 // accountOutput is the account at Let's Encrypt. Address is what a CAA record names
@@ -105,6 +108,8 @@ type renewalOutput struct {
 	ID          string   `json:"id"`
 	Names       []string `json:"names"`
 	Certificate string   `json:"certificate,omitempty"`
+	// Ours says that Rootwell got the certificate itself, and so can have it revoked.
+	Ours bool `json:"ours,omitempty"`
 	// Works says that something of it changes in a moment, and Step what is done.
 	Works bool   `json:"works"`
 	Step  string `json:"step,omitempty"`
@@ -130,6 +135,19 @@ type waitingOutput struct {
 	Certificate string    `json:"certificate"`
 	Before      string    `json:"before,omitempty"`
 	Since       time.Time `json:"since"`
+}
+
+// revocationOutput is a certificate whose key somebody else may have.
+type revocationOutput struct {
+	Certificate string    `json:"certificate"`
+	Names       []string  `json:"names"`
+	Ends        time.Time `json:"ends"`
+	// Now says that a person does not want to wait until nothing uses it. Done is when it
+	// was revoked, Text why it is not yet, and Next when another try may begin.
+	Now  bool      `json:"now,omitempty"`
+	Done time.Time `json:"done,omitzero"`
+	Text string    `json:"text,omitempty"`
+	Next time.Time `json:"next,omitzero"`
 }
 
 type deliveryOutput struct {
@@ -186,7 +204,7 @@ func (g *gate) renewalsState() (renewalsOutput, error) {
 	if err != nil {
 		return renewalsOutput{}, err
 	}
-	out := renewalsOutput{Held: state.Held, Places: []placeOutput{}, Renewals: []renewalOutput{}, Waiting: []waitingOutput{}, Deliveries: []deliveryOutput{}}
+	out := renewalsOutput{Held: state.Held, Places: []placeOutput{}, Renewals: []renewalOutput{}, Waiting: []waitingOutput{}, Deliveries: []deliveryOutput{}, Revocations: []revocationOutput{}}
 	if a := state.Account; a.Address != "" {
 		out.Account = &accountOutput{Terms: a.Terms, Agreed: a.Agreed, Address: a.Address}
 	}
@@ -195,7 +213,12 @@ func (g *gate) renewalsState() (renewalsOutput, error) {
 	}
 	now := g.now()
 	for _, r := range state.Renewals {
-		out.Renewals = append(out.Renewals, renewalView(r, now))
+		one := renewalView(r, now)
+		one.Ours = state.Own[r.Certificate]
+		out.Renewals = append(out.Renewals, one)
+	}
+	for _, r := range state.Revocations {
+		out.Revocations = append(out.Revocations, revocationOutput{Certificate: r.Certificate, Names: r.Names, Ends: r.Ends, Now: r.Now, Done: r.Done, Text: r.Text(), Next: r.Next})
 	}
 	for _, w := range state.Waiting {
 		if !onItsWay(w.Certificate, delivered) {
@@ -335,7 +358,7 @@ func (g *gate) renewalsEndpoint(w http.ResponseWriter, r *http.Request, s sessio
 	}
 	looks := []string{"/terms", "/paths"}
 	calls := append([]string{"/agree", "/account-key", "/key"}, looks...)
-	if !slices.Contains(append([]string{"/key/remove", "/on", "/get", "/off", "/now", "/installed", "/go-on"}, calls...), act) {
+	if !slices.Contains(append([]string{"/key/remove", "/on", "/get", "/off", "/now", "/installed", "/stolen", "/revoke", "/go-on"}, calls...), act) {
 		http.NotFound(w, r)
 		return
 	}
@@ -386,6 +409,10 @@ func (g *gate) renewalsEndpoint(w http.ResponseWriter, r *http.Request, s sessio
 		err = g.renewals.Now(in.ID)
 	case "/installed":
 		err = g.renewals.Installed(in.Fingerprint)
+	case "/stolen":
+		err = g.renewals.Stolen(in.ID)
+	case "/revoke":
+		err = g.renewals.Revoke(in.Fingerprint)
 	case "/go-on":
 		err = g.renewals.GoOn()
 		g.deliveries.Rouse()

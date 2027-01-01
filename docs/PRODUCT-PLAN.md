@@ -414,8 +414,8 @@ The first release, `v0.1.0`, was published on 29 December 2026.
 **Next:** renewals and delivery (Phases 3c and 3d), as ADR 0135 plans them.
 They come out together as `v0.2.0`, when all of it is ready; `v0.1.0` stays the
 version people install until then. Since 1 January 2027 all of it is on the pages and
-in the install. What is left is a real domain at the real Let's Encrypt, the guide for a
-stolen server or backup, a dry run and the release.
+in the install. The guide for a stolen server or backup, with the old certificates revoked, followed the same
+day. What is left is a real domain at the real Let's Encrypt, a dry run and the release.
 
 **Later:**
 - roles and invites;

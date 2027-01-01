@@ -529,8 +529,17 @@ rootwelld key-rotate /private/rootwell-data /private/rootwell-key/instance.key
 Rotation protects what is written after it. A copy of the vault, a backup
 or a copy of the data directory, opens with the key it was made under. If
 such a copy may be in other hands with that key file or its recovery code,
-treat everything in it as known. The order below keeps Rootwell running
-with new secrets:
+treat everything in it as known.
+
+- **If Rootwell renewed certificates by itself, first delete its DNS keys where
+  they were made:** at deSEC, Amazon, Azure or your DNS server. Whoever has one
+  can get certificates for your names.
+- **If somebody was on the server itself,** and did not only take a copy, set up
+  a new one and go on there
+  ([Move to another server](CONTAINER-RECOVERY.md#move-to-another-server)). What
+  they changed on the old one cannot be known.
+
+The order below keeps Rootwell running with new secrets:
 
 1. [Move to a new instance key](#move-to-a-new-instance-key).
 2. Make a new certificate authority: run `serving-names` with the names
@@ -541,19 +550,33 @@ with new secrets:
    ([container recovery](CONTAINER-RECOVERY.md#reach-rootwell-from-another-machine)):
    until then that line brings the old one, whose key is in the copy. Then, on
    every computer, remove the old one and trust the new one.
-3. For each certificate whose key Rootwell kept, make a new key and
+3. If Rootwell renews certificates by itself, open **Somebody may have a copy
+   of this server or of a backup** on the **Renewals** page, under **Let's
+   Encrypt**, and do the three steps there:
+   1. **Replace** beside each DNS key, and delete the old one where it was made;
+   2. **Make a new key** for the account at Let's Encrypt;
+   3. **Replace them all.** Each certificate comes anew, with a new key. Put it
+      on every server that uses the old one, unless Rootwell does that by
+      itself, and press **It is installed**. Rootwell has the old ones revoked
+      as soon as nothing is seen to use them, and shows how that stands. If
+      somebody uses one already, press **Revoke now** beside it: then browsers
+      may refuse a website that still shows it.
+4. For each other certificate whose key Rootwell kept, make a new key and
    certificate, put them on the servers that use them, and have the old
-   certificate revoked by whoever issued it.
-4. Change the mail password and the Telegram bot token where they were
+   certificate revoked by whoever issued it. Rootwell can do that only for
+   those it got itself.
+5. Change the mail password and the Telegram bot token where they were
    made, then save the new ones on the **Alerts** page.
-5. Cancel each certificate request still waiting for its certificate and
+6. Cancel each certificate request still waiting for its certificate and
    make it again. Its new key is in the vault already, so the copy has it
    too. If it was sent to a provider, send the new one instead.
-6. On the **Account** page, **Change password**, **Move to a new phone** and
+7. On the **Account** page, **Change password**, **Move to a new phone** and
    **Make new codes**. A passkey keeps no secret in the vault.
 
 The copy also holds what was deleted after it was made: keys deleted since
-are in it, and need the same care.
+are in it, and need the same care. A certificate that Rootwell got and that you
+deleted it cannot have revoked any more. It ends by itself, within three months
+of the day it came.
 
 ## Show the recovery code again
 
