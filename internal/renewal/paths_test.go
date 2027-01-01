@@ -47,11 +47,12 @@ func TestTheWayOfEachProofIsShown(t *testing.T) {
 	}
 	shop := `_acme-challenge.shop.example.org ["shop.example.org"] leads="" zone="example.org" host="route53" ["ns-1.awsdns-01.com" "ns-2.awsdns-02.co.uk"] no key reason=""`
 
-	// Before there is any key: where each is held, a name with its wildcard once.
+	// Before there is any key: where each is held, a name with its wildcard once, and one
+	// that the wildcard speaks for not at all.
+	want(paths("shop.example.org"), shop)
 	want(paths("*.Example.org", "shop.example.org", "example.org", "www.example.com", "nobody.example"),
 		`_acme-challenge.example.org ["*.example.org" "example.org"] leads="" zone="example.org" host="route53" ["ns-1.awsdns-01.com" "ns-2.awsdns-02.co.uk"] no key reason=""`,
 		`_acme-challenge.nobody.example ["nobody.example"] leads="" zone="" host="" [] no key reason=""`,
-		shop,
 		`_acme-challenge.www.example.com ["www.example.com"] leads="" zone="example.com" host="" ["ns1.host.example"] no key reason=""`)
 
 	// A CNAME leads into the zone for proofs, whose key is given.

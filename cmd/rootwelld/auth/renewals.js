@@ -23,11 +23,16 @@
   // ── Asking Rootwell ────────────────────────────────────────────────────
 
   async function call(path, body, asked) {
-    const response = await fetch(path, {
-      method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: rootwellPage.headers(Boolean(body)),
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: rootwellPage.headers(Boolean(body)),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new Error("Rootwell did not answer. Check your connection, and try again.");
+    }
     if (response.status === 428 && !asked) {
       if (await rootwellFresh()) return call(path, body, true);
       throw new Error("Nothing changed. That needs a code from your phone.");
@@ -36,7 +41,8 @@
     if (!response.ok) {
       let said = "";
       try { said = JSON.parse(text).error || ""; } catch { said = ""; }
-      throw new Error(typeof said === "string" && said && said.length < 400 ? said : response.status === 401 ? "Your session has ended. Sign in again." : "That did not work. Try again.");
+      const ended = response.status === 401;
+      throw Object.assign(new Error(typeof said === "string" && said && said.length < 400 ? said : ended ? "Your session has ended. Sign in again." : "That did not work. Try again."), { ended });
     }
     return text ? JSON.parse(text) : null;
   }
@@ -48,16 +54,16 @@
   }
   const tell = (kind, text) => say($("status"), kind, text);
 
-  // While button waits for its answer it takes no other press. What went wrong is said
-  // in node.
-  async function press(button, node, work) {
+  // While button waits for its answer it takes no other press, and after it only when
+  // ready says so. What went wrong is said in node.
+  async function press(button, node, work, ready) {
     button.disabled = true;
     try {
       await work();
     } catch (failure) {
       if (node === status) note("bad", failure.message); else say(node, "bad", failure.message);
     } finally {
-      button.disabled = false;
+      button.disabled = Boolean(ready) && !ready();
     }
   }
 
@@ -113,6 +119,7 @@
   let answer = null;
   function ask(title, text, go, also) {
     if (answer) answer(false);
+    const back = document.activeElement;
     $("ask-title").textContent = title;
     $("ask-text").textContent = text;
     $("ask-yes").textContent = go;
@@ -125,6 +132,7 @@
       answer = (yes) => {
         answer = null;
         $("ask").hidden = $("scrim").hidden = true;
+        if (back && back.focus) back.focus();
         done(yes);
       };
     });
@@ -155,7 +163,10 @@
     return out;
   }
   // What a person mends on the way of steps.
-  const mended = ["account", "terms", "elsewhere", "circle", "dns-key", "dns-key-wide"];
+  const mended = ["account", "terms", "elsewhere", "circle", "dns-key", "dns-key-wide", "dns-address"];
+  const atWork = (r) => Boolean(r && (r.works || r.step));
+  // The new one that a person has to install while servers still use the one before it.
+  const unplaced = (fingerprint) => state.waiting.find((w) => w.certificate === fingerprint && w.before);
 
   function drawRenewals() {
     const all = state.renewals;
@@ -165,12 +176,18 @@
     $("renewals-count").hidden = !all.length;
     $("renewals-count").textContent = all.length === 1 ? "1 certificate" : all.length + " certificates";
     $("start").hidden = !all.length || Boolean(way);
+    $("silent").hidden = !all.length || !state.silent;
     $("renewals-list").replaceChildren(...all.map((r) => {
       const lines = [], buttons = [];
-      const record = recordOf(r.certificate);
-      const runs = r.works || r.step;
+      const before = unplaced(r.certificate);
+      const used = recordOf(before ? before.before : r.certificate);
       let pill = ["pill-good", "Renews by itself"];
-      if (r.trouble) {
+      if (atWork(r) && !state.held) {
+        pill = ["pill-plain", r.certificate ? "At work" : "The first one is on its way"];
+        lines.push(progress(r));
+        if (r.trouble) lines.push("The last try: " + r.trouble.text);
+        else if (r.trial) lines.push("It proves the names once now, so that you know today whether it works.");
+      } else if (r.trouble) {
         pill = r.trouble.person ? ["pill-bad", "Needs you"] : ["pill-soon", "Tries again"];
         lines.push(trouble(r.trouble));
         if (!r.trouble.person && r.next) lines.push("The next try: " + when(r.next));
@@ -179,22 +196,18 @@
       } else if (state.held) {
         pill = ["pill-soon", "Waits"];
         lines.push("Everything waits since the restore");
-      } else if (runs) {
-        pill = ["pill-plain", r.certificate ? "At work" : "The first one is on its way"];
-        lines.push(progress(r));
-        if (r.trial) lines.push("It proves the names once now, so that you know today whether it works.");
       } else {
         lines.push(r.at ? "The next one: about " + ui.formatDate(r.at) : "Rootwell asks Let's Encrypt when the next one is due");
         if (r.proven) lines.push("The names were proven last on " + ui.formatDate(r.proven));
         buttons.push(button("Renew now", "btn-secondary", async () => {
           if (await ask("Renew " + short(r.names) + " now?", "Rootwell gets the next certificate, with a new key, before it is due. Every server that uses the old one then needs the new one." +
             (r.ours ? "" : " If somebody else may have the old key, ask whoever issued that certificate to revoke it: Rootwell can do so only with those it got itself."), "Renew now",
-          r.ours ? "Somebody else may have the key. Have the old certificate revoked once nothing uses it." : "")) {
+          r.ours ? "Somebody else may have the key. Have the old certificate revoked once the new one is in its place." : "")) {
             await change($("ask-also").checked ? "/api/renewals/stolen" : "/api/renewals/now", { id: r.id }, "");
           }
         }));
       }
-      if (record) lines.push("The one in use ends on " + ui.formatDate(record.not_after));
+      if (used) lines.push((before ? "Until you install the new one, the one before it is in use. It ends on " : "The one in use ends on ") + ui.formatDate(used.not_after));
       buttons.push(button("Turn off", "btn-ghost", async () => {
         if (await ask("Turn off this renewal?", (r.certificate ? "The certificate stays, and ends on its day unless you renew it. Rootwell reminds you, as for every other." : "Rootwell stops getting a certificate for " + short(r.names) + "."), "Turn off")) {
           await change("/api/renewals/off", { id: r.id }, short(r.names) + " no longer renews by itself.");
@@ -204,15 +217,31 @@
     }));
   }
 
+  // Whether a certificate took the place of the one at from, also by others in between.
+  function follows(from, to) {
+    for (let at = recordOf(from), left = records.length; at && left > 0; at = recordOf(at.replaced_by), left--) if (at.replaced_by === to) return true;
+    return false;
+  }
+  // Nobody is reminded of the one before any more once a person says this, and it is
+  // revoked when its key may be known: so they are asked first.
+  async function installed(w) {
+    const old = recordOf(w.before);
+    const revoked = state.revocations.some((k) => !k.done && follows(k.certificate, w.certificate));
+    if ((old || revoked) && !await ask("Is " + titleOf(w.certificate) + " installed everywhere?",
+      (old ? "The one before it ends on " + ui.formatDate(old.not_after) + ". Rootwell reminds you of that one no more" + (revoked ? "." : ", and a server that still uses it then shuts visitors out.") : "") +
+      (revoked ? (old ? " It" : "The one before it") + " is also revoked now, because somebody may have its key: browsers may refuse every website that still shows it. That cannot be taken back." : ""), "It is installed")) return;
+    await change("/api/renewals/installed", { fingerprint: w.certificate }, "Good. Rootwell does not ask about it any more.");
+  }
+
   function drawWaiting() {
     $("waiting").hidden = !state.waiting.length;
     $("waiting-list").replaceChildren(...state.waiting.map((w) => {
       const get = el("a", "btn btn-sm btn-secondary", "Download");
       get.href = "/certificates#" + hash(w.certificate);
-      const where = w.before ? "Every other server that uses the one before it needs this one now." : "Put it where it is to be used.";
+      const old = recordOf(w.before);
+      const where = w.before ? "Every other server that uses the one before it needs this one now" + (old ? ": that one ends on " + ui.formatDate(old.not_after) : "") + "." : "Put it where it is to be used.";
       return row("certificate", titleOf(w.certificate), ["Rootwell got it on " + ui.formatDate(w.since) + ". " + where], null, [
-        button("Put it on this server", "", () => openPut(w.certificate)), get,
-        button("It is installed", "btn-ghost", () => change("/api/renewals/installed", { fingerprint: w.certificate }, "Good. Rootwell does not ask about it any more.")),
+        button("Put it on this server", "", () => openPut(w.certificate)), get, button("It is installed", "btn-ghost", () => installed(w)),
       ]);
     }));
   }
@@ -244,14 +273,8 @@
     }));
   }
 
-  // Certificates whose key somebody else may have: each is revoked once nothing uses it.
-  // What keeps one from it, as far as this page knows: the new one is not here, or nobody
-  // said that it is installed.
-  function kept(k) {
-    const record = recordOf(k.certificate);
-    return record && !record.replaced_by ? "The new one is still to come. This one is revoked once it is in its place."
-      : state.waiting.some((w) => w.before === k.certificate) ? "It is revoked once the new one is in its place. Say so above when you installed it." : "";
-  }
+  // Certificates whose key somebody else may have. Each is revoked on a person's word that
+  // the new one is in its place, and Rootwell says what it still waits for.
   function drawKnown() {
     const all = state.revocations;
     $("known").hidden = !all.length;
@@ -270,12 +293,16 @@
       } else if (k.now) {
         pill = ["pill-plain", "At work"];
         lines.push(el("small", "busy", "Asking Let's Encrypt to revoke it"));
+      } else if (k.waits) {
+        if (k.asks) pill = ["pill-soon", "Needs you"];
+        lines.push(k.waits);
       } else {
-        lines.push(kept(k) || "It is revoked as soon as nothing is seen to use it.");
+        pill = ["pill-plain", "At work"];
+        lines.push(el("small", "busy", "Rootwell has it revoked in a moment"));
       }
       lines.push("It ends on " + ui.formatDate(k.ends));
       return row("certificate", short(k.names), lines, pill, k.done || state.held || k.now && !k.text ? [] : [
-        button("Revoke now", "btn-ghost", async () => {
+        button("Revoke now", k.asks ? "btn-secondary" : "btn-ghost", async () => {
           if (await ask("Revoke it now?", "Do this when somebody uses the key already, or when nothing uses this certificate any more. Browsers may refuse every website that still shows it. It cannot be taken back.", "Revoke now")) {
             await change("/api/renewals/revoke", { fingerprint: k.certificate }, "");
           }
@@ -291,7 +318,7 @@
   function drawKeys() {
     $("keys").hidden = !state.places.length;
     $("keys-list").replaceChildren(...state.places.map((p) => row("key", kinds[p.kind] + (p.server ? ", " + p.server : ""), [rights(p), "Its number there: " + p.key + " · here since " + ui.formatDate(p.added)], null, [
-      button("Replace", "btn-secondary", () => openWay({ kind: "key", place: p.id, names: namesFor(p), method: p.kind })),
+      button("Replace", "btn-secondary", () => openWay({ kind: "key", place: p.id })),
       button("Remove", "btn-ghost", async () => {
         if (await ask("Remove this DNS key?", "Renewals that need it stop until there is another. Then delete it at " + (p.kind === "own" ? "your DNS server" : kinds[p.kind]) + " too: here it is only forgotten.", "Remove")) {
           await change("/api/renewals/key/remove", { id: p.id }, "The key is gone from Rootwell. Delete it where it was made, too.");
@@ -299,15 +326,6 @@
       }),
     ])));
   }
-  // The names a key is for: those of the renewals, or else its own zone.
-  function namesFor(place) {
-    const zones = place.grants.map((g) => g.zone);
-    const all = [...new Set(state.renewals.flatMap((r) => r.names))];
-    const own = all.filter((n) => zones.some((z) => n === z || n.endsWith("." + z)));
-    const most = own.length ? own : all.length && place.kind === "desec" ? all : zones;
-    return most.slice(0, maxNames);
-  }
-
   function drawAuthority() {
     const a = state.account;
     $("authority").hidden = !a;
@@ -335,7 +353,7 @@
     drawKeys();
     drawAuthority();
     // While a renewal is set up, the page is about that alone.
-    if (way) for (const id of ["renewals", "waiting", "here", "known", "keys", "authority"]) $(id).hidden = true;
+    if (way) for (const id of ["silent", "renewals", "waiting", "here", "known", "keys", "authority"]) $(id).hidden = true;
   }
 
   // Asks again by itself only while something is on its way, and only in a page that
@@ -358,15 +376,17 @@
     }
     if (mine !== turn) return;
     if (failure) {
-      if (!quiet) tell("bad", failure.message);
+      // Whoever looks at what is on its way hears that it is not followed any more.
+      if (!quiet || failure.ended) tell("bad", failure.message);
+      if (failure.ended) return;
     } else {
       state = next;
       const now = JSON.stringify([next, records.length]);
       if (!quiet || now !== drawn) draw();
       drawn = now;
     }
-    const busy = state && !state.held && (state.renewals.some((r) => r.works || r.step) || state.deliveries.some((d) => d.waits && !d.trouble) ||
-      state.revocations.some((k) => !k.done && !k.text && (k.now || !kept(k))));
+    const busy = state && !state.held && (state.renewals.some(atWork) || state.deliveries.some((d) => d.waits && !d.trouble) ||
+      state.revocations.some((k) => !k.done && !k.text && !k.waits));
     if (busy) timer = setTimeout(() => { if (document.hidden) again = true; else void load(true); }, askAgain);
   }
   let again = false;
@@ -408,6 +428,7 @@
     tell();
     $("way-title").textContent = way.kind === "key" ? "A new DNS key" : way.kind === "mend" ? "Mend the renewal of " + short(way.names) : "New renewal";
     $("way-names").hidden = $("way-terms").hidden = $("way-on").hidden = way.kind === "key";
+    if (way.kind === "key") $("way-dns").setAttribute("data-alone", ""); else $("way-dns").removeAttribute("data-alone");
     drawOwn();
     $("way").hidden = false;
     draw();
@@ -428,9 +449,10 @@
   function drawOwn() {
     const renewed = new Set(state.renewals.map((r) => r.certificate));
     const all = records.filter((r) => !r.replaced_by && !renewed.has(r.fingerprint) && (r.dns_names || []).length && !(r.ip_addresses || []).length &&
-      r.dns_names.every((n) => n.includes("."))).sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after)).slice(0, maxPicks);
+      r.dns_names.every((n) => n.includes("."))).sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after));
     $("own-certificates").hidden = !all.length;
-    $("own-row").replaceChildren(...all.map((record) => {
+    $("own-more").hidden = all.length <= maxPicks;
+    $("own-row").replaceChildren(...all.slice(0, maxPicks).map((record) => {
       const pick = el("button", "pick");
       pick.type = "button";
       pick.appendChild(ui.icon("certificate"));
@@ -448,10 +470,9 @@
   }
 
   function stepNow() {
-    if (way.kind !== "key") {
-      if (!way.names.length) return 0;
-      if (!state.account || way.terms) return 1;
-    }
+    if (way.kind === "key") return 2;
+    if (!way.names.length) return 0;
+    if (!state.account || way.terms) return 1;
     return !way.paths || way.paths.some((p) => !p.place) ? 2 : 3;
   }
 
@@ -473,24 +494,29 @@
     if (now === 2) {
       if (way.paths) drawDNS(); else void look();
     }
-    if (now === 3 && way.kind === "key") {
-      closeWay();
-      tell("good", "Rootwell has the new key. Delete the old one where it was made.");
-      return;
-    }
     const fresh = way.kind === "new";
     $("on-text").textContent = way.kind === "mend" ? "Nothing is in its way any more. Rootwell goes on with it." : fresh ? "Rootwell makes a key and gets the certificate now, which takes about ten minutes. From then on it renews by itself."
-      : "Rootwell proves the names once now, so that you know today whether it works. It gets the next certificate when Let's Encrypt says it is time, about a month before this one ends.";
+      : "Rootwell proves the names once now, so that you know today whether it works. " + nextOne(recordOf(way.fingerprint));
     $("turn-on").textContent = way.kind === "mend" ? "Try now" : fresh ? "Get the certificate" : "Renew it by itself";
   }
 
-  // Step 2.
+  // When the next certificate comes, as the engine reckons it (renewalpolicy): once two
+  // thirds of this one's time are over, or half of it when that is less than ten days.
+  function nextOne(record) {
+    const from = Date.parse(record && record.not_before), all = Date.parse(record && record.not_after) - from;
+    const at = from + all * (all < 10 * 864e5 ? 1 / 2 : 2 / 3) - all / 24;
+    return at > Date.now() ? "It gets the next certificate about " + ui.formatDate(new Date(at).toISOString()) + ", or when Let's Encrypt asks for it."
+      : "Then it gets the next certificate at once: most of this one's time is over.";
+  }
+
+  // Step 2. Nobody agrees to terms that could not be read.
+  const readable = () => Boolean(way && way.link && way.link !== "asked");
   async function readTerms() {
     const mine = way;
     if (mine.link) return;
     mine.link = "asked";
     $("agree").disabled = true;
-    $("terms").hidden = true;
+    $("terms").hidden = $("terms-again").hidden = true;
     note("busy", "Asking Let's Encrypt for its terms…");
     try {
       const got = await call("/api/renewals/terms", {});
@@ -503,6 +529,7 @@
     } catch (failure) {
       if (way !== mine) return;
       mine.link = "";
+      $("terms-again").hidden = false;
       note("bad", failure.message);
     }
   }
@@ -515,7 +542,7 @@
     $("again").disabled = true;
     note("busy", "Looking into the DNS…");
     try {
-      const got = await call("/api/renewals/paths", { names: mine.names, id: mine.kind === "key" ? mine.place : "" });
+      const got = await call("/api/renewals/paths", mine.kind === "key" ? { id: mine.place } : { names: mine.names });
       if (way !== mine) return;
       mine.paths = got.paths;
       mine.needs = got.needs;
@@ -523,9 +550,9 @@
       note();
     } catch (failure) {
       if (way !== mine) return;
-      mine.paths = mine.paths || [];
       note("bad", failure.message);
-      if (!mine.paths.length) { mine.paths = null; return drawDNS(); }
+      // Without an answer to go by there is nothing to fill in, only to look again.
+      if (!mine.paths) { mine.needs = []; return drawDNS(); }
     } finally {
       mine.looking = false;
       $("again").disabled = false;
@@ -535,11 +562,11 @@
 
   const at = { desec: "at deSEC", route53: "at Amazon Route 53", azure: "at Azure DNS" };
 
-  // A value to type is one word; every other can be copied.
-  function typeRow(list, title, value) {
+  // A value to type is one word; every other can be copied. What is only said is no value.
+  function typeRow(list, title, value, said) {
     list.appendChild(el("dt", "", title));
     const dd = el("dd");
-    dd.appendChild(el("code", "", value));
+    dd.appendChild(el(said ? "span" : "code", "", value));
     list.appendChild(dd);
   }
   function copyRow(list, title, value, hint) {
@@ -573,33 +600,42 @@
     $("again-row").hidden = false;
     if (!need) return;
     const place = state.places.find((p) => p.id === need.place);
-    const guess = place ? place.kind : way.proofs && way.kind !== "key" ? "other" : need.host || "other";
-    const host = way.host || way.method || guess;
-    const how = host !== "other" ? host : way.proofs && way.kind !== "key" ? "cname" : "proofs";
+    // What has no lines cannot be made for these records.
+    const offered = (kind) => kind === "desec" || kind === "other" || Boolean(need.lines[kind === "own" ? "bind" : kind]);
+    const guess = place ? place.kind : way.proofs ? "other" : need.host || "other";
+    const host = [way.host, guess].find((kind) => kind && offered(kind)) || "other";
+    const how = host !== "other" ? host : way.proofs ? "cname" : "proofs";
     const widen = Boolean(need.widen && place && place.kind === host);
     // A key takes the place of the one that is there only at the same service.
-    way.replaces = way.kind === "key" ? way.place : need.place && place && place.kind === host ? need.place : "";
+    way.replaces = place && place.kind === host ? need.place : "";
+    // One token at deSEC is for every domain there, so it is made for all of them at once.
+    const same = how !== "desec" ? [need] : way.needs.filter((n) => n === need || (n.place || "") === (need.place || "") && (n.place || n.host === "desec"));
     const path = missing.find((p) => p.zone === need.zone);
     const servers = path && path.servers || [];
-    $("need-at").textContent = "The DNS of " + show(need.zone) + (at[need.host] ? " is " + at[need.host] + "." : servers.length ? " is at " + servers[0] + "." : " needs one step.");
-    $("need-other").hidden = !$("hosts").hidden;
-    for (const radio of $("hosts").querySelectorAll("input")) radio.checked = radio.value === host;
+    $("need-at").textContent = way.kind === "key" ? "A new key for " + same.map((n) => show(n.zone)).join(", ")
+      : "The DNS of " + show(need.zone) + (at[need.host] ? " is " + at[need.host] + "." : servers.length ? " is at " + servers[0] + "." : " needs one step.");
+    $("need-other").hidden = way.kind === "key" || !$("hosts").hidden;
+    for (const radio of $("hosts").querySelectorAll("input")) {
+      radio.checked = radio.value === host;
+      radio.parentElement.hidden = !offered(radio.value);
+    }
     for (const each of ["cname", "route53", "azure", "desec", "proofs", "own"]) $("how-" + each).hidden = each !== how;
-    for (const node of $("need").querySelectorAll("[data-new]")) node.hidden = widen;
-    for (const node of $("need").querySelectorAll("[data-widen]")) node.hidden = !widen;
+    for (const [kind, here] of [["new", !widen], ["widen", widen], ["first", !widen && !way.replaces], ["anew", !widen && Boolean(way.replaces)]]) {
+      for (const node of $("need").querySelectorAll("[data-" + kind + "]")) node.hidden = !here;
+    }
     for (const each of ["route53", "azure", "bind", "knot"]) $("lines-" + each).textContent = need.lines[each] || "";
     if (how === "cname") drawCNAME(missing.filter((p) => p.zone));
     if (how === "desec") {
-      $("desec-records").replaceChildren(...need.records.map((record) => {
+      $("desec-records").replaceChildren(...same.flatMap((n) => (n.whole ? [n.zone] : n.records).map((record) => {
         const list = el("dl", "records");
-        copyRow(list, "Domain", need.zone);
-        copyRow(list, "Subname", record === need.zone ? "" : record.slice(0, -need.zone.length - 1));
+        copyRow(list, "Domain", n.zone);
+        if (record === n.zone) typeRow(list, "Subname", "leave it empty", true); else copyRow(list, "Subname", record.slice(0, -n.zone.length - 1));
         typeRow(list, "Record Set Type", "TXT");
         return list;
-      }));
+      })));
       if (widen) $("desec-policies").href = "https://desec.io/tokens/" + encodeURIComponent(place.key) + "/policies";
     }
-    const more = new Set(way.needs.slice(1).map((n) => show(n.zone)));
+    const more = new Set(way.needs.filter((n) => !same.includes(n)).map((n) => show(n.zone)));
     $("need-more").textContent = more.size && how !== "cname" ? "After this one: " + [...more].join(", ") : "";
     $("need-more").hidden = !$("need-more").textContent;
     // A new key is brought back here; what was done elsewhere is only looked at again.
@@ -637,22 +673,29 @@
     await call("/api/renewals/key", { id: mine.replaces, key });
     if (way !== mine) return void load();
     for (const input of $("need").querySelectorAll("input:not([type=radio])")) input.value = "";
-    if (mine.kind === "key") mine.kept = true;
+    // At a server of one's own the new key stands where the old one did.
+    const done = "Rootwell has the new key." + (mine.replaces && kind !== "own" ? " Delete the old one where it was made." : "");
     mine.paths = null;
-    mine.host = mine.method = "";
+    mine.needs = [];
+    mine.host = "";
     $("hosts").hidden = true;
     note();
     await load();
     if (way !== mine) return;
-    if (mine.kept) { closeWay(); return tell("good", "Rootwell has the new key. Delete the old one where it was made."); }
+    if (mine.replaces) tell("good", done);
+    if (mine.kind === "key") return closeWay();
     drawWay();
   }
 
   // Step 4.
   async function turnOn() {
     const mine = way;
-    if (mine.kind === "mend") await call("/api/renewals/now", { id: mine.id });
-    else if (mine.kind === "own") await call("/api/renewals/on", { fingerprint: mine.fingerprint });
+    if (mine.kind === "mend") {
+      // What was mended may have set it going already, or even to its end.
+      await load();
+      const r = state.renewals.find((r) => r.id === mine.id);
+      if (!r || r.trouble && !atWork(r)) await call("/api/renewals/now", { id: mine.id });
+    } else if (mine.kind === "own") await call("/api/renewals/on", { fingerprint: mine.fingerprint });
     else await call("/api/renewals/get", { names: mine.names });
     if (way === mine) closeWay();
     tell("good", mine.kind === "mend" ? "Rootwell is at it again." : "Done. " + short(mine.names) + " renews by itself from now on.");
@@ -671,8 +714,10 @@
     way.names = field.names();
     drawWay();
   });
+  $("terms-again").addEventListener("click", () => void readTerms());
   $("agree").addEventListener("click", (event) => press(event.currentTarget, status, async () => {
     const mine = way;
+    if (!readable()) return;
     note("busy", "Making the account at Let's Encrypt…");
     try {
       await call("/api/renewals/agree", { terms: mine.link });
@@ -686,7 +731,7 @@
     mine.terms = false;
     note();
     drawWay();
-  }));
+  }, readable));
   $("again").addEventListener("click", () => void look());
   $("need-other").addEventListener("click", () => { $("hosts").hidden = false; $("need-other").hidden = true; });
   $("hosts").addEventListener("change", (event) => { way.host = event.target.value; note(); drawDNS(); });
@@ -702,26 +747,32 @@
   $("go-on").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/go-on", {}, "Renewals go on.")));
   $("account-key").addEventListener("click", (event) => press(event.currentTarget, $("status"), () => change("/api/renewals/account-key", {}, "The account has a new key, and the old one opens nothing any more.")));
   $("stolen").addEventListener("click", (event) => press(event.currentTarget, $("status"), async () => {
-    if (await ask("Get every certificate anew?", "Rootwell gets a new one, with a new key, for each renewal now. Every server that uses an old one needs the new one; Rootwell's own it does by itself. The old ones are revoked once nothing uses them.", "Replace them all")) {
+    const renewed = new Set(state.renewals.map((r) => r.certificate));
+    const others = records.filter((r) => r.has_private_key && !r.replaced_by && !renewed.has(r.fingerprint) && Date.parse(r.not_after) > Date.now());
+    if (await ask("Get every certificate anew?", "Rootwell gets a new one, with a new key, for each renewal now. Every server that uses an old one needs the new one; Rootwell's own it does by itself. An old one is revoked once you say that the new one is in its place." +
+      (others.length ? " Rootwell does not renew " + (others.length === 1 ? titleOf(others[0].fingerprint) + ". Replace that one yourself." : others.length + " others whose key is here, such as " + titleOf(others[0].fingerprint) + ". Replace those yourself.") : ""), "Replace them all")) {
       await change("/api/renewals/stolen", { id: "" }, state.held ? "New certificates come once renewals go on." : "New certificates are on their way.");
     }
   }));
 
   // ── Where on this server ───────────────────────────────────────────────
 
-  let putting = "";
-  $("put-command").textContent = "sudo rootwell-deliver add";
+  let putting = "", putFrom = null;
+  $("put-command").textContent = "sudo /usr/local/sbin/rootwell-deliver add";
   function openPut(fingerprint) {
     putting = fingerprint;
+    putFrom = document.activeElement;
     $("put-text").textContent = titleOf(fingerprint) + " and every newer one that takes its place.";
     $("put-places").replaceChildren();
     $("put-setup").hidden = true;
     $("put").hidden = $("scrim").hidden = false;
+    $("put-close").focus();
     void readPlaces();
   }
   function closePut() {
     putting = "";
     $("put").hidden = $("scrim").hidden = true;
+    if (putFrom && putFrom.focus) putFrom.focus();
   }
   async function readPlaces() {
     const mine = putting;

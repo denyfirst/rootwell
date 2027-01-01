@@ -60,6 +60,7 @@ type DeSEC struct {
 	ID      string // the token's ID
 	Zones   []string
 	Manages bool // the token may manage tokens
+	Many    bool // there is more than deSEC lists at once
 	// Policies are the token's limits. Without any it may write everything, as
 	// at deSEC.
 	Policies []Policy
@@ -226,6 +227,18 @@ func (d *DeSEC) serve(w http.ResponseWriter, r *http.Request) {
 		d.answer(w, http.StatusOK, append([]Policy{}, d.Policies...))
 	case get && path == "domains/":
 		q := r.URL.Query()
+		if len(q) == 0 && d.Many {
+			d.detail(w, http.StatusBadRequest)
+			return
+		}
+		if len(q) == 0 {
+			out := []any{}
+			for _, z := range d.Zones {
+				out = append(out, map[string]any{"name": z, "minimum_ttl": MinimumTTL})
+			}
+			d.answer(w, http.StatusOK, out)
+			return
+		}
 		if len(q) != 1 || len(q["owns_qname"]) != 1 {
 			d.t.Errorf("desectest: unexpected query %q", r.URL.RawQuery)
 			d.detail(w, http.StatusBadRequest)
@@ -245,7 +258,17 @@ func (d *DeSEC) serve(w http.ResponseWriter, r *http.Request) {
 	case get && len(parts) == 2 && parts[0] == "domains":
 		d.answer(w, http.StatusOK, map[string]any{"name": parts[1], "minimum_ttl": MinimumTTL})
 	case get && len(parts) == 3 && parts[0] == "domains" && parts[2] == "rrsets":
-		d.answer(w, http.StatusOK, append([]Set{}, d.sets[parts[1]]...))
+		q := r.URL.Query()
+		if len(q) != 0 && (len(q) != 1 || len(q["type"]) != 1) {
+			d.t.Errorf("desectest: unexpected query %q", r.URL.RawQuery)
+			d.detail(w, http.StatusBadRequest)
+			return
+		}
+		if d.Many {
+			d.detail(w, http.StatusBadRequest)
+			return
+		}
+		d.answer(w, http.StatusOK, slices.DeleteFunc(append([]Set{}, d.sets[parts[1]]...), func(s Set) bool { return len(q) != 0 && s.Type != q.Get("type") }))
 	case get && len(parts) == 5 && parts[0] == "domains" && parts[2] == "rrsets" && parts[4] == "TXT":
 		sub := parts[3]
 		if sub == "@" {

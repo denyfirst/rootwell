@@ -15,8 +15,9 @@ const (
 	// MaxAnswer bounds every answer read.
 	MaxAnswer = 1 << 20
 	// maxWait is the longest a place may ask to wait before a request is sent again,
-	// and Tries is how often one is sent. A longer wait is left to the caller.
-	maxWait = 30 * time.Second
+	// and Tries is how often one is sent. deSEC counts some requests by the minute, so
+	// it is a little more than that. A longer wait is left to the caller.
+	maxWait = 65 * time.Second
 	Tries   = 3
 )
 
@@ -86,8 +87,8 @@ type Answer struct {
 const Unsaid time.Duration = -1
 
 // Do sends the request build makes. When asked says that the place asks to wait, the
-// request is made and sent again after a short wait, and a long one, or Unsaid, is
-// ErrBusy.
+// request is made and sent again after a short wait. A long one is ErrBusy, and so is
+// Unsaid, or one that ctx leaves no time for.
 func (c *Calls) Do(ctx context.Context, build func() (*http.Request, error), asked func(a Answer, try int) (time.Duration, bool)) (Answer, error) {
 	for try := 1; ; try++ {
 		req, err := build()
@@ -116,13 +117,19 @@ func (c *Calls) Do(ctx context.Context, build func() (*http.Request, error), ask
 		if !yes {
 			return a, nil
 		}
-		if wait < 0 || wait > maxWait || try >= Tries {
+		if wait < 0 || wait > maxWait || try >= Tries || !leaves(ctx, wait) {
 			return Answer{}, busy{max(wait, 0)}
 		}
 		if err := c.Sleep(ctx, wait); err != nil {
 			return Answer{}, err
 		}
 	}
+}
+
+// leaves reports whether ctx leaves time for wait.
+func leaves(ctx context.Context, wait time.Duration) bool {
+	end, ends := ctx.Deadline()
+	return !ends || time.Until(end) > wait
 }
 
 // TooMany is asked for a place that answers 429 and says how long to wait.

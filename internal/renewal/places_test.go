@@ -14,6 +14,8 @@ import (
 	"github.com/denyfirst/rootwell/internal/azuredns"
 	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/desec/desectest"
+	"github.com/denyfirst/rootwell/internal/dnslook"
+	"github.com/denyfirst/rootwell/internal/dnsname"
 	"github.com/denyfirst/rootwell/internal/dnsplace"
 	"github.com/denyfirst/rootwell/internal/dnsupdate"
 	"github.com/denyfirst/rootwell/internal/route53"
@@ -178,12 +180,34 @@ func (h here) Zone(context.Context, string) (string, error) { return h.zone, h.e
 func TestAProofGoesWhereItMay(t *testing.T) {
 	t.Parallel()
 	ctx, stop := context.WithCancel(context.Background())
-	yes := opened{"yes", here{zone: proofsZone}}
-	elsewhere, none := opened{"elsewhere", here{err: desec.ErrElsewhere}}, opened{"none", here{err: desec.ErrNoZone}}
-	down, refused := opened{"down", here{err: desec.ErrDown}}, opened{"refused", here{err: desec.ErrToken}}
-	for _, all := range [][]opened{{yes}, {elsewhere, yes}, {down, refused, none, yes, elsewhere}} {
-		if p, zone, err := home(ctx, all, "x."+proofsZone); p.id != "yes" || zone != proofsZone || err != nil {
+	one := func(id, zone string, err error) opened {
+		return opened{id, []Grant{{Zone: proofsZone}}, here{zone: zone, err: err}}
+	}
+	yes, around := one("yes", proofsZone, nil), one("around", "example.net", nil)
+	elsewhere, none := one("elsewhere", "", desec.ErrElsewhere), one("none", "", desec.ErrNoZone)
+	down, refused := one("down", "", desec.ErrDown), one("refused", "", desec.ErrToken)
+	dns := apex{zone: proofsZone}
+	for _, all := range [][]opened{{yes}, {elsewhere, yes}, {down, refused, none, yes, elsewhere}, {around, yes}, {yes, around}} {
+		if p, zone, err := home(ctx, dns, all, "x."+proofsZone); p.id != "yes" || zone != proofsZone || err != nil {
 			t.Errorf("of %d places: %q %q %v", len(all), p.id, zone, err)
+		}
+	}
+	// Where a part of the domain is a zone of its own by now, what is written into the one
+	// around it is seen by nobody. A DNS that does not say so stands in nobody's way.
+	for what, c := range map[string]struct {
+		dns  apex
+		all  []opened
+		want error
+	}{
+		"a zone inside":           {apex{zone: proofsZone}, []opened{around}, desec.ErrElsewhere},
+		"the zone itself":         {apex{zone: "example.net"}, []opened{around}, nil},
+		"the zone around it":      {apex{zone: "example.net"}, []opened{yes}, nil},
+		"another zone":            {apex{zone: "example.com"}, []opened{yes}, nil},
+		"nobody knows":            {apex{err: dnslook.ErrNoZone}, []opened{around}, nil},
+		"the DNS does not answer": {apex{zone: proofsZone, err: dnslook.ErrNoAnswer}, []opened{around}, nil},
+	} {
+		if p, _, err := home(ctx, c.dns, c.all, "x."+proofsZone); !errors.Is(err, c.want) || (p.place == nil) != (err != nil) {
+			t.Errorf("%s: %q %v", what, p.id, err)
 		}
 	}
 	for _, c := range []struct {
@@ -192,14 +216,100 @@ func TestAProofGoesWhereItMay(t *testing.T) {
 	}{
 		{nil, desec.ErrElsewhere}, {[]opened{none, elsewhere}, desec.ErrElsewhere}, {[]opened{elsewhere, down, none}, desec.ErrDown},
 		{[]opened{refused, elsewhere}, desec.ErrToken},
+		// The key of another domain is refused: that is not why this one has none.
+		{[]opened{{"other", []Grant{{Zone: "example.com"}}, here{err: desec.ErrToken}}, elsewhere}, desec.ErrElsewhere},
+		{[]opened{{"other", []Grant{{Zone: proofsZone, Record: "y." + proofsZone}}, here{err: desec.ErrDown}}}, desec.ErrElsewhere},
 	} {
-		if _, _, err := home(ctx, c.all, "x."+proofsZone); !errors.Is(err, c.want) {
+		if _, _, err := home(ctx, dns, c.all, "x."+proofsZone); !errors.Is(err, c.want) {
 			t.Errorf("of %d places none takes it: %v, not %v", len(c.all), err, c.want)
 		}
 	}
 	stop()
-	if _, _, err := home(ctx, []opened{down, yes}, "x."+proofsZone); !errors.Is(err, context.Canceled) {
+	if _, _, err := home(ctx, dns, []opened{down, yes}, "x."+proofsZone); !errors.Is(err, context.Canceled) {
 		t.Errorf("after the stop: %v", err)
+	}
+}
+
+// apex is a DNS that says one zone of every name.
+type apex struct {
+	resolver
+	zone string
+	err  error
+}
+
+func (a apex) Zone(context.Context, string) (string, []string, error) { return a.zone, nil, a.err }
+
+// links is a DNS with CNAMEs, and wildcards among them.
+type links struct {
+	resolver
+	to  func(name string) string
+	err func(name string) error
+}
+
+func (l links) Follow(_ context.Context, name string) (string, error) {
+	if !dnsname.Record(name) {
+		return "", dnslook.ErrInput
+	}
+	if l.err != nil {
+		if err := l.err(name); err != nil {
+			return "", err
+		}
+	}
+	if to := l.to(name); to != "" {
+		return to, nil
+	}
+	return name, nil
+}
+
+func TestAWildcardLeadsNoProofAway(t *testing.T) {
+	t.Parallel()
+	const record = "_acme-challenge.shop.example.org"
+	wild := func(to string) func(string) string { return func(string) string { return to } }
+	made := func(to string) func(string) string {
+		return func(name string) string {
+			if name == record {
+				return to
+			}
+			return ""
+		}
+	}
+	always := func(err error) func(string) error { return func(string) error { return err } }
+	only := func(mine bool, err error) func(string) error {
+		return func(name string) error {
+			if (name == record) == mine {
+				return err
+			}
+			return nil
+		}
+	}
+	for what, c := range map[string]struct {
+		dns  links
+		want string
+		err  error
+	}{
+		"no CNAME":          {links{to: made("")}, record, nil},
+		"one that was made": {links{to: made("x." + proofsZone)}, "x." + proofsZone, nil},
+		"a wildcard":        {links{to: wild("example.org")}, record, nil},
+		"one that was made, and another": {links{to: func(name string) string {
+			return map[bool]string{true: "x." + proofsZone, false: "example.org"}[name == record]
+		}}, "x." + proofsZone, nil},
+		"the DNS does not answer": {links{to: wild("example.org"), err: always(dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer},
+		"and then not":            {links{to: wild("example.org"), err: only(false, dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer},
+		"a wildcard in a circle":  {links{to: wild(""), err: always(dnslook.ErrLinks)}, record, nil},
+		"a circle that was made":  {links{to: made(""), err: only(true, dnslook.ErrLinks)}, "", dnslook.ErrLinks},
+	} {
+		if got, err := ends(context.Background(), c.dns, record); got != c.want || !errors.Is(err, c.err) || (err == nil) != (c.err == nil) {
+			t.Errorf("%s: %q, %v", what, got, err)
+		}
+	}
+	// The name asked about is one nobody has, and never longer than a name may be.
+	long := "_acme-challenge." + strings.Repeat(strings.Repeat("a", 59)+".", 3) + strings.Repeat("b", 53) + ".org"
+	var asked []string
+	if got, err := ends(context.Background(), links{to: func(name string) string { asked = append(asked, name); return "example.org" }}, long); got != long || err != nil || len(long) != dnsname.MaxName {
+		t.Errorf("the longest name, of %d: %q %v", len(long), got, err)
+	}
+	if len(asked) != 2 || asked[0] != long || !strings.HasPrefix(asked[1], "rootwell-") || len(asked[1]) != len(long) {
+		t.Errorf("asked was %q", asked)
 	}
 }
 
@@ -212,10 +322,10 @@ func TestEveryReasonIsTold(t *testing.T) {
 			t.Errorf("%v is %+v", k.err, got)
 		}
 	}
-	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, ClockWrong, ClockBehind, Unchangeable, ListFull, NotTaken,
+	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, Inside, ClockWrong, ClockBehind, Unchangeable, ListFull, NotTaken,
 		CADown, CALimit, OwnLimit, DNSDown, Unanswered, NotShown, NotFound, OrderOver, Unknown}
 	for i, r := range all {
-		if !seen[r] || r.NeedsPerson() != (i < 13) {
+		if !seen[r] || r.NeedsPerson() != (i < 14) {
 			t.Errorf("%s: seen %v, needs a person %v", r, seen[r], r.NeedsPerson())
 		}
 	}

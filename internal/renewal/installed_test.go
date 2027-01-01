@@ -702,7 +702,7 @@ func TestEveryReasonHasItsWords(t *testing.T) {
 			t.Errorf("%s has no words", k.reason)
 		}
 	}
-	if len(texts) != 22 || Reason("new").Text(nil) != Unknown.Text(nil) {
+	if len(texts) != 23 || Reason("new").Text(nil) != Unknown.Text(nil) {
 		t.Errorf("%d reasons have words", len(texts))
 	}
 	for _, c := range []struct {

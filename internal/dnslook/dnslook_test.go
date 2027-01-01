@@ -337,22 +337,28 @@ func TestTheServersOfAZoneAreOnTheInternet(t *testing.T) {
 		"ns1.example.net. A": {"8.8.4.4", "10.0.0.1"}, "ns1.example.net. AAAA": {"2001:4860:4860::8844", "fd00::1"},
 		"ns2.example.net. A":    {"1.1.1.1"},
 		"inside.example.net. A": {"192.168.1.1", "127.0.0.1", "169.254.169.254", "100.64.0.1"},
-		"many.com. NS":          {"a.x.net.", "b.x.net.", "c.x.net.", "d.x.net.", "e.x.net.", "f.x.net.", "g.x.net.", "h.x.net.", "i.x.net."},
+		"many.com. NS":          {"a.x.net.", "b.x.net.", "c.x.net.", "d.x.net.", "e.x.net.", "f.x.net.", "g.x.net.", "h.x.net.", "i.x.net.", "j.x.net.", "k.x.net.", "l.x.net.", "m.x.net.", "n.x.net."},
+		"odd.com. NS":           {"ns1.example.net.", "a*b.example.net."},
 		"inside.com. NS":        {"inside.example.net."},
 	})
 	s.but(func(s *zoneServer) {
-		for c := 'a'; c <= 'i'; c++ {
+		for c := 'a'; c <= 'n'; c++ {
 			s.records[string(c)+".x.net. A"] = []string{"8.8.8.1", "8.8.8.2", "8.8.8.3", "8.8.8.4", "8.8.8.5"}
 		}
 	})
 	k := &Asker{resolvers: []netip.AddrPort{s.at}, port: 53, patience: time.Second, reachable: public}
 	got, err := k.Servers(context.Background(), "example.com")
+	// Two of them have no address that is asked. They are servers all the same.
 	want := [][]netip.AddrPort{
+		nil, nil,
 		{netip.MustParseAddrPort("8.8.4.4:53"), netip.MustParseAddrPort("[2001:4860:4860::8844]:53")},
 		{netip.MustParseAddrPort("1.1.1.1:53")},
 	}
-	if err != nil || len(got) != 2 || !slices.Equal(got[0], want[0]) || !slices.Equal(got[1], want[1]) {
+	if err != nil || !slices.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("Servers = %v, %v", got, err)
+	}
+	if got, err := k.Servers(context.Background(), "odd.com"); err != nil || len(got) != 2 || len(got[0]) != 0 || len(got[1]) != 2 {
+		t.Errorf("a server with a name nobody can ask for: %v, %v", got, err)
 	}
 	if got, err := k.Servers(context.Background(), "many.com"); err != nil || len(got) != maxServers || len(got[0]) != maxAddresses {
 		t.Errorf("%d servers were taken: %v", len(got), err)

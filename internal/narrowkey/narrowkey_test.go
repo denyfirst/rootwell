@@ -2,6 +2,7 @@ package narrowkey
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,7 @@ case "$1 $2" in
 "iam get-user-policy")
   [ -f "$AT/users/$user/policy" ] || { echo "NoSuchEntity" >&2; exit 254; }
   value --query "$@" > "$AT/policy-query"
-  grep -o '"_acme-challenge[^"]*"' "$AT/users/$user/policy" | tr -d '"' | paste -s ;;
+  grep -o '"[^"]*_acme-challenge[^"]*"' "$AT/users/$user/policy" | tr -d '"' | paste -s ;;
 "iam put-user-policy") value --policy-document "$@" > "$AT/users/$user/policy" ;;
 "iam get-access-key-last-used") echo someone ;;
 "iam create-access-key")
@@ -176,6 +177,41 @@ func TestLinesForAmazon(t *testing.T) {
 		t.Errorf("said: %s", said)
 	}
 
+	// A zone whose own name is for proofs holds them at any name.
+	const inside = "shop._acme-challenge.example.net"
+	for range 2 { // and they are still there the second time
+		lines, err = Route53("_acme-challenge.example.net", []string{inside}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, ok = run(t, at, "aws", aws, lines, env...); !ok {
+			t.Fatal(out)
+		}
+		hold("rootwell-_acme-challenge.example.net", inside)
+	}
+
+	// Amazon has room for so much and no more: then nothing is changed, and no key made.
+	var names []string
+	for i := range 42 {
+		names = append(names, fmt.Sprintf("_acme-challenge.shop-%02d.example.org", i))
+	}
+	for n, fits := range map[int]bool{41: true, 42: false} {
+		at := t.TempDir()
+		lines, _ := Route53(zone, names[:n], "")
+		out, ok := run(t, at, "aws", aws, lines, env...)
+		if ok != fits || strings.Contains(out, "Anywhere else") == fits || strings.Contains(out, "Paste this") != fits {
+			t.Errorf("%d names: %v %s", n, ok, out)
+		}
+		if _, err := os.Stat(filepath.Join(at, "users", user, "policy")); (err == nil) != fits {
+			t.Errorf("%d names: the policy: %v", n, err)
+		}
+		if fits {
+			if size := len(strings.NewReplacer(" ", "", "\n", "").Replace(read(t, at, "users", user, "policy"))); size > 2048 || size < 2000 {
+				t.Errorf("%d names are %d characters", n, size)
+			}
+		}
+	}
+
 	// What stops it, and what is said then.
 	for name, c := range map[string]struct {
 		env  string
@@ -247,11 +283,19 @@ func TestLinesForAzure(t *testing.T) {
 }
 
 func TestSettingsForAServerOfOnesOwn(t *testing.T) {
-	got, err := BIND(zone, []string{shop, top})
-	if want := "update-policy {\n    grant rootwell name " + shop + ". TXT;\n    grant rootwell name " + top + ". TXT;\n};\n"; err != nil || got != want {
+	lines := "    grant rootwell name " + shop + ". TXT;\n    grant rootwell name " + top + ". TXT;\n"
+	got, err := BIND(zone, []string{shop, top}, false)
+	if want := "update-policy {\n" + lines + "};\n"; err != nil || got != want {
 		t.Errorf("BIND: %v\n%s", err, got)
 	}
-	got, err = Knot(zone, []string{shop, top})
+	// What is added says nothing of what is there: only where it goes does.
+	if got, err := BIND(zone, []string{shop, top}, true); err != nil || got != lines {
+		t.Errorf("BIND, one more: %v\n%s", err, got)
+	}
+	if got, err := Knot(zone, []string{shop, top}, true); err != nil || got != shop+"., "+top+".\n" {
+		t.Errorf("Knot, one more: %v\n%s", err, got)
+	}
+	got, err = Knot(zone, []string{shop, top}, false)
 	if want := "update-owner-name: [" + shop + "., " + top + ".]\nzone:\n  - domain: example.org\n    acl: rootwell\n"; err != nil || !strings.HasSuffix(got, want) || !strings.Contains(got, "update-type: TXT\n") || !strings.Contains(got, "update-owner-match: equal\n") {
 		t.Errorf("Knot: %v\n%s", err, got)
 	}
@@ -262,8 +306,8 @@ func TestOnlyNamesGetIntoLines(t *testing.T) {
 	all := func(zone string, records []string, id string) (texts []string, errs []error) {
 		a, errA := Route53(zone, records, id)
 		b, errB := Azure(zone, records, id)
-		c, errC := BIND(zone, records)
-		d, errD := Knot(zone, records)
+		c, errC := BIND(zone, records, id != "")
+		d, errD := Knot(zone, records, id != "")
 		return []string{a, b, c, d}, []error{errA, errB, errC, errD}
 	}
 	for _, bad := range []struct {
@@ -272,12 +316,15 @@ func TestOnlyNamesGetIntoLines(t *testing.T) {
 	}{
 		{zone, nil}, {"", []string{shop}}, {"org", []string{shop}}, {"example.org; id", []string{shop}}, {"$(id).org", []string{shop}},
 		{zone, []string{"_acme-challenge.example.com"}}, {zone, []string{shop, "*.example.org"}}, {zone, []string{"_acme-challenge.`id`.example.org"}},
+		{zone, []string{zone}}, {zone, []string{"www.example.org"}}, {zone, []string{top, "shop._acme-challenge.example.org"}}, {"proofs.example.net", []string{"example.org.proofs.example.net"}},
 		{zone, []string{"_acme-challenge.a'b.example.org"}}, {zone, []string{"_acme-challenge.a b.example.org"}}, {"Example.org", []string{shop}},
 	} {
-		texts, errs := all(bad.zone, bad.records, "")
-		for i := range texts {
-			if texts[i] != "" || errs[i] == nil {
-				t.Errorf("%q %q, %d: %v", bad.zone, bad.records, i, errs[i])
+		for _, id := range []string{"", "A1"} {
+			texts, errs := all(bad.zone, bad.records, id)
+			for i := range texts {
+				if texts[i] != "" || errs[i] == nil {
+					t.Errorf("%q %q, %d: %v", bad.zone, bad.records, i, errs[i])
+				}
 			}
 		}
 	}
@@ -301,10 +348,19 @@ func TestOnlyNamesGetIntoLines(t *testing.T) {
 }
 
 func TestTheNameOfAUserFits(t *testing.T) {
-	long := strings.Repeat("a", 40) + "." + strings.Repeat("b", 13) + ".example.org"
-	for z, want := range map[string]string{zone: "rootwell-example.org", long: "rootwell-" + strings.Repeat("a", 40) + "." + strings.Repeat("b", 13)} {
-		if got := name(z); got != want || len(got) > 64 {
-			t.Errorf("%s: %s", z, got)
+	// Two zones that are alike for longer than a name may be still have a user each: with
+	// one for both, the second would take the first one's rights away.
+	long := strings.Repeat("a", 40) + "." + strings.Repeat("b", 13) + ".example."
+	most := strings.Repeat("a", 51) + ".org"
+	seen := map[string]bool{}
+	for z, want := range map[string]string{zone: "rootwell-example.org", most: "rootwell-" + most, most + ".uk": "rootwell-" + strings.Repeat("a", 46) + "-",
+		long + "org": "rootwell-" + strings.Repeat("a", 40) + "." + strings.Repeat("b", 5) + "-", long + "net": "rootwell-" + strings.Repeat("a", 40) + "." + strings.Repeat("b", 5) + "-",
+		strings.Repeat("a", 46) + "." + strings.Repeat("b", 20) + ".org": "rootwell-" + strings.Repeat("a", 46) + "-"} {
+		got := name(z)
+		cut := strings.HasSuffix(want, "-")
+		if len(got) > 64 || cut && (!strings.HasPrefix(got, want) || len(got) != len(want)+8) || !cut && got != want || seen[got] {
+			t.Errorf("%s: %s, not %s", z, got, want)
 		}
+		seen[got] = true
 	}
 }

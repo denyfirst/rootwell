@@ -17,6 +17,8 @@ func ask(ctx context.Context, address string) func() (*http.Request, error) {
 	return func() (*http.Request, error) { return http.NewRequestWithContext(ctx, http.MethodGet, address, nil) }
 }
 
+var errStop = errors.New("stop here")
+
 func TestCallsWaitAsAskedAndNoLonger(t *testing.T) {
 	t.Parallel()
 	for what, c := range map[string]struct {
@@ -28,16 +30,17 @@ func TestCallsWaitAsAskedAndNoLonger(t *testing.T) {
 		toWait   time.Duration
 		answered bool
 	}{
-		"never":               {"", 0, nil, 1, nil, 0, true},
-		"twice":               {"7", 2, nil, 3, []time.Duration{7 * time.Second, 7 * time.Second}, 0, true},
-		"no time at all":      {"0", 1, nil, 2, []time.Duration{0}, 0, true},
-		"always":              {"30", 99, ErrBusy, 3, []time.Duration{30 * time.Second, 30 * time.Second}, 30 * time.Second, false},
-		"longer than a while": {"31", 99, ErrBusy, 1, nil, 31 * time.Second, false},
-		"a day":               {"86400", 99, ErrBusy, 1, nil, 24 * time.Hour, false},
-		"longer than that":    {"86401", 99, ErrBusy, 1, nil, 0, false},
-		"without saying":      {"", 99, ErrBusy, 1, nil, 0, false},
-		"a date":              {"Wed, 30 Dec 2026 10:00:00 GMT", 99, ErrBusy, 1, nil, 0, false},
-		"less than nothing":   {"-5", 99, ErrBusy, 1, nil, 0, false},
+		"never":             {"", 0, nil, 1, nil, 0, true},
+		"twice":             {"7", 2, nil, 3, []time.Duration{7 * time.Second, 7 * time.Second}, 0, true},
+		"no time at all":    {"0", 1, nil, 2, []time.Duration{0}, 0, true},
+		"always":            {"30", 99, ErrBusy, 3, []time.Duration{30 * time.Second, 30 * time.Second}, 30 * time.Second, false},
+		"a minute":          {"65", 1, nil, 2, []time.Duration{65 * time.Second}, 0, true},
+		"longer than that":  {"66", 99, ErrBusy, 1, nil, 66 * time.Second, false},
+		"a day":             {"86400", 99, ErrBusy, 1, nil, 24 * time.Hour, false},
+		"longer than a day": {"86401", 99, ErrBusy, 1, nil, 0, false},
+		"without saying":    {"", 99, ErrBusy, 1, nil, 0, false},
+		"a date":            {"Wed, 30 Dec 2026 10:00:00 GMT", 99, ErrBusy, 1, nil, 0, false},
+		"less than nothing": {"-5", 99, ErrBusy, 1, nil, 0, false},
 	} {
 		var sent atomic.Int32
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -58,6 +61,23 @@ func TestCallsWaitAsAskedAndNoLonger(t *testing.T) {
 		if err != nil && err.Error() != ErrBusy.Error() {
 			t.Errorf("%s: it reads %q", what, err)
 		}
+		srv.Close()
+	}
+	// Whoever has less time than it takes hears at once that it is too long.
+	for end, slept := range map[time.Duration]int{40 * time.Second: 1, 20 * time.Second: 0} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		ctx, done := context.WithTimeout(context.Background(), end)
+		calls := Through(srv.Client())
+		n := 0
+		calls.Sleep = func(context.Context, time.Duration) error { n++; return errStop }
+		_, err := calls.Do(ctx, ask(ctx, srv.URL), TooMany)
+		if n != slept || slept == 0 && (!errors.Is(err, ErrBusy) || Wait(err) != 30*time.Second) {
+			t.Errorf("with %v left: %v after %d waits", end, err, n)
+		}
+		done()
 		srv.Close()
 	}
 	if Wait(nil) != 0 || Wait(ErrBusy) != 0 {

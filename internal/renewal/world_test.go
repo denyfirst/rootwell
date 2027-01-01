@@ -1,6 +1,7 @@
 package renewal
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -26,6 +27,7 @@ import (
 	"github.com/denyfirst/rootwell/internal/desec"
 	"github.com/denyfirst/rootwell/internal/dnslook"
 	"github.com/denyfirst/rootwell/internal/dnsname"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
 	"github.com/denyfirst/rootwell/internal/letsencrypt"
 	"github.com/denyfirst/rootwell/internal/publicinventory"
 	"github.com/denyfirst/rootwell/internal/renewalpolicy"
@@ -84,6 +86,7 @@ type world struct {
 
 	// The DNS.
 	cname  map[string]string
+	wild   map[string]string        // where a wildcard below a name leads, for every name nobody made
 	zones  map[string][]string      // the servers of each zone a person is told of
 	shown  []time.Duration          // how long after it was written each name server shows a proof; negative for one that does not answer
 	silent bool                     // the resolvers do not answer
@@ -92,6 +95,43 @@ type world struct {
 	// The DNS service.
 	records map[string]time.Time // "record value" and since when
 	wide    error
+	granted []Grant            // what its token may write, when it is not all proofs
+	keys    map[string]*dnsKey // of other places, by the secret
+}
+
+// dnsKey is a key at a place that does not say what it may write.
+type dnsKey struct {
+	zone string
+	may  []string // the TXT records
+	err  error
+	asks int
+}
+
+// keyed is such a place, opened with the key.
+type keyed struct {
+	w *world
+	k *dnsKey
+}
+
+func (s keyed) Name(context.Context) (string, error) { return s.k.zone, s.k.err }
+func (s keyed) May(_ context.Context, name, kind string) (bool, error) {
+	s.k.asks++
+	return kind == "TXT" && slices.Contains(s.k.may, name), s.k.err
+}
+func (s keyed) Change(ctx context.Context, sets []dnsplace.Set, add bool) error {
+	var all []value
+	for _, set := range sets {
+		for _, v := range set.Values {
+			if !slices.Contains(s.k.may, set.Record) {
+				return dnsplace.ErrElsewhere
+			}
+			all = append(all, value{Record: set.Record, Value: v})
+		}
+	}
+	if add {
+		return service{s.w}.Add(ctx, s.k.zone, all)
+	}
+	return service{s.w}.Remove(ctx, s.k.zone, all)
 }
 
 type caOrder struct {
@@ -231,6 +271,9 @@ func (w *world) engine() *Engine {
 	e.authority = func(key *ecdsa.PrivateKey) (authority, error) { return &ca{w, key}, nil }
 	e.resolver = func() (resolver, error) { return names{w}, nil }
 	e.place = func(p Place, k placeKey) (place, error) {
+		if key := w.keys[k.Secret]; key != nil && p.DeSEC == nil {
+			return dnsplace.Hold(keyed{w, key}), nil
+		}
 		if p.DeSEC == nil || p.DeSEC.TokenID != tokenID || k.Secret != token {
 			return nil, desec.ErrToken
 		}
@@ -598,6 +641,16 @@ func (c *ca) Revoke(_ context.Context, der []byte) error {
 // names is the DNS as Rootwell sees it.
 type names struct{ w *world }
 
+// stands reports whether a proof is at record.
+func (w *world) stands(record string) bool {
+	for r := range w.records {
+		if strings.HasPrefix(r, record+" ") {
+			return true
+		}
+	}
+	return false
+}
+
 func (n names) Follow(_ context.Context, name string) (to string, err error) {
 	err = n.w.out("follow "+name, func() error {
 		if n.w.silent {
@@ -605,6 +658,10 @@ func (n names) Follow(_ context.Context, name string) (to string, err error) {
 		}
 		if to = n.w.cname[name]; to == "" {
 			to = name
+			for around := name; to == name && around != "" && !n.w.stands(name); {
+				_, around, _ = strings.Cut(around, ".")
+				to = cmp.Or(n.w.wild[around], name)
+			}
 		}
 		if to == "circle" {
 			return dnslook.ErrLinks
@@ -618,19 +675,23 @@ func (n names) Zone(_ context.Context, name string) (string, []string, error) {
 	if n.w.silent {
 		return "", nil, dnslook.ErrNoAnswer
 	}
-	for zone, servers := range n.w.zones {
-		if _, ok := dnsname.Under(name, zone); ok {
-			return zone, servers, nil
+	best := ""
+	for zone := range n.w.zones {
+		if _, ok := dnsname.Under(name, zone); ok && len(zone) > len(best) {
+			best = zone
 		}
 	}
-	return "", nil, dnslook.ErrNoZone
+	if best == "" {
+		return "", nil, dnslook.ErrNoZone
+	}
+	return best, n.w.zones[best], nil
 }
 
 func (n names) Servers(_ context.Context, zone string) ([][]netip.AddrPort, error) {
 	if n.w.silent {
 		return nil, dnslook.ErrNoAnswer
 	}
-	if zone != proofsZone {
+	if zone != proofsZone && n.w.keys == nil {
 		n.w.t.Errorf("the servers of %q were asked for", zone)
 	}
 	out := make([][]netip.AddrPort, len(n.w.shown))
@@ -664,6 +725,9 @@ func atToken(id string) At { return At{DeSEC: &DeSEC{TokenID: id}} }
 type service struct{ w *world }
 
 func (s service) Grants(context.Context) ([]Grant, error) {
+	if s.w.granted != nil {
+		return s.w.granted, s.w.wide
+	}
 	return []Grant{{Zone: proofsZone}}, s.w.wide
 }
 
@@ -671,7 +735,10 @@ func (s service) Zone(_ context.Context, record string) (string, error) {
 	if s.w.wide != nil {
 		return "", s.w.wide
 	}
-	if sub, ok := dnsname.Under(record, proofsZone); !ok || sub == "" {
+	if at := slices.IndexFunc(s.w.granted, func(g Grant) bool { return g.Holds(record) }); at >= 0 {
+		return s.w.granted[at].Zone, nil
+	}
+	if sub, ok := dnsname.Under(record, proofsZone); !ok || sub == "" || s.w.granted != nil {
 		return "", desec.ErrElsewhere
 	}
 	return proofsZone, nil

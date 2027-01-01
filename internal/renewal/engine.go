@@ -476,7 +476,8 @@ func (e *Engine) read(fn func(*vault.Tx) error) error {
 	return err
 }
 
-// Names returns the names Let's Encrypt would have to prove to renew c, sorted.
+// Names returns the names Let's Encrypt would have to prove to renew c, sorted. One that
+// a wildcard beside it speaks for is not among them: other authorities take both.
 func Names(c publicinventory.Record) ([]string, error) {
 	parsed, err := certinspect.ParseDER(c.DER)
 	if err != nil || parsed.IsCA || certinspect.CountNames(parsed) != len(parsed.DNSNames) {
@@ -486,7 +487,7 @@ func Names(c publicinventory.Record) ([]string, error) {
 	for i, name := range parsed.DNSNames {
 		names[i] = strings.ToLower(name)
 	}
-	if names = dnsname.Sorted(names); !dnsname.Certificates(names) {
+	if names = dnsname.Needed(names); !dnsname.Certificates(names) {
 		return nil, ErrNames
 	}
 	return names, nil

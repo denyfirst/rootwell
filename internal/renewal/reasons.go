@@ -38,6 +38,8 @@ const (
 	KeyRefused Reason = "dns-key"
 	// KeyTooWide is a DNS key that may write more than proofs.
 	KeyTooWide Reason = "dns-key-wide"
+	// Inside is a DNS server whose name leads to an address Rootwell does not go to.
+	Inside Reason = "dns-address"
 	// ClockWrong is a DNS key that was refused because this server's clock, or that of
 	// the place, is wrong.
 	ClockWrong Reason = "clock"
@@ -76,7 +78,7 @@ const (
 // needPerson are the reasons that do not pass.
 var needPerson = map[Reason]bool{
 	NoAccount: true, NewTerms: true, NameRefused: true, Forbidden: true, Elsewhere: true, Circle: true,
-	KeyRefused: true, KeyTooWide: true, ClockWrong: true, ClockBehind: true, Unchangeable: true, ListFull: true, NotTaken: true,
+	KeyRefused: true, KeyTooWide: true, Inside: true, ClockWrong: true, ClockBehind: true, Unchangeable: true, ListFull: true, NotTaken: true,
 }
 
 // NeedsPerson reports whether only a person can mend it: such a reason is told at
@@ -105,6 +107,7 @@ var texts = map[Reason]string{
 	Circle:       "The CNAME records made for %s lead in a circle, or too far.",
 	KeyRefused:   "The DNS key is not accepted any more. Give Rootwell another on Renewals.",
 	KeyTooWide:   "The DNS key may change more than the proofs, so Rootwell does not use it. Give it a narrower one on Renewals.",
+	Inside:       "The name of the DNS server leads to Rootwell's own machine, or to an address Rootwell does not go to. Give Rootwell its key again on Renewals, with the address the server has in your network.",
 	ClockWrong:   "The DNS key was refused because a clock is wrong. Set the clock of Rootwell's server.",
 	ClockBehind:  "Let's Encrypt gave a certificate that is not valid yet by the clock of Rootwell's server. So that clock is behind. Set it right.",
 	Unchangeable: "The DNS server does not take the proof for %s. Let it take changes with the key, and look whether its record there is an ordinary TXT record.",
@@ -169,6 +172,7 @@ var known = []struct {
 	{dnsplace.ErrKey, KeyRefused, false},
 	{desec.ErrTokenID, KeyRefused, false},
 	{dnsplace.ErrClock, ClockWrong, false},
+	{dnsplace.ErrAddress, Inside, false},
 	{dnsplace.ErrRefused, Unchangeable, false},
 	{dnsplace.ErrWide, KeyTooWide, false},
 	{desec.ErrManages, KeyTooWide, false},

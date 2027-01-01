@@ -83,7 +83,7 @@ const record = (n, name, days, extra = {}) => ({ fingerprint: hexFingerprint(n),
 // side, when set, answers all three instead (a refusal, another shape, or a reply
 // held back).
 const api = { generation: 1, records: [], requests: [], waiting: [], plan: null, selection: false, separate: false, authority: false, refuse: "", fresh: true, freshAnswer: true, freshAsked: 0,
-  alerts: { email: null, telegram: null, log: [] }, sites: [], self: { held: false, renewals: [], waiting: [], deliveries: [] }, side: null };
+  alerts: { email: null, telegram: null, log: [] }, sites: [], self: { held: false, renewals: [], waiting: [], deliveries: [], revocations: [] }, side: null };
 const csrText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBsynthetic\n-----END CERTIFICATE REQUEST-----\n";
 const pemBlocks = (text) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
 function parse(body) {
@@ -1515,11 +1515,36 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   await fresh();
   assert.deepEqual(strip(), [
     ["soon", "near.test ends soon 25 days left. Renewals wait since the restore.", ...theirs],
-    ["soon", "Renewals wait Rootwell came back from a backup, and renews nothing until you say so.", ...theirs]]);
+    ["soon", "Renewals wait Rootwell came back from a backup. It renews nothing, and puts nothing on this server, until you say so.", ...theirs]]);
   self({ held: true });
   api.records = [later];
   await fresh();
   assert.equal($("attention").hidden, true, "nothing waits where nothing is renewed");
+  // What goes to this server waits too, and what is to be revoked, with no renewal at all.
+  const open = { certificate: later.fingerprint, names: ["a"], ends: at };
+  for (const [more, waits] of [[{ deliveries: [{ place: "shop", certificate: later.fingerprint, waits: true }] }, true], [{ revocations: [{ ...open, asks: true, waits: "x" }] }, true], [{ revocations: [{ ...open, done: at }] }, false]]) {
+    self({ held: true, ...more });
+    await fresh();
+    assert.deepEqual(strip().map((line) => line[1].slice(0, 13)), waits ? ["Renewals wait"] : []);
+  }
+  // One that a person has to have revoked.
+  self({ revocations: [{ ...open, names: ["gone.test"], certificate: "00:11", asks: true, waits: "It was deleted from the list. <b>" }, { ...open, waits: "The new one is still to come." }] });
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "gone.test is still to be revoked Somebody may have the key. It was deleted from the list. <b>", ...theirs]]);
+  self({ revocations: [1, 2].map((n) => ({ ...open, certificate: "0" + n, asks: true, waits: "Say so." })) });
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "2 certificates are still to be revoked Somebody may have the key. Say so.", ...theirs]]);
+  // One that somebody mended is at work, and no longer nobody's.
+  api.records = [later, near];
+  for (const at of [{ works: true }, { step: "proving" }]) {
+    self({ renewals: [renews(near, { ...stuck, ...at })] });
+    await fresh();
+    assert.deepEqual(strip(), []);
+  }
+  api.records = [later, last];
+  self({ renewals: [renews(last, { ...stuck, works: true })] });
+  await fresh();
+  assert.deepEqual(strip(), [["soon", "last.test ends soon 9 days left. Rootwell is renewing it.", ...theirs]]);
   api.records = [later, last, ended];
   self({ renewals: [renews(last, { trouble: { reason: "answer", text: "Let's Encrypt did not answer.", person: false } }), renews(ended, stuck)] });
   await fresh();
@@ -1566,6 +1591,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.equal((await offers(fine, { renewals: [renews(fine, stuck)] }))[0], stuck.trouble.text);
   assert.equal((await offers(fine, { held: true, renewals: [renews(fine, stuck)] }))[0], "Rootwell renews it once you let renewals go on.");
   assert.equal((await offers(fine, { renewals: [renews(fine, { works: true, at: iso(Date.now()) })] }))[0], "Rootwell is at work on it now.");
+  assert.equal((await offers(fine, { renewals: [renews(fine, { ...stuck, works: true })] }))[0], "Rootwell is at work on it now.");
   assert.deepEqual((await offers(kept, { deliveries: [{ place: "mail", certificate: near.fingerprint }] })).slice(0, 2), [could, ["Renew it by itself", "/renewals" + plain]], "another one's place is not its own");
   assert.equal(await offers({ ...kept, replaced_by: near.fingerprint }), null, "one that was replaced is left alone");
   self({});

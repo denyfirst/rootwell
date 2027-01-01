@@ -40,6 +40,10 @@
     <span class="grow">Renewals wait, because Rootwell was restored from a backup. First make sure that the server the backup is from does not run any more: two of them would renew the same certificates.</span>
     <button class="btn btn-sm" id="go-on" type="button">Go on with renewals</button>
   </div>
+  <div class="notice weak" id="silent" hidden>
+    <span class="grow">Alerts are off, so nobody hears of it when a renewal needs a person.</span>
+    <a class="btn btn-sm btn-secondary" href="/alerts">Set up alerts</a>
+  </div>
   <section class="card arrive" id="way" aria-labelledby="way-title" hidden>
     <div class="card-head"><h3 id="way-title">New renewal</h3><button class="icon-btn" id="way-close" type="button" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
     <ol class="card-body way">
@@ -50,6 +54,7 @@
         <div class="stack" id="own-certificates" hidden>
           <p class="meta">One of your certificates, which Rootwell renews from now on:</p>
           <div class="pick-row" id="own-row" role="group" aria-label="Your certificates"></div>
+          <p class="meta" id="own-more" hidden>These end first. For any other, open it under <a href="/certificates">Certificates</a> and press “Renew it by itself”.</p>
           <p class="meta">Or a new certificate, for these names:</p>
         </div>
         <div class="input-row"><div class="chips" id="names"><input id="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Add a name"></div><button class="btn" id="names-next" type="button">Continue</button></div>
@@ -61,7 +66,7 @@
       <p class="way-done" id="way-terms-done"></p>
       <div class="way-open stack">
         <p>Let's Encrypt gives certificates to everybody, without charge. It has terms of its own. Read them, and agree once.</p>
-        <div class="inline"><button class="btn" id="agree" type="button" disabled>I agree</button><a id="terms" target="_blank" rel="noopener noreferrer" hidden>Read the terms</a></div>
+        <div class="inline"><button class="btn" id="agree" type="button" disabled>I agree</button><button class="btn btn-secondary" id="terms-again" type="button" hidden>Look again</button><a id="terms" target="_blank" rel="noopener noreferrer" hidden>Read the terms</a></div>
       </div>
     </div></li>
     <li id="way-dns" data-state="next"><span class="way-mark" aria-hidden="true">3</span><div>
@@ -126,10 +131,14 @@
           </form>
           <form class="stack" id="how-own" method="post" action="/api/renewals/key" data-save="own" novalidate hidden>
             <ol class="steps">
-              <li><div><strong>Let a key write these proofs</strong><span>Make a key called rootwell on the server (BIND: tsig-keygen rootwell; Knot: keymgr -t rootwell), and give it these rights.</span>
-                <div class="field gap-top"><span class="label">BIND, in the block of the zone</span><div class="copy"><pre id="lines-bind" tabindex="0"></pre><button class="btn btn-secondary btn-sm" type="button" data-copy="lines-bind">Copy</button></div></div>
-                <div class="field gap-top"><span class="label">Knot</span><div class="copy"><pre id="lines-knot" tabindex="0"></pre><button class="btn btn-secondary btn-sm" type="button" data-copy="lines-knot">Copy</button></div></div>
-                <span class="gap-top">PowerDNS cannot limit a key to single records. Use “Anywhere else” there.</span></div></li>
+              <li><div><strong data-new>Let a key write these proofs</strong><strong data-widen>Let its key write these proofs too</strong>
+                <span data-first>Make a key called rootwell on the server (BIND: tsig-keygen rootwell; Knot: keymgr -t rootwell), and give it these rights.</span>
+                <span data-anew>Make the key called rootwell anew on the server (BIND: tsig-keygen rootwell; Knot: keymgr -t rootwell). Put it in the place of the old one, and these rights in the place of those that are there.</span>
+                <span data-widen>The key called rootwell is there, and so are its rights. Add these to them.</span>
+                <div class="field gap-top"><span class="label" data-new>BIND, in the block of the zone</span><span class="label" data-widen>BIND, inside the update-policy of the zone</span><div class="copy"><pre id="lines-bind" tabindex="0"></pre><button class="btn btn-secondary btn-sm" type="button" data-copy="lines-bind">Copy</button></div></div>
+                <div class="field gap-top"><span class="label" data-new>Knot</span><span class="label" data-widen>Knot, more names in the list at update-owner-name</span><div class="copy"><pre id="lines-knot" tabindex="0"></pre><button class="btn btn-secondary btn-sm" type="button" data-copy="lines-knot">Copy</button></div></div>
+                <span class="gap-top">Then let the server read its settings again (BIND: rndc reconfig; Knot: knotc reload).</span>
+                <span class="gap-top" data-first>PowerDNS cannot limit a key to single records. Use “Anywhere else” there.</span></div></li>
               <li data-new><div><strong>Give the key to Rootwell</strong>
                 <div class="split gap-top"><div class="field"><label for="own-server">The server</label><input class="input" id="own-server" type="text" autocomplete="off" spellcheck="false" maxlength="253" placeholder="ns1.example.com"></div><div class="field"><label for="own-algorithm">Algorithm</label><select class="select" id="own-algorithm"><option>hmac-sha256</option><option>hmac-sha512</option></select></div></div>
                 <div class="field gap-top"><label for="own-secret">The secret of the key</label><input class="input" id="own-secret" type="password" autocomplete="off" spellcheck="false" maxlength="400"></div>
@@ -190,15 +199,16 @@
       </details>
       <details class="more"><summary>Somebody may have a copy of this server or of a backup</summary>
         <div class="stack gap-top">
-          <p class="meta">Then they may have every key that is in it. These three steps, in this order, make them useless. Your websites stay open.</p>
+          <p class="meta">Then they may have every key that is in it. Begin with the recovery guide, at “If a copy may have been taken”: a new instance key, password and phone come first. Then these steps, in this order, make the keys for renewals useless. Your websites stay open.</p>
           <ol class="steps">
             <li><div><strong>New DNS keys</strong><span>Press Replace at each one under “DNS keys”, and delete the old one where it was made.</span></div></li>
             <li><div><strong>A new key for the account at Let's Encrypt</strong><span>The account and your certificates stay.</span>
               <div class="gap-top"><button class="btn btn-secondary btn-sm" id="account-key" type="button">Make a new key</button></div></div></li>
-            <li><div><strong>New certificates, with new keys</strong><span>The old ones are revoked once nothing uses them any more.</span>
+            <li><div><strong>The CAA record above, at each of your domains</strong><span>With an old DNS key they may have made an account of their own, which Let's Encrypt believes for a while longer. The record under “Let nobody else get certificates for your names” shuts it out.</span></div></li>
+            <li><div><strong>New certificates, with new keys</strong><span>An old one is revoked once you say that the new one is in its place.</span>
               <div class="gap-top"><button class="btn btn-secondary btn-sm" id="stolen" type="button">Replace them all</button></div></div></li>
           </ol>
-          <p class="meta">A copy holds more than this: your password, and the keys of certificates you saved yourself. The recovery guide goes through all of it: If a copy may have been taken.</p>
+          <p class="meta">A certificate that they got already stays good until it ends. Look in the public lists of certificates for ones you do not know: Let's Encrypt says on its page about revoking how the owner of a name ends one. Keys of certificates that Rootwell does not renew are in the copy too: the recovery guide goes on with those.</p>
         </div>
       </details>
     </div>

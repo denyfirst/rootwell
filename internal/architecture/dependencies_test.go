@@ -164,8 +164,8 @@ var onlyFrom = map[string][]string{
 	module + "internal/azuredns":    {"internal/renewal/given.go", "internal/renewal/places.go"},
 	module + "internal/dnsupdate":   {"internal/renewal/given.go", "internal/renewal/places.go"},
 	module + "internal/dnsplace": {"internal/desec/desec.go", "internal/route53/route53.go", "internal/azuredns/azuredns.go",
-		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/given.go", "internal/renewal/paths.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
-	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/paths.go", "internal/renewal/reasons.go"},
+		"internal/dnsupdate/dnsupdate.go", "internal/dnsupdate/message.go", "internal/renewal/given.go", "internal/renewal/paths.go", "internal/renewal/people.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
+	module + "internal/dnslook":       {"internal/renewal/engine.go", "internal/renewal/order.go", "internal/renewal/paths.go", "internal/renewal/places.go", "internal/renewal/reasons.go"},
 	module + "internal/renewalpolicy": {"internal/letsencrypt/renewal.go", "internal/renewal/engine.go"},
 	// What Rootwell says to the program beside it, and what each side makes of it.
 	module + "internal/handover": {"internal/delivery/delivery.go", "internal/delivery/reasons.go", "internal/delivery/run.go",

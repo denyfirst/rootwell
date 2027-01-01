@@ -71,6 +71,12 @@ func validServer(server string) bool {
 	return dnsname.Certificate(server) && server[0] != '*'
 }
 
+// Inside reports whether server is an address Rootwell does not go to.
+func Inside(server string) bool {
+	ip, err := netip.ParseAddr(server)
+	return err == nil && !netpolicy.Reachable(ip)
+}
+
 // readSecret reads a key's secret as every DNS server writes it, in base64.
 func readSecret(secret string) ([]byte, error) {
 	if len(secret) > 256 {
@@ -136,7 +142,7 @@ func reachBy(ctx context.Context, server string, port uint16, lookup func(contex
 	}
 	for _, ip := range addresses {
 		if !netpolicy.Reachable(ip) {
-			return nil, dnsplace.ErrInput
+			return nil, dnsplace.ErrAddress
 		}
 	}
 	for _, ip := range addresses {

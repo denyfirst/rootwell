@@ -315,7 +315,7 @@
     side = {
       alerts: alerts && Array.isArray(alerts.log) ? { email: !!alerts.email, telegram: !!alerts.telegram, last: alerts.log[0] && typeof alerts.log[0] === "object" ? alerts.log[0] : null } : null,
       sites: watch && Array.isArray(watch.sites) ? watch.sites.filter((s) => s && typeof s.target === "string" && s.target) : null,
-      self: self && ["renewals", "waiting", "deliveries"].every((part) => Array.isArray(self[part])) ? self : null,
+      self: self && ["renewals", "waiting", "deliveries", "revocations"].every((part) => Array.isArray(self[part])) ? self : null,
     };
     drawAttention();
     if (open) drawSelf(open);
@@ -336,12 +336,14 @@
 
   const renewalOf = (record) => side && side.self ? side.self.renewals.find((r) => r.certificate === record.fingerprint) : undefined;
   const needsPerson = (what) => !!(what.trouble && what.trouble.person);
+  // One that was mended keeps its trouble until it is through.
+  const isStuck = (renewal) => needsPerson(renewal) && !renewal.works && !renewal.step;
 
   // A certificate Rootwell renews is nobody's work while its last 14 days have
   // not begun. One whose renewal needs a person has its own line.
   function cared(record, now) {
     const renewal = renewalOf(record);
-    return !!renewal && !side.self.held && (needsPerson(renewal) || Date.parse(record.not_after) - now > 14 * 24 * 60 * 60 * 1000);
+    return !!renewal && !side.self.held && (isStuck(renewal) || Date.parse(record.not_after) - now > 14 * 24 * 60 * 60 * 1000);
   }
 
   // What Rootwell does by itself and cannot end without a person.
@@ -352,13 +354,13 @@
       const record = recordOf(fingerprint);
       return record ? nameOf(record) : ui.unicodeName((names || [])[0] || "") || "A certificate";
     };
-    if (self.held && self.renewals.length) {
+    if (self.held && (self.renewals.length || self.deliveries.length || self.revocations.some((k) => !k.done))) {
       items.push({ kind: "soon", icon: "renew", title: "Renewals wait",
-        detail: "Rootwell came back from a backup, and renews nothing until you say so.", action: there });
+        detail: "Rootwell came back from a backup. It renews nothing, and puts nothing on this server, until you say so.", action: there });
     }
     const stuck = self.renewals.filter((r) => {
       const record = recordOf(r.certificate);
-      return needsPerson(r) && !self.held && !(record && kindOf(record, now) === "bad");
+      return isStuck(r) && !self.held && !(record && kindOf(record, now) === "bad");
     });
     if (stuck.length) {
       const first = name(stuck[0].certificate, stuck[0].names);
@@ -374,6 +376,11 @@
       const first = name(self.waiting[0].certificate);
       items.push({ kind: "soon", icon: "file", title: self.waiting.length > 1 ? self.waiting.length + " new certificates are to be installed" : "The new " + first + " is to be installed",
         detail: self.waiting.length > 1 ? "The first: " + first + "." : "Rootwell got it. " + (self.waiting[0].before ? "Your servers use the one before until you install it." : "Put it where it is to be used."), action: there });
+    }
+    const known = self.held ? [] : self.revocations.filter((k) => k.asks);
+    if (known.length) {
+      items.push({ kind: "soon", icon: "lock", title: known.length > 1 ? known.length + " certificates are still to be revoked" : name(known[0].certificate, known[0].names) + " is still to be revoked",
+        detail: "Somebody may have the key. " + clip(known[0].waits), action: there });
     }
     return items;
   }
@@ -397,7 +404,7 @@
     const self = renewalOf(first);
     if (self) {
       return [{ kind, icon: kind === "bad" ? "bad" : "alert", title: nameOf(first) + (kind === "bad" ? " has ended" : " ends soon"),
-        detail: when + ". " + (side.self.held ? "Renewals wait since the restore." : self.trouble ? clip(self.trouble.text) : "Rootwell is renewing it."), action: ["Renewals", "/renewals"] }];
+        detail: when + ". " + (side.self.held ? "Renewals wait since the restore." : self.trouble && !self.works && !self.step ? clip(self.trouble.text) : "Rootwell is renewing it."), action: ["Renewals", "/renewals"] }];
     }
     const renewing = waiting.some((q) => q.renews === first.fingerprint);
     const named = (first.dns_names || []).length || (first.ip_addresses || []).length;
@@ -692,7 +699,7 @@
     sheetSelf.hidden = !side || !!record.replaced_by || !(renewal || placed.length || mayRenew || mayPut);
     if (sheetSelf.hidden) return;
     const words = [];
-    if (renewal) words.push(side.self.held ? "Rootwell renews it once you let renewals go on." : renewal.trouble ? clip(renewal.trouble.text) : renewal.works ? "Rootwell is at work on it now." :
+    if (renewal) words.push(side.self.held ? "Rootwell renews it once you let renewals go on." : renewal.works || renewal.step ? "Rootwell is at work on it now." : renewal.trouble ? clip(renewal.trouble.text) :
       "Rootwell renews it by itself" + (renewal.at ? ", about " + ui.formatDate(renewal.at) : "") + ".");
     else if (mayRenew) words.push("Rootwell can get the next one from Let's Encrypt before this one ends.");
     if (placed.length) words.push("It goes to " + placed.join(" and ") + " on this server.");

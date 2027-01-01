@@ -38,8 +38,9 @@ const (
 	// maxLinks is how many CNAMEs are followed.
 	maxLinks = 8
 	// maxServers and maxAddresses bound the name servers of a zone that are asked,
-	// and the addresses of each.
-	maxServers   = 8
+	// and the addresses of each. No zone has more servers: 13 is what an answer held
+	// when the DNS was made.
+	maxServers   = 13
 	maxAddresses = 4
 	// maxTold is the size of an answer over UDP a question allows: what no path
 	// has to cut (DNS Flag Day 2020).
@@ -357,7 +358,9 @@ func (k *Asker) Zone(ctx context.Context, name string) (string, []string, error)
 	return "", nil, ErrNoZone
 }
 
-// Servers returns the addresses of each name server of zone.
+// Servers returns the addresses of each name server of zone. One that has none that can
+// be asked is there without any: it is a server all the same, and nobody knows what it
+// shows.
 func (k *Asker) Servers(ctx context.Context, zone string) ([][]netip.AddrPort, error) {
 	if !dnsname.Record(zone) {
 		return nil, ErrInput
@@ -367,15 +370,16 @@ func (k *Asker) Servers(ctx context.Context, zone string) ([][]netip.AddrPort, e
 		return nil, err
 	}
 	var servers [][]netip.AddrPort
+	found := false
 	for _, name := range dnsname.Sorted(a.names) {
 		if len(servers) == maxServers {
 			break
 		}
-		if !dnsname.Record(name) {
-			continue
-		}
 		var addresses []netip.AddrPort
 		for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+			if !dnsname.Record(name) {
+				break
+			}
 			got, err := k.resolve(ctx, name, kind)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -389,11 +393,10 @@ func (k *Asker) Servers(ctx context.Context, zone string) ([][]netip.AddrPort, e
 				}
 			}
 		}
-		if len(addresses) > 0 {
-			servers = append(servers, addresses)
-		}
+		servers = append(servers, addresses)
+		found = found || len(addresses) > 0
 	}
-	if len(servers) == 0 {
+	if !found {
 		return nil, ErrNoAnswer
 	}
 	return servers, nil

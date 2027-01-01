@@ -213,7 +213,7 @@ func TestDeSECZoneIsTheOneThatHoldsTheRecordAndMayBeWritten(t *testing.T) {
 		"shop.example.net.proofs.dedyn.io":  {"proofs.dedyn.io", nil},
 		"_acme-challenge.www.example.com":   {"", ErrElsewhere},
 		"_acme-challenge.a.sub.example.com": {"", ErrElsewhere}, // the deeper zone answers for it
-		"_acme-challenge.example.net":       {"", ErrNoZone},
+		"_acme-challenge.example.net":       {"", ErrElsewhere},
 		"*.example.com":                     {"", ErrInput},
 		"x/../y.example.com":                {"", ErrInput},
 		"_acme-challenge.shop.example.com.": {"", ErrInput},
@@ -222,13 +222,50 @@ func TestDeSECZoneIsTheOneThatHoldsTheRecordAndMayBeWritten(t *testing.T) {
 			t.Errorf("Zone(%q) = %q, %v", record, zone, err)
 		}
 	}
-	for _, body := range []string{
-		`[{"name":"example.net"}]`, `[{"name":"ample.com"}]`, `[{"name":"../example.com"}]`,
-		`[{"name":"example.com"},{"name":"com"}]`, `{"name":"example.com"}`, `[`,
-	} {
-		d.Interfere = says(200, body)
-		if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); !errors.Is(err, ErrAnswer) {
+	// Its domains are asked for once, and nothing at all about a record no grant is for.
+	d.Interfere = func(http.ResponseWriter, *http.Request) bool { t.Error("deSEC was asked again"); return false }
+	if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); zone != "example.com" || err != nil {
+		t.Errorf("asked a second time: %q, %v", zone, err)
+	}
+	// A record one of the grants is for, in a domain that is not in this account any more.
+	gone := append(grants, Grant{Zone: "example.net"})
+	if zone, err := client.Zone(ctx, gone, "_acme-challenge.example.net"); !errors.Is(err, ErrNoZone) {
+		t.Errorf("a domain that is gone: %q, %v", zone, err)
+	}
+
+	answers := func(many bool, body string, want error) {
+		t.Helper()
+		d, client := start(t, nil, "example.com")
+		d.Many = many
+		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+			return (r.URL.RawQuery != "") == many && says(200, body)(w, r)
+		}
+		if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); !errors.Is(err, want) {
 			t.Errorf("deSEC answered %s, and the zone was %q (%v)", body, zone, err)
+		}
+	}
+	for _, many := range []bool{false, true} {
+		for body, want := range map[string]error{
+			`[{"name":"example.net"}]`: ErrNoZone, `[{"name":"ample.com"}]`: ErrNoZone, `[{"name":"../example.com"}]`: ErrNoZone, `[]`: ErrNoZone,
+			`{"name":"example.com"}`: ErrAnswer, `[`: ErrAnswer,
+		} {
+			answers(many, body, want)
+		}
+	}
+	answers(true, `[{"name":"example.com"},{"name":"com.example.com"}]`, ErrAnswer)
+	// With more domains than it lists at once, it is asked who holds this one.
+	d, client = start(t, nil, "example.com", "sub.example.com")
+	d.Many = true
+	for record, want := range map[string]error{"_acme-challenge.shop.example.com": nil, "_acme-challenge.a.sub.example.com": ErrElsewhere} {
+		if zone, err := client.Zone(ctx, []Grant{{Zone: "example.com"}}, record); !errors.Is(err, want) || (zone == "example.com") != (want == nil) {
+			t.Errorf("one of many: %s in %q, %v", record, zone, err)
+		}
+	}
+	for _, status := range []int{401, 500} {
+		d, client := start(t, nil, "example.com")
+		d.Interfere = says(status, "")
+		if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); err == nil {
+			t.Errorf("deSEC answered %d, and the zone was %q", status, zone)
 		}
 	}
 }
@@ -266,18 +303,73 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 		t.Errorf("the changes: %+v", c)
 	}
 	// What deSEC says of another record set is not this one's.
+	another := `{"subname":"_acme-challenge.www","type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`
 	for what, set := range map[string]string{
-		"another name":  `{"subname":"_acme-challenge.www","type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`,
 		"another type":  `{"subname":"_acme-challenge.shop","type":"MX","ttl":3600,"records":["\"` + proof2 + `\""]}`,
 		"no records":    `{"subname":"_acme-challenge.shop","type":"TXT","ttl":3600,"records":[]}`,
 		"no time given": `{"subname":"_acme-challenge.shop","type":"TXT","records":["\"` + proof2 + `\""]}`,
+		"no name":       `{"type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`,
 	} {
 		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
-			return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/TXT/") && says(200, set)(w, r)
+			return r.Method == http.MethodGet && r.URL.Query().Has("type") && says(200, "["+set+"]")(w, r)
 		}
 		if err := client.Add(ctx, zone, []Proof{{Record: sub + "." + zone, Value: proof2}}); !errors.Is(err, ErrAnswer) || len(d.Changes()) != 3 {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	for what, c := range map[string]struct {
+		set  string
+		want error
+	}{"another name": {another, ErrAnswer}, "no such set": {"", nil}} {
+		d.Many = true
+		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+			return c.set != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/TXT/") && says(200, c.set)(w, r)
+		}
+		if err := client.Add(ctx, zone, []Proof{{Record: sub + "." + zone, Value: proof2}}); !errors.Is(err, c.want) {
+			t.Errorf("one by one, %s: %v", what, err)
+		}
+	}
+	// One by one, what stands there stays too.
+	if got := d.Records(zone, sub); !slices.Equal(got, []string{quoted(proof1), quoted(proof2)}) {
+		t.Errorf("after an Add one by one: %q", got)
+	}
+}
+
+// deSEC takes 50 questions a minute, and whole record sets without a condition: what
+// another program writes between the look and the change is lost. So all is read at
+// once, and nothing is asked between that and the change.
+func TestDeSECIsAskedLittle(t *testing.T) {
+	ctx := context.Background()
+	const zone = "proofs.dedyn.io"
+	d, client := start(t, desectest.Zone(zone), zone)
+	var asked []string
+	d.Interfere = func(_ http.ResponseWriter, r *http.Request) bool {
+		asked = append(asked, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/api/v1/")+"?"+r.URL.RawQuery)
+		return false
+	}
+	var proofs []Proof
+	grants, err := client.Grants(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range dnsname.MaxNames {
+		record := fmt.Sprintf("n%d.example.com.%s", i, zone)
+		if got, err := client.Zone(ctx, grants, record); got != zone || err != nil {
+			t.Fatal(got, err)
+		}
+		proofs = append(proofs, Proof{Record: record, Value: proof1})
+	}
+	if err := client.Add(ctx, zone, proofs); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Remove(ctx, zone, proofs); err != nil {
+		t.Fatal(err)
+	}
+	sets := "domains/" + zone + "/rrsets/?"
+	want := []string{"GET auth/tokens/?", "GET auth/tokens/" + tokenID + "/policies/rrsets/?", "GET " + sets, "GET domains/?",
+		"GET domains/" + zone + "/?", "GET " + sets + "type=TXT", "PATCH " + sets, "GET " + sets + "type=TXT", "PATCH " + sets}
+	if !slices.Equal(asked, want) {
+		t.Errorf("asked was\n%s\nand not\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
 	}
 }
 

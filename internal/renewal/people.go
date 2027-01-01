@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/certstore"
+	"github.com/denyfirst/rootwell/internal/dnsplace"
 	"github.com/denyfirst/rootwell/internal/vault"
 )
 
@@ -162,6 +163,67 @@ func (e *Engine) Now(id string) error {
 	return err
 }
 
+// Less is a new DNS key that may not write all that the one before could.
+type Less struct {
+	Records []string // some of what it may not write
+}
+
+func (*Less) Error() string { return "the DNS key may write less than the one before" }
+
+// enough looks whether the key at p, opened as at, may write what the one it takes the
+// place of was needed for.
+func (e *Engine) enough(ctx context.Context, old, p Place, at place) error {
+	// Each question to Amazon, Azure or a server of one's own takes a while. The lines
+	// name all records at once, so a few say whether they were run.
+	const most = 20
+	records, err := e.needed(ctx, old)
+	if err != nil {
+		return err
+	}
+	less := &Less{}
+	if p.DeSEC != nil {
+		less.Records = slices.DeleteFunc(records, func(r string) bool { return holds(p.Grants, r) })
+	} else {
+		for _, r := range records[:min(len(records), most)] {
+			switch _, err := at.Zone(ctx, r); {
+			case errors.Is(err, dnsplace.ErrElsewhere), errors.Is(err, dnsplace.ErrNoZone):
+				less.Records = append(less.Records, r)
+			case err != nil:
+				return err
+			}
+		}
+	}
+	if len(less.Records) > 0 {
+		return less
+	}
+	return nil
+}
+
+// learn writes down where the keys of homes may write, when a path showed that one may
+// write at more places than it is known for: a person let it.
+func (e *Engine) learn(ctx context.Context, homes []opened, paths []Path) error {
+	for _, h := range homes {
+		if !slices.ContainsFunc(paths, func(p Path) bool { return p.Place == h.id && !holds(h.grants, p.at()) }) {
+			continue
+		}
+		grants, err := h.Grants(ctx)
+		if err != nil {
+			continue // it is asked again the next time
+		}
+		if err := e.write(func(t *vault.Tx) error {
+			var p Place
+			if there, err := get(t, kindPlace, h.id, &p); err != nil || !there {
+				return err
+			}
+			p.Grants = grants
+			return put(t, kindPlace, p.ID, p)
+		}); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
 // retry lets the renewals that wait for one of reasons go on at once: a person has
 // mended it.
 func retry(t *vault.Tx, reasons ...Reason) error {
@@ -182,15 +244,34 @@ func retry(t *vault.Tx, reasons ...Reason) error {
 }
 
 // SetPlace keeps a DNS key, once it is known that it may write proofs and nothing
-// else. With the ID of a place it is that place's new key, and with "" a new place.
-// What waited for it goes on.
+// else. With the ID of a place it is that place's new key, once it is known to be good
+// for what the old one was needed for, and with "" a new place. What waited for it goes
+// on.
 func (e *Engine) SetPlace(ctx context.Context, id string, where At, secret string) (Place, error) {
 	p, k := Place{ID: id, Added: e.now(), At: where}, placeKey{secret}
 	at, err := e.place(p, k)
 	if err != nil {
 		return Place{}, err
 	}
-	if p.Grants, err = at.Grants(ctx); err != nil {
+	if id != "" {
+		all, err := e.places()
+		if err != nil {
+			return Place{}, err
+		}
+		i := slices.IndexFunc(all, func(o Place) bool { return o.ID == id })
+		switch {
+		case i < 0:
+			return Place{}, ErrNotFound
+		case !all[i].serves(where):
+			return Place{}, ErrOtherPlace
+		}
+		if p.Grants, err = at.Grants(ctx); err == nil {
+			err = e.enough(ctx, all[i], p, at)
+		}
+		if err != nil {
+			return Place{}, err
+		}
+	} else if p.Grants, err = at.Grants(ctx); err != nil {
 		return Place{}, err
 	}
 	err = e.write(func(t *vault.Tx) error {
@@ -232,7 +313,7 @@ func (e *Engine) SetPlace(ctx context.Context, id string, where At, secret strin
 				return err
 			}
 		}
-		return retry(t, KeyRefused, KeyTooWide, Elsewhere)
+		return retry(t, KeyRefused, KeyTooWide, Inside, Elsewhere)
 	})
 	if err != nil {
 		return Place{}, err

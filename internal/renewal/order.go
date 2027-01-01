@@ -238,11 +238,11 @@ func (e *Engine) proving(ctx context.Context, r Renewal) error {
 			all = append(all, q)
 			continue
 		}
-		record, err := dns.Follow(ctx, p.Record)
+		record, err := ends(ctx, dns, p.Record)
 		var place opened
 		var zone string
 		if err == nil {
-			place, zone, err = home(ctx, homes, record)
+			place, zone, err = home(ctx, dns, homes, record)
 		}
 		if broken(ctx, err) {
 			return err
