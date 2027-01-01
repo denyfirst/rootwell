@@ -94,6 +94,33 @@ func (s *Server) state(ctx context.Context, p place) (state, error) {
 	return out, nil
 }
 
+// networks are those the container of p is in, for a place that is looked at.
+func (s *Server) networks(ctx context.Context, p place) ([]string, error) {
+	if p.Container == "" || p.Look == "" {
+		return nil, nil
+	}
+	names, err := s.run(ctx, docker, "inspect", "--type=container", "--format={{range $name, $of := .NetworkSettings.Networks}}{{$name}} {{end}}", "--", p.Container)
+	if err != nil {
+		return nil, err
+	}
+	all := strings.Fields(names)
+	if len(all) == 0 {
+		return nil, nil
+	}
+	said, err := s.run(ctx, docker, append([]string{"network", "inspect", "--format={{range .IPAM.Config}}{{.Subnet}} {{end}}", "--"}, all...)...)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range strings.Fields(said) {
+		if len(out) < maxNetworks && validNetwork(n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 // errSlow is a program that starts anew, and is at it still when its time is over.
 var errSlow = errors.New("it takes longer than a minute")
 

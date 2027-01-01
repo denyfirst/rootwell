@@ -297,6 +297,25 @@ func TestAHoldIsSeenFromOutside(t *testing.T) {
 	}
 }
 
+// Since when a certificate waits is the day it was saved, where that is known.
+func TestSinceWhenACertificateWaits(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+	for imported, want := range map[string]func(saved) time.Time{
+		now.Add(-50 * time.Hour).Format(time.RFC3339): func(saved) time.Time { return now.Add(-50 * time.Hour) },
+		"": func(c saved) time.Time { return c.from },
+	} {
+		s := sight{held: true, certificates: line(now, "a>b", []string{shopName}, nil), waits: map[string]wait{}}
+		c := s.certificates["b"]
+		c.ImportedAt = imported
+		s.certificates["b"] = c
+		why := s.undelivered([]delivery.Delivery{{Place: "web", Certificate: "b", Done: "a", At: now}, {Place: "gone", Certificate: "x", Done: "a"}}, now)
+		if w := s.waits["a"]; why["b"] != stuckText || len(s.waits) != 1 || !w.Since.Equal(want(c)) {
+			t.Errorf("saved %q: %v, %+v", imported, why, s.waits)
+		}
+	}
+}
+
 // After a restore nothing goes to the server either. A certificate a person saved there
 // meanwhile is not silently left out.
 func TestAPersonHearsThatTheServerWaitsSinceTheRestore(t *testing.T) {

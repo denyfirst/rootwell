@@ -224,6 +224,9 @@ func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool) error {
 		return ErrStopped
 	}
 	s.deaf()
+	if p.Networks, err = s.networks(ctx, p.place); err != nil {
+		return errors.New("Docker does not say which networks " + p.program() + " is in. Nothing was changed")
+	}
 	if fresh {
 		if err := s.placeholder(p.place); err != nil {
 			return errors.New("the files could not be made: " + err.Error())
@@ -695,7 +698,8 @@ func (s *Server) save(ctx context.Context, p place, edit func(place) (place, err
 	return nil
 }
 
-// Repair has systemd begin anew with the places there are.
+// Repair has systemd begin anew with the places there are, and with the networks their
+// containers are in by now.
 func (s *Server) Repair(ctx context.Context, out io.Writer) error {
 	s.deaf()
 	free, err := s.lock(ctx)
@@ -710,10 +714,22 @@ func (s *Server) Repair(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := s.arrange(ctx, all); err != nil {
-		return errors.New("systemd did not take it: " + err.Error())
+	var failed []error
+	for i, p := range all {
+		now, err := s.networks(ctx, p)
+		if err != nil { // what is known of it stays
+			failed = append(failed, errors.New("Docker does not say which networks "+p.program()+" is in: "+err.Error()))
+			continue
+		}
+		if !slices.Equal(now, p.Networks) {
+			all[i].Networks = now
+			failed = append(failed, writeWhole(s.at(path.Join(Places, p.name+".json")), all[i].written(), 0o644))
+		}
 	}
-	return s.List(ctx, out)
+	if err := s.arrange(ctx, all); err != nil {
+		failed = append(failed, errors.New("systemd did not take it: "+err.Error()))
+	}
+	return errors.Join(append(failed, s.List(ctx, out))...)
 }
 
 // List says which places there are, and what is in them.

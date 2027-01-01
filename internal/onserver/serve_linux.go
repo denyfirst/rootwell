@@ -105,19 +105,16 @@ func (s *Server) put(ctx context.Context, q handover.Request) handover.Result {
 	if len(p.Also) == 0 || !taken() && !changed {
 		return result
 	}
-	// The others read the same files, once these are to stay.
-	rest, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.waits.tell)
+	// The others read the same files, once these are to stay. Their time is longer than
+	// that of one, so that one which is at it still is told from one that says no.
+	rest, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*s.waits.tell)
 	defer cancel()
 	refused := false
 	for _, other := range p.others() {
-		is, err := s.state(rest, other)
-		if err == nil && is.ended {
+		if is, err := s.state(rest, other); err == nil && is.ended {
 			continue // it reads them when it starts
 		}
-		if err == nil {
-			err = s.tell(rest, other)
-		}
-		if err != nil && !errors.Is(err, errSlow) {
+		if err := s.tell(rest, other); err != nil && !errors.Is(err, errSlow) {
 			s.problem(p.name, err)
 			refused = true
 		}
@@ -304,13 +301,11 @@ func (s *Server) use(ctx context.Context, p place, files []file, want leafOf, be
 		}
 	}
 	// It may say no again, for a fault in its own settings, and go on as before.
-	if p.reads() {
-		s.problem(p.name, s.tell(ctx, p))
-	}
+	s.problem(p.name, s.tell(ctx, p))
 	if before != nil && s.until(ctx, p, before.leaf()) == nil {
 		return handover.Down
 	}
-	if is, err := s.state(ctx, p); before == nil && p.reads() && (err != nil || !is.running) {
+	if is, _ := s.state(ctx, p); before == nil && !is.running {
 		return handover.Down
 	}
 	return failed

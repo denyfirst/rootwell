@@ -226,7 +226,7 @@ func ends(ctx context.Context, dns resolver, record string) (string, error) {
 	switch {
 	case err != nil && errors.Is(otherErr, dnslook.ErrLinks), err == nil && otherErr == nil && other == at:
 		return record, nil
-	case err == nil && otherErr != nil:
+	case err == nil && otherErr != nil && !errors.Is(otherErr, dnslook.ErrLinks): // that one is another's
 		return "", otherErr
 	}
 	return at, err

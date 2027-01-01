@@ -54,6 +54,10 @@ func twoCerts(t *testing.T) (w *world, e *Engine, first, second string) {
 // rest lets e work for a while.
 func (w *world) rest(e *Engine, d time.Duration) {
 	w.t.Helper()
+	if w.nap == 0 { // each look reads the whole list
+		w.nap = d / 50
+		defer func() { w.nap = 0 }()
+	}
 	end := w.now.Add(d)
 	w.run(e, func() bool { return !w.now.Before(end) })
 }
@@ -214,6 +218,9 @@ func TestAPersonHasItRevokedAtOnce(t *testing.T) {
 	}
 	if err := e.Revoke(second); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a second time: %v", err)
+	}
+	if all := w.state(e).Standing; len(all) != 1 || all[first].Text == "" {
+		t.Errorf("only what is still to be revoked stands anywhere: %+v", all)
 	}
 	w.run(e, w.renewed(e, second))
 	w.rest(e, 5*time.Hour)
@@ -423,7 +430,9 @@ func TestARevocationThatFailsIsTriedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := len(w.log)
+	w.nap = 5 * time.Minute
 	w.rest(e, 32*time.Hour)
+	w.nap = 0
 	tried := 0
 	for _, l := range w.log[began:] {
 		if l == "revoke refused" {
@@ -733,6 +742,18 @@ func TestAPersonReadsWhyItIsNotRevokedYet(t *testing.T) {
 	says(first, shopName+" still showed it", false)
 	e.websites = func() ([]watchstore.Site, error) { return nil, errors.New("damaged") }
 	says(first, "cannot read", true)
+	e.websites = func() ([]watchstore.Site, error) { return nil, nil }
+	// A new one comes only in the place of one that is on the list.
+	_, generation, err := w.list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.list.Delete(generation, second, true); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.state(e).Standing[second]; strings.Contains(s.Text, "still to come") || !s.Asks {
+		t.Errorf("one that was deleted: %+v", s)
+	}
 }
 
 // The word came while the certificate was being fetched, and its answer is lost for days:

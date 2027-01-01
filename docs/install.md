@@ -448,8 +448,11 @@ they are. Then open the certificate in Rootwell and choose
   have that one told too.
 - If `list` says that nothing listens for Rootwell, `repair` in its place mends
   that.
-- It needs systemd, as Debian and Ubuntu have it. A website in a container of its own
-  works too.
+- It needs systemd, as Debian and Ubuntu have it. A website in a container of Docker's
+  works too. After such a container was made anew, run `repair` if the page says
+  that the website does not show the new certificate. With containers that are not
+  Docker's, name the service that runs yours, and press Enter when you are asked for
+  the port.
 - Rootwell itself sees none of these files. All it can say is which of its
   certificates is for which of the places you made; the program looks at each one
   before it takes it

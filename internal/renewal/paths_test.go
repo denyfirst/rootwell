@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/denyfirst/rootwell/internal/desec"
@@ -69,6 +70,36 @@ func TestTheWayOfEachProofIsShown(t *testing.T) {
 		`_acme-challenge.www.example.com ["www.example.com"] leads="www.example.com.proofs.example.net" zone="proofs.example.net" host="desec" ["ns1.desec.io" "ns2.desec.org"] no key reason="dns-key-wide"`)
 	w.wide = nil
 
+	// What a person is to do about a CNAME that leads where no proof is written: in a
+	// domain of somebody else, in one that nobody has, and where the key was refused.
+	w.zones["example.com"] = []string{"ns1.desec.io"}
+	w.cname["_acme-challenge.www.example.com"] = "www.example.org"
+	for to, astray := range map[string]bool{"www.example.org": true, "www.nobody.example": true, "_acme-challenge.nobody.example": true, "_acme-challenge.example.org": false} {
+		w.cname["_acme-challenge.www.example.com"] = to
+		found, err := e.Paths(ctx, []string{"www.example.com"})
+		if err != nil || found[0].Astray != astray || found[0].Leads != to || strings.Contains(found[0].Text(), to) != astray {
+			t.Errorf("it leads to %s: %+v %q %v", to, found, found[0].Text(), err)
+		}
+		if astray && (found[0].Zone != "example.com" || found[0].Host != HostDeSEC) {
+			t.Errorf("without the CNAME to %s: %+v", to, found[0])
+		}
+	}
+	w.cname["_acme-challenge.www.example.com"] = "www.example.com." + proofsZone
+	w.wide = desec.ErrToken
+	if found, err := e.Paths(ctx, []string{"www.example.com"}); err != nil || found[0].Astray || found[0].Reason != KeyRefused || found[0].Text() != KeyRefused.Text([]string{"www.example.com"}) {
+		t.Errorf("the key there is refused: %+v %v", found, err)
+	}
+	w.zones[proofsZone] = []string{"ns1.host.example"}
+	if found, err := e.Paths(ctx, []string{"www.example.com"}); err != nil || found[0].Astray || found[0].Reason != KeyRefused {
+		t.Errorf("it is refused at a server of one's own: %+v %v", found, err)
+	}
+	w.zones[proofsZone] = []string{"ns1.desec.io", "ns2.desec.org"}
+	w.wide = nil
+	// A name nobody has lacks more than a key, and no CNAME is in its way.
+	if found, err := e.Paths(ctx, []string{"nobody.example"}); err != nil || found[0].Astray || found[0].Text() != "" {
+		t.Errorf("a name nobody has: %+v %v", found, err)
+	}
+
 	// Links in a circle lead nowhere; a DNS that does not answer says nothing.
 	w.cname["_acme-challenge.round.example.org"] = "circle"
 	want(paths("round.example.org"),
@@ -77,7 +108,7 @@ func TestTheWayOfEachProofIsShown(t *testing.T) {
 	want(paths("www.example.com"),
 		`_acme-challenge.www.example.com ["www.example.com"] leads="" zone="" host="" [] no key reason="dns-silent"`)
 	w.silent = false
-	e.resolver = func() (resolver, error) { return half{names{w}}, nil }
+	e.resolver = func() (resolver, error) { return half{w.dns()}, nil }
 	want(paths("shop.example.org"),
 		`_acme-challenge.shop.example.org ["shop.example.org"] leads="" zone="" host="" [] no key reason="dns-silent"`)
 	e.resolver = func() (resolver, error) { return nil, errors.New("no resolver") }
@@ -104,11 +135,11 @@ func TestNoWayForNamesThatHaveNone(t *testing.T) {
 	stop()
 	w.ready(e)
 	w.lead("www.example.com")
-	e.resolver = func() (resolver, error) { return cut{names{w}}, nil }
+	e.resolver = func() (resolver, error) { return cut{w.dns()}, nil }
 	if _, err := e.Paths(stopped, []string{"www.example.com"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a look that was stopped: %v", err)
 	}
-	e.resolver = func() (resolver, error) { return names{w}, nil }
+	e.resolver = func() (resolver, error) { return w.dns(), nil }
 	if err := w.v.Update(func(t *vault.Tx) error { return t.Put(kindPlace, "x", []byte("{")) }); err != nil {
 		t.Fatal(err)
 	}

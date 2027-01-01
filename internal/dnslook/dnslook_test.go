@@ -339,6 +339,7 @@ func TestTheServersOfAZoneAreOnTheInternet(t *testing.T) {
 		"inside.example.net. A": {"192.168.1.1", "127.0.0.1", "169.254.169.254", "100.64.0.1"},
 		"many.com. NS":          {"a.x.net.", "b.x.net.", "c.x.net.", "d.x.net.", "e.x.net.", "f.x.net.", "g.x.net.", "h.x.net.", "i.x.net.", "j.x.net.", "k.x.net.", "l.x.net.", "m.x.net.", "n.x.net."},
 		"odd.com. NS":           {"ns1.example.net.", "a*b.example.net."},
+		"last.com. NS":          {"ns1.example.net.", "zone.example.net."},
 		"inside.com. NS":        {"inside.example.net."},
 	})
 	s.but(func(s *zoneServer) {
@@ -359,6 +360,9 @@ func TestTheServersOfAZoneAreOnTheInternet(t *testing.T) {
 	}
 	if got, err := k.Servers(context.Background(), "odd.com"); err != nil || len(got) != 2 || len(got[0]) != 0 || len(got[1]) != 2 {
 		t.Errorf("a server with a name nobody can ask for: %v, %v", got, err)
+	}
+	if got, err := k.Servers(context.Background(), "last.com"); err != nil || len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 0 {
+		t.Errorf("the last server has no address: %v, %v", got, err)
 	}
 	if got, err := k.Servers(context.Background(), "many.com"); err != nil || len(got) != maxServers || len(got[0]) != maxAddresses {
 		t.Errorf("%d servers were taken: %v", len(got), err)

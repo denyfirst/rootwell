@@ -719,6 +719,84 @@ func TestThoseThatFailWaitForTheOthers(t *testing.T) {
 	}
 }
 
+// Whose certificate is asked for next, when several are due.
+func TestWhoseTurnItIs(t *testing.T) {
+	t.Parallel()
+	failing := func(now time.Time, r *Renewal) {
+		r.Trouble, r.Last, r.Next = &Trouble{Reason: NotShown, Since: now.Add(-week), Tries: 3}, now.Add(-day), now.Add(-time.Hour)
+	}
+	for what, c := range map[string]struct {
+		names  []string // of the second one, if there is one
+		waits  bool     // the first one's order waits for its certificate
+		edit   func(now time.Time, r *Renewal)
+		second bool // it is the second one's turn, and otherwise nobody's
+	}{
+		"one that fails waits, also when it ends sooner": {names: []string{"good.example.com"}, edit: failing, second: true},
+		"an order that waits holds up no other names":    {names: []string{"good.example.com"}, waits: true, second: true},
+		"and never begins with the same":                 {names: shop, waits: true},
+		"one that fails and is due no more": {edit: func(now time.Time, r *Renewal) {
+			failing(now, r)
+			r.At = now.Add(day)
+		}},
+	} {
+		w, e, _ := dueWorld(t)
+		first := w.only(e)
+		if c.waits {
+			w.lose = func(what string) error {
+				if what == "finish" {
+					return fails(letsencrypt.ErrDown)
+				}
+				return nil
+			}
+			w.run(e, func() bool { r := w.only(e); return r.Order != nil && r.Trouble != nil })
+			first, w.lose = w.only(e), nil
+		}
+		second := ""
+		if c.names != nil {
+			w.lead(c.names...)
+			var err error
+			if second, err = e.TurnOn(w.save(89*day, nil, "", c.names...)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := e.write(func(t *vault.Tx) error {
+			all, err := renewals(t)
+			if err != nil {
+				return err
+			}
+			for _, r := range all {
+				r.Ask = w.now.Add(time.Hour)
+				if r.ID == second {
+					r.Prove, r.At = false, w.now
+				} else if c.edit != nil {
+					c.edit(w.now, &r)
+				}
+				if err := putRenewal(t, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// What is left in the DNS may be taken out before.
+		began := ""
+		for i := 0; i < 5 && began == ""; i++ {
+			if _, err := e.once(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range w.state(e).Renewals {
+				if r.Order != nil && (first.Order == nil || r.Order.ID != first.Order.ID) {
+					began = r.ID
+				}
+			}
+		}
+		if want := map[bool]string{true: second}[c.second]; began != want {
+			t.Errorf("%s: it was the turn of %q, not of %q", what, began, want)
+		}
+	}
+}
+
 // A certificate that is not valid yet by this clock is the clock's fault: the same order
 // gives it once that is right.
 func TestAClockBehindMakesNoCertificateInVain(t *testing.T) {
@@ -757,6 +835,37 @@ func TestAClockBehindMakesNoCertificateInVain(t *testing.T) {
 	w.run(e, w.renewed(e, old))
 	if w.issued != 1 || w.count("place") != 1 {
 		t.Errorf("%d made, %d orders", w.issued, w.count("place"))
+	}
+}
+
+// The limit of Rootwell's own says less than what led to it, and everything else says
+// more than what was before.
+func TestTheReasonThatSaysMostStays(t *testing.T) {
+	t.Parallel()
+	w, e, _ := dueWorld(t)
+	limit := &refusal{reason: OwnLimit, wait: day}
+	for _, c := range []struct {
+		was   Reason
+		cause error
+		want  Reason
+	}{{NotTaken, limit, NotTaken}, {ClockBehind, limit, ClockBehind}, {Unanswered, limit, OwnLimit}, {NotTaken, fails(letsencrypt.ErrDown), explain(fails(letsencrypt.ErrDown)).reason},
+		{ClockBehind, fails(letsencrypt.ErrClock), ClockBehind}, {ClockBehind, fails(letsencrypt.ErrDown), explain(fails(letsencrypt.ErrDown)).reason}} {
+		r := w.only(e)
+		r.Trouble = &Trouble{Reason: c.was, Since: w.now.Add(-day), Tries: 2}
+		if err := e.write(func(t *vault.Tx) error { return putRenewal(t, r) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.failed(r, c.cause); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.only(e).Trouble; got.Reason != c.want || got.Tries != 3 || !got.Since.Equal(r.Trouble.Since) {
+			t.Errorf("%s, and then %v: %+v", c.was, c.cause, got)
+		}
+	}
+	for want, told := range map[string][]string{"[a.example *.b.example]": {"b.example", "a.example", "x.example"}, "[*.b.example]": {"*.b.example"}, "[]": {"c.example"}} {
+		if got := fmt.Sprint(ofThese(told, []string{"a.example", "*.b.example"})); got != want {
+			t.Errorf("%q told of %s, not %s", told, got, want)
+		}
 	}
 }
 

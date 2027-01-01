@@ -261,11 +261,33 @@ func TestDeSECZoneIsTheOneThatHoldsTheRecordAndMayBeWritten(t *testing.T) {
 			t.Errorf("one of many: %s in %q, %v", record, zone, err)
 		}
 	}
-	for _, status := range []int{401, 500} {
-		d, client := start(t, nil, "example.com")
-		d.Interfere = says(status, "")
-		if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); err == nil {
-			t.Errorf("deSEC answered %d, and the zone was %q", status, zone)
+	// Whichever of the two questions fails, it is asked anew the next time.
+	for _, many := range []bool{false, true} {
+		for status, want := range map[int]error{401: ErrToken, 500: ErrDown} {
+			d, client := start(t, nil, "example.com")
+			d.Many = many
+			d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+				return (r.URL.RawQuery != "") == many && says(status, "")(w, r)
+			}
+			if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); zone != "" || !errors.Is(err, want) {
+				t.Errorf("deSEC answered %d, and the zone was %q, %v", status, zone, err)
+			}
+			d.Interfere = nil
+			if zone, err := client.Zone(ctx, grants, "_acme-challenge.shop.example.com"); zone != "example.com" || err != nil {
+				t.Errorf("after an answer of %d: %q, %v", status, zone, err)
+			}
+		}
+	}
+	// A grant for another record of the zone is none for this one, though one of the zone
+	// above would hold it. The order deSEC lists its domains in says nothing.
+	for _, zones := range [][]string{{"example.com", "sub.example.com"}, {"sub.example.com", "example.com"}} {
+		_, client := start(t, nil, zones...)
+		both := []Grant{{Zone: "example.com"}, {Zone: "sub.example.com", Record: "_acme-challenge.b.sub.example.com"}}
+		if zone, err := client.Zone(ctx, both, "_acme-challenge.a.sub.example.com"); !errors.Is(err, ErrElsewhere) {
+			t.Errorf("%q: %q, %v", zones, zone, err)
+		}
+		if zone, err := client.Zone(ctx, both, "_acme-challenge.b.sub.example.com"); zone != "sub.example.com" || err != nil {
+			t.Errorf("%q: %q, %v", zones, zone, err)
 		}
 	}
 }
@@ -305,10 +327,11 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 	// What deSEC says of another record set is not this one's.
 	another := `{"subname":"_acme-challenge.www","type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`
 	for what, set := range map[string]string{
-		"another type":  `{"subname":"_acme-challenge.shop","type":"MX","ttl":3600,"records":["\"` + proof2 + `\""]}`,
-		"no records":    `{"subname":"_acme-challenge.shop","type":"TXT","ttl":3600,"records":[]}`,
-		"no time given": `{"subname":"_acme-challenge.shop","type":"TXT","records":["\"` + proof2 + `\""]}`,
-		"no name":       `{"type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`,
+		"another type":    `{"subname":"_acme-challenge.shop","type":"MX","ttl":3600,"records":["\"` + proof2 + `\""]}`,
+		"no records":      `{"subname":"_acme-challenge.shop","type":"TXT","ttl":3600,"records":[]}`,
+		"too long a life": `{"subname":"_acme-challenge.shop","type":"TXT","ttl":99999999,"records":["\"` + proof2 + `\""]}`,
+		"no time given":   `{"subname":"_acme-challenge.shop","type":"TXT","records":["\"` + proof2 + `\""]}`,
+		"no name":         `{"type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`,
 	} {
 		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
 			return r.Method == http.MethodGet && r.URL.Query().Has("type") && says(200, "["+set+"]")(w, r)
@@ -317,10 +340,21 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
+	// One that stands at another name does not matter, whatever it is.
+	d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+		return r.Method == http.MethodGet && r.URL.Query().Has("type") && says(200, `[{"subname":"other","type":"TXT","records":[]}]`)(w, r)
+	}
+	if err := client.Remove(ctx, zone, mine); err != nil || len(d.Changes()) != 3 {
+		t.Errorf("a set at another name: %v", err)
+	}
 	for what, c := range map[string]struct {
 		set  string
 		want error
-	}{"another name": {another, ErrAnswer}, "no such set": {"", nil}} {
+	}{"another name": {another, ErrAnswer}, "no such set": {"", nil},
+		"another type": {`{"subname":"_acme-challenge.shop","type":"MX","ttl":3600,"records":["\"` + proof2 + `\""]}`, ErrAnswer},
+		"no records":   {`{"subname":"_acme-challenge.shop","type":"TXT","ttl":3600,"records":[]}`, ErrAnswer},
+		"no name":      {`{"type":"TXT","ttl":3600,"records":["\"` + proof2 + `\""]}`, ErrAnswer},
+	} {
 		d.Many = true
 		d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
 			return c.set != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/TXT/") && says(200, c.set)(w, r)
@@ -332,6 +366,48 @@ func TestDeSECChangesOnlyItsOwnValues(t *testing.T) {
 	// One by one, what stands there stays too.
 	if got := d.Records(zone, sub); !slices.Equal(got, []string{quoted(proof1), quoted(proof2)}) {
 		t.Errorf("after an Add one by one: %q", got)
+	}
+}
+
+// Whatever it is that fails before a change, nothing is changed.
+func TestDeSECChangesNothingWithoutKnowing(t *testing.T) {
+	ctx := context.Background()
+	const zone, sub = "example.com", "_acme-challenge.shop"
+	for _, many := range []bool{false, true} {
+		d, client := start(t, desectest.Record(zone, sub), zone)
+		d.Many = many
+		mine := []Proof{{Record: sub + "." + zone, Value: proof1}}
+		for path, of := range map[string]string{"the zone": "domains/" + zone + "/", "the records": "domains/" + zone + "/rrsets/", "one record": "domains/" + zone + "/rrsets/" + sub + "/TXT/"} {
+			if (path == "one record") != many && path != "the zone" {
+				continue
+			}
+			for status, want := range map[int]error{500: ErrDown, 401: ErrToken} {
+				d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+					return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/v1/"+of) && says(status, "")(w, r)
+				}
+				if err := client.Add(ctx, zone, mine); !errors.Is(err, want) || len(d.Changes()) != 0 {
+					t.Errorf("deSEC answered %d for %s: %v, %v", status, path, err, d.Changes())
+				}
+			}
+			d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+				return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/v1/"+of) && says(200, "[")(w, r)
+			}
+			if err := client.Add(ctx, zone, mine); !errors.Is(err, ErrAnswer) || len(d.Changes()) != 0 {
+				t.Errorf("deSEC answered half a word for %s: %v, %v", path, err, d.Changes())
+			}
+		}
+		if !many {
+			d.Interfere = func(w http.ResponseWriter, r *http.Request) bool {
+				return strings.HasSuffix(r.URL.Path, "/rrsets/") && says(404, "")(w, r)
+			}
+			if err := client.Remove(ctx, zone, mine); !errors.Is(err, ErrNoZone) {
+				t.Errorf("a zone that is gone: %v", err)
+			}
+		}
+		d.Interfere = nil
+		if err := client.Add(ctx, zone, mine); err != nil || d.Changes()[0][0].TTL != desectest.MinimumTTL {
+			t.Errorf("many %v: %v, %+v", many, err, d.Changes())
+		}
 	}
 }
 

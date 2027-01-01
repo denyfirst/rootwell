@@ -39,6 +39,9 @@ type place struct {
 	// is asked for there.
 	Look string `json:"look,omitempty"`
 	As   string `json:"as,omitempty"`
+	// Networks are those of the container. Docker sends what goes to an address of the
+	// server on to one of them.
+	Networks []string `json:"networks,omitempty"`
 }
 
 var errPlace = errors.New("it is not a file that rootwell-deliver made")
@@ -54,6 +57,7 @@ func parsePlace(name string, data []byte) (place, error) {
 	if _, err := d.Token(); !errors.Is(err, io.EOF) || !p.valid() {
 		return place{}, errPlace
 	}
+	p.Also, p.Networks = append([]string(nil), p.Also...), append([]string(nil), p.Networks...) // an empty list is none
 	return p, nil
 }
 
@@ -73,6 +77,9 @@ func (p place) valid() bool {
 		slices.ContainsFunc(p.others(), func(o place) bool {
 			return o.Container == "" && !validUnit(o.Unit) || o.Container != "" && !validContainer(o.Container)
 		}) {
+		return false
+	}
+	if len(p.Networks) > 0 && (p.Container == "" || p.Look == "") || len(p.Networks) > maxNetworks || slices.ContainsFunc(p.Networks, func(n string) bool { return !validNetwork(n) }) {
 		return false
 	}
 	if p.Look == "" {
@@ -114,6 +121,16 @@ func validContainer(name string) bool {
 	return name != "" && len(name) <= 200 && !strings.ContainsRune("_.-", rune(name[0])) && !strings.ContainsFunc(name, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("_.-", r)
 	})
+}
+
+// maxNetworks is how many the container of a place may be in.
+const maxNetworks = 16
+
+// validNetwork reports whether n is a network as Docker writes it, and not a large part
+// of the internet.
+func validNetwork(n string) bool {
+	p, err := netip.ParsePrefix(n)
+	return err == nil && p.Masked().String() == n && p.Bits() >= 8
 }
 
 // written is p as its file holds it.

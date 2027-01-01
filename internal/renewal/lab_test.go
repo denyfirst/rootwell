@@ -156,7 +156,9 @@ func labLead(l *acmelab.Lab, names []string) (holds func() bool) {
 func TestLabRenewalFromEndToEnd(t *testing.T) {
 	l := acmelab.Start(t, []string{labZone}, desectest.Zone(labZone))
 	w := newWorldAt(t, time.Now())
-	names := []string{"*.rootwell.test", "rootwell.test", "shop.rootwell.test"}
+	// The wildcard speaks for one of them, which Let's Encrypt refuses beside it.
+	names := []string{"*.rootwell.test", "rootwell.test", "shop.rootwell.test", "www.shop.rootwell.test"}
+	asked := []string{"*.rootwell.test", "rootwell.test", "www.shop.rootwell.test"}
 	holds := labLead(l, names)
 	e := labEngine(w, l)
 	w.labReady(e)
@@ -182,7 +184,7 @@ func TestLabRenewalFromEndToEnd(t *testing.T) {
 		if err != nil || r.Trouble != nil || holds() {
 			t.Fatalf("the renewal: %+v %v\n%s", r.Trouble, err, strings.Join(w.log, "\n"))
 		}
-		if c.Replaces != before || c.KeyStatus != "matched" || !slices.Equal(dnsname.Sorted(leaf.DNSNames), names) {
+		if c.Replaces != before || c.KeyStatus != "matched" || !slices.Equal(dnsname.Sorted(leaf.DNSNames), asked) {
 			t.Errorf("the new certificate: %+v", c)
 		}
 		w.lab(e, func() bool { return !w.only(e).At.IsZero() })

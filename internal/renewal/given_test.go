@@ -116,6 +116,9 @@ func TestWhatIsNeededIsGatheredByZone(t *testing.T) {
 	if lines := needs[0].Lines["route53"]; needs[0].Place != "amazon" || !needs[0].Widen || !strings.Contains(lines, access) || strings.Contains(lines, "create-access-key") || needs[1].Place != "" {
 		t.Errorf("%q\n%s", shape(needs), lines)
 	}
+	if lines := needs[0].Lines["bind"]; !strings.HasPrefix(lines, "update-policy") {
+		t.Errorf("who goes to a server of their own begins there with\n%s", lines)
+	}
 	atAzure := []Place{{ID: "azure", At: At{Azure: &azuredns.Zone{App: app}}, Grants: []Grant{{Zone: "example.org"}}}}
 	needs = Needs(paths, atAzure, nil)
 	if lines := needs[0].Lines["azure"]; needs[0].Place != "azure" || !strings.Contains(lines, app) || strings.Contains(lines, "create-for-rbac") {
@@ -126,7 +129,7 @@ func TestWhatIsNeededIsGatheredByZone(t *testing.T) {
 	// missing is added to them by hand.
 	atOwn := []Place{{ID: "own", At: At{Own: &someOwn}, Grants: []Grant{{Zone: "example.org"}}}}
 	needs = Needs(paths, atOwn, nil)
-	if lines := needs[0].Lines["bind"]; needs[0].Place != "own" || !needs[0].Widen || strings.Contains(lines, "update-policy") || strings.Count(lines, "grant") != 2 {
+	if lines := needs[0].Lines["bind"]; needs[0].Place != "own" || needs[0].Whole || !needs[0].Widen || strings.Contains(lines, "update-policy") || strings.Count(lines, "grant") != 2 {
 		t.Errorf("%q\n%s", shape(needs), lines)
 	}
 
@@ -247,6 +250,11 @@ func TestWhatIsSaidWhenItWasNotDone(t *testing.T) {
 		}
 		seen[text] = true
 	}
+	for err, terms := range map[error]bool{ErrNoAccount: true, fails(letsencrypt.ErrAccount): true, fmt.Errorf("x: %w", ErrNoAccount): true, letsencrypt.ErrDown: false, nil: false} {
+		if NeedsTerms(err) != terms {
+			t.Errorf("%v is mended by agreeing to the terms: %v", err, !terms)
+		}
+	}
 	for err, part := range map[error]string{
 		errors.New("something of theirs"):                                        "Rootwell could not do that",
 		desec.ErrToken:                                                           "The key was refused",
@@ -306,12 +314,14 @@ func TestANewKeyIsGoodForAllTheOldOneWas(t *testing.T) {
 	// Before anything renews, it is the domain's own name.
 	want(needs(p.ID), `example.com ["_acme-challenge.example.com"] whole=false lines=4`)
 
+	// What is led to a name that is none for proofs is never written there.
+	w.cname["_acme-challenge.odd.example.com"] = "odd.example.com"
 	// More names than one certificate has. One is led there from another domain, one is led
 	// away, and one is another domain's.
 	w.cname["_acme-challenge.example.net"] = "_acme-challenge.led.example.com"
 	w.cname["_acme-challenge.away.example.com"] = "away.example.com." + proofsZone
 	w.wild = map[string]string{"example.com": "host.example.net"}
-	for _, names := range [][]string{{"example.com", "*.example.com"}, {"shop.example.com", "www.example.org"}, {"example.net"}, {"away.example.com"}} {
+	for _, names := range [][]string{{"example.com", "*.example.com"}, {"shop.example.com", "www.example.org"}, {"example.net"}, {"away.example.com"}, {"odd.example.com"}} {
 		if _, err := e.Get(names); err != nil {
 			t.Fatal(err)
 		}
@@ -319,8 +329,12 @@ func TestANewKeyIsGoodForAllTheOldOneWas(t *testing.T) {
 	want(needs(p.ID), `example.com ["_acme-challenge.example.com" "_acme-challenge.led.example.com" "_acme-challenge.shop.example.com"] whole=false lines=4`)
 	// Without a DNS that answers, each counts as one that leads nowhere.
 	w.silent = true
-	want(needs(p.ID), `example.com ["_acme-challenge.away.example.com" "_acme-challenge.example.com" "_acme-challenge.shop.example.com"] whole=false lines=4`)
+	silent := `example.com ["_acme-challenge.away.example.com" "_acme-challenge.example.com" "_acme-challenge.odd.example.com" "_acme-challenge.shop.example.com"] whole=false lines=4`
+	want(needs(p.ID), silent)
 	w.silent = false
+	e.resolver = func() (resolver, error) { return nil, errors.New("no resolver") }
+	want(needs(p.ID), silent)
+	e.resolver = func() (resolver, error) { return w.dns(), nil }
 
 	secret := func() (k placeKey) {
 		t.Helper()
@@ -337,6 +351,7 @@ func TestANewKeyIsGoodForAllTheOldOneWas(t *testing.T) {
 		"one that may write nothing":   {dnsKey{zone: "example.com"}, []string{"_acme-challenge.example.com", "_acme-challenge.led.example.com", "_acme-challenge.shop.example.com"}, nil},
 		"one that lacks a name":        {dnsKey{zone: "example.com", may: all[:2]}, []string{"_acme-challenge.led.example.com"}, nil},
 		"one that cannot be asked now": {dnsKey{zone: "example.com", may: all, err: dnsplace.ErrDown}, nil, dnsplace.ErrDown},
+		"one that stops answering":     {dnsKey{zone: "example.com", may: all, down: all[2]}, nil, dnsplace.ErrDown},
 	} {
 		w.keys["new"] = &c.key
 		_, err := e.SetPlace(ctx, p.ID, own("example.com"), "new")
@@ -376,6 +391,19 @@ func TestANewTokenIsGoodForAllTheOldOneWas(t *testing.T) {
 	if _, err := e.Get([]string{"shop.example.com"}); err != nil {
 		t.Fatal(err)
 	}
+	// One that may do too much is not kept, whatever else it may.
+	w.wide = desec.ErrWide
+	if _, err := e.SetPlace(ctx, id, atToken(tokenID), token); !errors.Is(err, desec.ErrWide) {
+		t.Errorf("a token that may do too much: %v", err)
+	}
+	if found, err := e.Look(ctx, []string{"shop.example.com"}); err != nil || len(found.Needs) != 0 {
+		t.Errorf("nobody knows where its zone is: %+v %v", found, err)
+	}
+	w.zones = map[string][]string{proofsZone: {"ns1.desec.io"}}
+	if found, err := e.Look(ctx, []string{"shop.example.com"}); err != nil || len(found.Needs) != 1 || !found.Needs[0].Whole || found.Needs[0].Place != id {
+		t.Errorf("for the whole domain of proofs: %+v %v", found, err)
+	}
+	w.wide, w.zones = nil, nil
 	// A token says itself what it may write, so none is asked for it.
 	a, b := Grant{Zone: proofsZone, Record: "shop.example.com." + proofsZone}, Grant{Zone: "example.org", Record: "_acme-challenge.example.org"}
 	w.granted = []Grant{b}
@@ -396,7 +424,7 @@ func TestANewTokenIsGoodForAllTheOldOneWas(t *testing.T) {
 	w.zones = map[string][]string{"example.org": {"ns1.desec.io"}, proofsZone: {"ns1.desec.io"}}
 	w.wide = desec.ErrToken
 	found, err = e.Look(ctx, []string{"example.org"})
-	if err != nil || len(found.Needs) != 2 || found.Needs[0].Zone != "example.org" || found.Needs[1].Zone != proofsZone || found.Needs[1].Place != id || !slices.Equal(found.Needs[1].Records, []string{a.Record}) {
+	if err != nil || len(found.Needs) != 2 || found.Needs[0].Whole || found.Needs[0].Zone != "example.org" || found.Needs[1].Zone != proofsZone || found.Needs[1].Place != id || !slices.Equal(found.Needs[1].Records, []string{a.Record}) || found.Needs[1].Lines == nil {
 		t.Errorf("for a token that is refused: %+v %v", found, err)
 	}
 	if found, err = e.Look(ctx, []string{"example.org", "shop.example.com"}); err != nil || len(found.Needs) != 2 || found.Needs[0].Place != id || found.Needs[1].Place != id {
@@ -404,12 +432,23 @@ func TestANewTokenIsGoodForAllTheOldOneWas(t *testing.T) {
 	}
 	w.wide = nil
 	// A zone it may write in as a whole needs no record by its name.
-	w.granted = []Grant{a, {Zone: proofsZone}}
-	if _, err := e.SetPlace(ctx, id, atToken(tokenID), token); err != nil {
-		t.Fatal(err)
+	for _, granted := range [][]Grant{{a, {Zone: proofsZone}}, {{Zone: proofsZone}, a}} {
+		w.granted = granted
+		if _, err := e.SetPlace(ctx, id, atToken(tokenID), token); err != nil {
+			t.Fatal(err)
+		}
+		if found, err = e.Anew(ctx, id); err != nil || len(found.Needs) != 1 || !found.Needs[0].Whole || found.Needs[0].Records != nil {
+			t.Errorf("for a record and the whole: %+v %v", found, err)
+		}
 	}
-	if found, err = e.Anew(ctx, id); err != nil || len(found.Needs) != 1 || !found.Needs[0].Whole || found.Needs[0].Records != nil {
-		t.Errorf("for a record and the whole: %+v %v", found, err)
+	// Many more that another key is for: none of them is asked of this one.
+	for i := range 40 {
+		if _, err := e.Get([]string{fmt.Sprintf("s%d.example.net", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.SetPlace(ctx, id, atToken(tokenID), token); err != nil {
+		t.Errorf("beside forty others: %v", err)
 	}
 }
 
@@ -448,6 +487,11 @@ func TestALookSaysWhatIsMissing(t *testing.T) {
 	}
 	if got := w.state(e).Places[0].Grants; !slices.Equal(got, w.granted) {
 		t.Errorf("it is known for %v", got)
+	}
+	// deSEC answers few questions a minute: what is known is not asked again.
+	before := w.asked
+	if _, err := e.Look(ctx, []string{"example.org", "www.example.com"}); err != nil || w.asked != before {
+		t.Errorf("it was asked %d times more for what it may write, %v", w.asked-before, err)
 	}
 	if found.Proofs != "" { // it was for a whole domain once
 		t.Errorf("the domain for proofs is %q", found.Proofs)

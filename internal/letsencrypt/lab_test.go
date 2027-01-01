@@ -97,9 +97,9 @@ func show(t *testing.T, l *acmelab.Lab, order letsencrypt.Order) (zone string, p
 func TestLabCertificateFromEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	l := acmelab.Start(t, []string{proofZone}, desectest.Zone(proofZone))
-	names := []string{"*.rootwell.test", "rootwell.test", "shop.rootwell.test"}
+	names := []string{"*.rootwell.test", "rootwell.test", "www.shop.rootwell.test"}
 	l.Point("_acme-challenge.rootwell.test", "rootwell.test."+proofZone)
-	l.Point("_acme-challenge.shop.rootwell.test", "shop.rootwell.test."+proofZone)
+	l.Point("_acme-challenge.www.shop.rootwell.test", "shop.rootwell.test."+proofZone)
 	account := labKey(t)
 	c := labClient(t, l, account)
 

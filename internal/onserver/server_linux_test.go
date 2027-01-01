@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,7 @@ type web struct {
 	shows                      string
 	with                       []string
 	told                       []string
+	late                       int              // so many looks find nobody yet
 	others                     map[string]error // other programs of the place, and what they say to a reload
 	heard                      []string         // who of them was told
 }
@@ -64,7 +66,7 @@ func (w *web) read(do string) error {
 	return nil
 }
 
-func (w *web) run(_ context.Context, program string, args ...string) (string, error) {
+func (w *web) run(ctx context.Context, program string, args ...string) (string, error) {
 	line := strings.Join(append([]string{program}, args...), " ")
 	switch line {
 	case "/usr/bin/systemctl show --property=LoadState,ActiveState,CanReload -- nginx.service":
@@ -95,10 +97,19 @@ func (w *web) run(_ context.Context, program string, args ...string) (string, er
 			if errors.Is(err, errOut) {
 				return "LoadState=loaded\nActiveState=inactive\nCanReload=no\n", nil
 			}
+			if errors.Is(err, errLong) {
+				return "LoadState=loaded\nActiveState=active\nCanReload=no\n", nil
+			}
 			return "LoadState=loaded\nActiveState=active\nCanReload=yes\n", nil
 		case "/usr/bin/systemctl reload -- " + name:
 			w.heard = append(w.heard, name)
 			return "", err
+		case "/usr/bin/systemctl reset-failed -- " + name:
+			return "", nil
+		case "/usr/bin/systemctl restart -- " + name:
+			w.heard = append(w.heard, name)
+			<-ctx.Done()
+			return "", ctx.Err()
 		case "/usr/bin/docker inspect --type=container --format={{.State.Running}} {{.State.Restarting}} {{.State.Pid}} -- " + strings.TrimPrefix(name, inDocker):
 			if container {
 				return "true false 77\n", nil
@@ -111,6 +122,9 @@ func (w *web) run(_ context.Context, program string, args ...string) (string, er
 
 // errOut is a program that does not run.
 var errOut = errors.New("it does not run")
+
+// errLong is one that does not read its files while it runs, and takes long to start.
+var errLong = errors.New("it takes long")
 
 // signal is a process that is sent HUP.
 func (w *web) signal(process int, still func() bool) error {
@@ -129,6 +143,10 @@ func (w *web) signal(process int, still func() bool) error {
 func (w *web) look(_ context.Context, where, as string) (shown, error) {
 	if where != at || as != "shop.example.com" {
 		w.t.Errorf("looked at %s for %s", where, as)
+	}
+	if w.late > 0 {
+		w.late--
+		return nil, syscall.ECONNREFUSED
 	}
 	if w.elsewhere != "" {
 		return shown{w.elsewhere}, nil
@@ -957,8 +975,8 @@ func TestADiskThatTakesNothing(t *testing.T) {
 						t.Error(got)
 					}
 					must(t, os.RemoveAll(s.at(in)))
-					if w.told != nil {
-						t.Errorf("the program was told %q", w.told)
+					if w.told != nil || !strings.HasPrefix(fmt.Sprint(s.log), "shop.example.com: ") {
+						t.Errorf("the program was told %q, and the journal says %q", w.told, s.log)
 					}
 					if is, err := s.current(p); err != nil || is.Fingerprint != old.fingerprint() {
 						t.Errorf("the files are not those before: %v", err)
@@ -969,6 +987,40 @@ func TestADiskThatTakesNothing(t *testing.T) {
 					same(t, s, holds(p, next), hidden(p, "previous", old))
 				})
 			}
+		}
+	}
+}
+
+// The files before are to be kept as the previous ones, and something is in the way.
+func TestTheFilesBeforeCannotBeKept(t *testing.T) {
+	a := newAuthorities(t)
+	old, theirs, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, since(9), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		for name, there := range map[string]issued{"ours is there": old, "another one was never seen in use": theirs} {
+			s, w := newServer(t, p, there)
+			want := next
+			if there.fingerprint() == theirs.fingerprint() {
+				want = theirs
+				for name, content := range hidden(p, "before", old) {
+					write(t, s, name, content, 0o600)
+				}
+			}
+			for in := range hidden(p, "previous", old) {
+				write(t, s, in+"/thing", "", 0o600)
+			}
+			if got := s.put(t.Context(), request(next)); got != handover.NotWritten || !strings.Contains(fmt.Sprint(s.log), ": rename") || (w.told != nil) != (want.fingerprint() == next.fingerprint()) {
+				t.Errorf("%s, %s: %s, told %q, and the journal says %q", kind, name, got, w.told, s.log)
+			}
+			if is, err := s.current(p); err != nil || is.Fingerprint != want.fingerprint() {
+				t.Errorf("%s, %s: %v, %v", kind, name, is.Fingerprint, err)
+			}
+			for in := range hidden(p, "previous", old) {
+				must(t, os.RemoveAll(s.at(in)))
+			}
+			if got := s.put(t.Context(), request(next)); got != handover.Shown {
+				t.Errorf("%s, %s: %s once nothing is in the way", kind, name, got)
+			}
+			same(t, s, holds(p, next), hidden(p, "previous", there))
 		}
 	}
 }
@@ -1207,6 +1259,7 @@ func TestEveryProgramThatReadsTheFilesIsTold(t *testing.T) {
 			"one does not":            {func(*web) {}, map[string]error{all[0]: refused}, handover.Partly, all, handover.Shown},
 			"one in a container":      {func(*web) {}, map[string]error{all[1]: refused}, handover.Partly, all, handover.Shown},
 			"one does not run":        {func(*web) {}, map[string]error{all[0]: errOut}, handover.Shown, all[1:], handover.Shown},
+			"one takes long":          {func(w *web) { w.s.waits.tell = 20 * time.Millisecond }, map[string]error{all[2]: errLong}, handover.Shown, all, handover.Shown},
 			"the first refuses it":    {func(w *web) { w.refuses = func(is leafOf) bool { return is.Fingerprint == next.fingerprint() } }, nil, handover.Refused, nil, handover.Shown},
 			"the first does not run":  {func(w *web) { w.shows, w.stopped = "", true }, nil, handover.Stopped, all, handover.Shown},
 			"the first has it unseen": {func(w *web) { w.elsewhere = old.fingerprint() }, map[string]error{all[2]: refused}, handover.Unseen, all, handover.Shown},
@@ -1221,11 +1274,47 @@ func TestEveryProgramThatReadsTheFilesIsTold(t *testing.T) {
 				if got := s.put(t.Context(), request(next)); got != c.want || !slices.Equal(w.heard, c.heard) {
 					t.Errorf("%s, and told %q", got, w.heard)
 				}
+				if said := fmt.Sprint(s.log); slices.ContainsFunc(slices.Collect(maps.Values(c.others)), func(err error) bool { return err == refused }) != strings.Contains(said, "shop.example.com: exit status 1\n") && name != "the first refuses it" {
+					t.Errorf("the journal says %q", said)
+				}
 				w.others, w.elsewhere, w.refuses, w.stopped = map[string]error{all[0]: nil, all[1]: nil, all[2]: nil}, "", nil, false
 				if got := s.put(t.Context(), request(next)); got != c.then {
 					t.Errorf("%s once it is mended", got)
 				}
+				// A person who has it put there once more has all of them told once more, and
+				// nobody is told of what is there already when it is not seen.
+				if w.heard = nil; s.put(t.Context(), request(next)) != handover.Shown || !slices.Equal(w.heard, all) {
+					t.Errorf("told %q when it is put there again", w.heard)
+				}
+				w.heard, w.elsewhere = nil, old.fingerprint()
+				if got := s.put(t.Context(), request(next)); got != handover.Unseen || w.heard != nil {
+					t.Errorf("%s, and told %q", got, w.heard)
+				}
 			})
+		}
+		unwatched := p
+		unwatched.Look, unwatched.As = "", ""
+		if s, w := newServer(t, unwatched, old); true {
+			w.others = map[string]error{all[0]: nil, all[1]: nil, all[2]: nil}
+			for _, want := range []handover.Result{handover.Placed, handover.Partly, handover.Placed} {
+				if want == handover.Partly {
+					w.others[all[0]] = refused
+				} else {
+					w.others[all[0]] = nil
+				}
+				if got := s.put(t.Context(), request(next)); got != want || !slices.Equal(w.heard, all) {
+					t.Errorf("%s, and told %q", got, w.heard)
+				}
+				w.heard = nil
+			}
+			w.p.Also = nil
+			for i := range maxPrograms - 1 {
+				w.p.Also = append(w.p.Also, strings.Repeat("a", 120)+string(rune('a'+i))+".service")
+			}
+			write(t, s, Places+"/shop.example.com.json", w.p.written(), 0o644)
+			if listed := s.list(); len(listed.Places) != 1 || listed.Places[0].Program != "nginx" {
+				t.Errorf("names too long for a page are listed as %v", listed.Places)
+			}
 		}
 		// It may be another one that shows the website.
 		s, w := newServer(t, p, old)
@@ -1247,17 +1336,213 @@ func TestEveryProgramThatReadsTheFilesIsTold(t *testing.T) {
 	}
 }
 
+// A program the server can say nothing of is not started anew for it, and the
+// certificate before comes back.
+func TestAProgramNobodyCanSayAnythingOf(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		s, w := newServer(t, p, old)
+		said := s.run
+		s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+			if args[0] == "show" {
+				return "", errors.New("nobody answers")
+			}
+			return said(ctx, program, args...)
+		}
+		if got := s.put(t.Context(), request(next)); got != handover.Refused || w.told != nil || strings.Count(fmt.Sprint(s.log), "shop.example.com: nobody answers\n") != 3 {
+			t.Errorf("%s: %s, told %q, and the journal says %q", kind, got, w.told, s.log)
+		}
+		same(t, s, holds(p, old))
+	}
+}
+
+// One that takes longer to start than there is time for is looked at. Where that cannot
+// be done, nobody knows, and the certificate before comes back.
+func TestAProgramThatTakesLong(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		for name, want := range map[string]handover.Result{"seen": handover.Shown, "not seen": handover.Silent, "unwatched": handover.Silent} {
+			p := p
+			if name == "unwatched" {
+				p.Look, p.As = "", ""
+			}
+			s, w := newServer(t, p, old)
+			s.waits.tell, w.restarts = 20*time.Millisecond, true
+			said, times := s.run, 0
+			s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+				out, err := said(ctx, program, args...)
+				if args[0] == "restart" {
+					if times++; times == 1 {
+						if name == "not seen" {
+							w.shows = ""
+						}
+						<-ctx.Done()
+						return "", errors.New("signal: killed")
+					}
+				}
+				return out, err
+			}
+			if got := s.put(t.Context(), request(next)); got != want {
+				t.Errorf("%s, %s: %s", kind, name, got)
+			}
+			if want == handover.Shown {
+				same(t, s, holds(p, next), hidden(p, "previous", old))
+			} else {
+				same(t, s, holds(p, old))
+			}
+		}
+	}
+}
+
+func TestHowAProgramIsTold(t *testing.T) {
+	s, w := newServer(t, kinds()["one file"], newAuthorities(t).issue(t, nil, "shop.example.com"))
+	w.restarts, s.waits.tell = true, 20*time.Millisecond
+	said := s.run
+	ends := errors.New("exit status 1")
+	for name, c := range map[string]struct {
+		slow, over bool // it takes longer than it may, or than the whole request may
+		says       error
+		want       func(error) bool
+	}{
+		"it starts":                 {false, false, nil, func(err error) bool { return err == nil }},
+		"it starts at the last":     {true, false, nil, func(err error) bool { return err == nil }},
+		"it does not start":         {false, false, ends, func(err error) bool { return errors.Is(err, ends) }},
+		"it is at it still":         {true, false, ends, func(err error) bool { return errors.Is(err, errSlow) }},
+		"the request is at its end": {true, true, ends, func(err error) bool { return errors.Is(err, ends) }},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		s.run = func(within context.Context, program string, args ...string) (string, error) {
+			if args[0] != "restart" {
+				return said(within, program, args...)
+			}
+			if c.over {
+				cancel()
+			}
+			if c.slow {
+				<-within.Done()
+			}
+			return "", c.says
+		}
+		if err := s.tell(ctx, w.p); !c.want(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+		cancel()
+	}
+
+	// The container that is sent the signal is the one that was asked about.
+	now, problem := "true false 4321\n", error(nil)
+	s.run = func(context.Context, string, ...string) (string, error) { return now, problem }
+	s.signal = func(_ int, still func() bool) error {
+		if !still() {
+			t.Error("it is the same one, and is told nothing")
+		}
+		if now = "true false 4322\n"; still() {
+			t.Error("another one is told")
+		}
+		if now, problem = "true false 4321\n", errors.New("no such container"); still() {
+			t.Error("one that is gone is told")
+		}
+		return nil
+	}
+	if err := s.tell(t.Context(), place{Container: "web"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// What is there already may come to be shown only now.
+func TestWhatIsThereIsWaitedFor(t *testing.T) {
+	a := newAuthorities(t)
+	next := a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		s, w := newServer(t, p, next)
+		w.restarts, w.late = true, 1
+		if got := s.put(t.Context(), request(next)); got != handover.Shown || w.told != nil {
+			t.Errorf("%s: %s, told %q", kind, got, w.told)
+		}
+		// Alone, and nobody knows that it was so before.
+		for _, restarts := range []bool{true, false} {
+			w.restarts, w.chain = restarts, []string{}
+			if got := s.put(t.Context(), request(next)); got != handover.Alone {
+				t.Errorf("%s: %s, shown alone", kind, got)
+			}
+		}
+	}
+	for _, c := range []struct {
+		is          shown
+		below       []string
+		never, want bool
+	}{
+		{shown{"a", "b", "c"}, []string{"b", "c"}, false, true}, {shown{"a", "b"}, []string{"b", "c"}, false, false},
+		{shown{"a"}, []string{"b"}, false, false}, {shown{"a"}, []string{"b"}, true, true}, {shown{"a", "x"}, []string{"b"}, true, false}, {shown{"a"}, nil, false, true},
+	} {
+		if c.is.whole(c.below, c.never) != c.want {
+			t.Errorf("%q of %q, %v", c.is, c.below, c.never)
+		}
+	}
+}
+
+// The files before are kept until the new ones were seen in use, and may be damaged.
+func TestWhatIsDamagedDoesNotComeBack(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		s, _ := newServer(t, p, next)
+		for name := range hidden(p, "before", old) {
+			write(t, s, name, "nothing of use", 0o600)
+		}
+		if err := s.Finish(); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if is, err := s.current(p); err != nil || is.Fingerprint != next.fingerprint() {
+			t.Errorf("%s: %v, %v", kind, is.Fingerprint, err)
+		}
+	}
+}
+
+// What went wrong is for who looks at the server.
+func TestTheJournalSaysWhy(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		for name, c := range map[string]struct {
+			change func(*testing.T, *Server, *handover.Request)
+			want   handover.Result
+		}{
+			"no such place": {func(_ *testing.T, _ *Server, q *handover.Request) { q.Place = "other" }, handover.NoPlace},
+			"no file":       {func(t *testing.T, s *Server, _ *handover.Request) { must(t, os.Remove(s.at(p.Certificate))) }, handover.NoFiles},
+			"no folder": {func(t *testing.T, s *Server, _ *handover.Request) {
+				must(t, os.RemoveAll(s.at(filepath.Dir(p.Certificate))))
+			}, handover.NoFiles},
+			"no certificate": {func(t *testing.T, s *Server, _ *handover.Request) {
+				write(t, s, p.Certificate, "nothing of use", 0o600)
+			}, handover.NoFiles},
+		} {
+			s, _ := newServer(t, p, old)
+			q := request(next)
+			c.change(t, s, &q)
+			if got := s.put(t.Context(), q); got != c.want || !strings.HasPrefix(fmt.Sprint(s.log), q.Place+": ") {
+				t.Errorf("%s, %s: %s, and the journal says %q", kind, name, got, s.log)
+			}
+		}
+	}
+}
+
 // What Docker says of a container that it starts again and again, or that is out.
 func TestWhatDockerSaysOfAContainer(t *testing.T) {
 	s, _ := newServer(t, kinds()["one file"], newAuthorities(t).issue(t, nil, "shop.example.com"))
 	for said, want := range map[string]state{
-		"true false 4321\n": {known: true, running: true, reloads: true, process: 4321},
-		"true true 0\n":     {known: true, reloads: true},
-		"true false 0\n":    {known: true, reloads: true},
-		"true false 1\n":    {known: true, reloads: true, process: 1}, // no container is the first program of a server
-		"false false 0\n":   {known: true, reloads: true, ended: true},
-		"true\n":            {},
-		"":                  {},
+		"true false 4321\n":  {known: true, running: true, reloads: true, process: 4321},
+		"true true 0\n":      {known: true, reloads: true},
+		"true true 4321\n":   {known: true, reloads: true, process: 4321},
+		"false true 0\n":     {known: true, reloads: true},
+		"false false 4321\n": {known: true, reloads: true, ended: true, process: 4321},
+		"true false 0\n":     {known: true, reloads: true},
+		"true false 1\n":     {known: true, reloads: true, process: 1}, // no container is the first program of a server
+		"false false 0\n":    {known: true, reloads: true, ended: true},
+		"true\n":             {},
+		"":                   {},
 	} {
 		s.run = func(context.Context, string, ...string) (string, error) { return said, nil }
 		if got, err := s.state(t.Context(), place{Container: "web"}); got != want || (err == nil) != want.known {

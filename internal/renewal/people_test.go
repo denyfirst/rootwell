@@ -853,9 +853,60 @@ func TestOldCertificatesGo(t *testing.T) {
 	if c, there := w.saved(own); !there || c.ReplacedBy != second {
 		t.Errorf("a person's own certificate: %v, it leads to %s", there, c.ReplacedBy)
 	}
+	// Nothing waits for a person any more that was over long ago.
+	for f := range w.listed(e) {
+		if r, there := w.saved(f); !there || r.Fingerprint == own || r.Fingerprint == second {
+			t.Errorf("%s still waits: %+v", f, r)
+		}
+	}
+	// Without an answer of Let's Encrypt it stays, and is not asked for all the time.
 	w.stays = func(string) bool { return false }
-	w.now = w.now.Add(sweepEvery)
+	w.refuse = func(what string) error {
+		if what == "terms" {
+			return fails(letsencrypt.ErrDown)
+		}
+		return nil
+	}
+	began := len(w.log)
+	w.nap, w.now = 10*time.Minute, w.now.Add(sweepEvery)
+	w.rest(e, 12*time.Hour)
+	tried := 0
+	for _, l := range w.log[began:] {
+		if l == "terms refused" {
+			tried++
+		}
+	}
+	if _, there := w.saved(second); !there || tried < 10 || tried > 13 {
+		t.Errorf("there: %v, asked %d times in 12 hours", there, tried)
+	}
+	w.refuse, w.nap = nil, 6*time.Hour
 	w.run(e, func() bool { _, there := w.saved(second); return !there })
+	// Rootwell's last one has nothing in its place, and stays with no renewal.
+	r := w.only(e)
+	if err := e.TurnOff(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.rest(e, 60*day)
+	if _, there := w.saved(r.Certificate); !there {
+		t.Error("the last one went")
+	}
+	// Let's Encrypt was asked only when there was something to delete.
+	if asked := w.count("terms"); asked > 4*w.issued {
+		t.Errorf("for %d certificates Let's Encrypt was asked for its terms %d times", w.issued, asked)
+	}
+}
+
+// What is over by its date is silent at once, and not only once it is swept.
+func TestWhatIsOverWaitsForNobody(t *testing.T) {
+	t.Parallel()
+	w, e, _, _ := twoCerts(t)
+	if all := w.state(e).Waiting; len(all) != 1 {
+		t.Fatalf("%+v", all)
+	}
+	w.now = w.now.Add(w.life + kept)
+	if all := w.state(e).Waiting; len(all) != 0 || len(w.listed(e)) != 1 {
+		t.Errorf("a month after its end: %+v", all)
+	}
 }
 
 func TestTheCountOfAWeekGoesAfterIt(t *testing.T) {
@@ -1060,7 +1111,8 @@ func TestRun(t *testing.T) {
 func TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, half := range []bool{false, true} { // while a change of the key was cut off
+	for _, how := range []string{"as it was", "after a change of its key was cut off", "after another key was asked for"} {
+		half := how == "after a change of its key was cut off"
 		w, e, _ := dueWorld(t)
 		if half {
 			w.lose = func(what string) error {
@@ -1088,11 +1140,13 @@ func TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey(t *testing.T) {
 		w.accounts["the thief's"] = a.Address
 		w.run(e, w.troubled(e))
 		if r := w.only(e).Trouble.Reason; r != NoAccount || !strings.Contains(r.Text(nil), "a copy of Rootwell's keys") {
-			t.Errorf("it is said as %q: %q", r, r.Text(nil))
+			t.Errorf("%s: it is said as %q: %q", how, r, r.Text(nil))
 		}
 		// Who asks for another key for it hears the same, and that agreeing mends it.
-		if err := e.NewAccountKey(ctx); !NeedsTerms(err) || !strings.Contains(Say(err), "somebody has taken it. Agree to the terms again") {
-			t.Errorf("another key: %v, %q", err, Say(err))
+		if how != "as it was" {
+			if err := e.NewAccountKey(ctx); !NeedsTerms(err) || !strings.Contains(Say(err), "somebody has taken it. Agree to the terms again") {
+				t.Errorf("another key: %v, %q", err, Say(err))
+			}
 		}
 		w.refuse = func(string) error { return fails(letsencrypt.ErrDown) }
 		if err := e.Agree(ctx, agreement); !errors.Is(err, letsencrypt.ErrDown) || len(w.accounts) != 1 {
@@ -1105,8 +1159,39 @@ func TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey(t *testing.T) {
 		b, k := w.accountKeys(e)
 		key, err := readAccountKey(k.Key)
 		if err != nil || b.Address == a.Address || b.Address != w.accounts[thumb(key)] || k.Next != nil || slices.ContainsFunc(known, func(old *ecdsa.PrivateKey) bool { return old.Equal(key) }) {
-			t.Errorf("the new account %+v after %+v, %v", b, a, err)
+			t.Errorf("%s: the new account %+v after %+v, %v", how, b, a, err)
 		}
+	}
+}
+
+// The answer with its address was lost, and the account was closed since: its key never
+// gets another.
+func TestAnAccountThatWasClosedBeforeItWasKnown(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	e, ctx := w.engine(), context.Background()
+	w.lose = func(what string) error {
+		if what == "register" {
+			return fails(letsencrypt.ErrDown)
+		}
+		return nil
+	}
+	if err := e.Agree(ctx, agreement); !errors.Is(err, letsencrypt.ErrDown) {
+		t.Fatal(err)
+	}
+	w.lose = nil
+	_, k := w.accountKeys(e)
+	old, err := readAccountKey(k.Key)
+	if err != nil || len(w.accounts) != 1 {
+		t.Fatal(err, w.accounts)
+	}
+	w.accounts[thumb(old)] = ""
+	if err := e.Agree(ctx, agreement); err != nil {
+		t.Fatal(err)
+	}
+	a, k := w.accountKeys(e)
+	if key, err := readAccountKey(k.Key); err != nil || old.Equal(key) || a.Address == "" || a.Address != w.accounts[thumb(key)] {
+		t.Errorf("the account is %+v, %v", a, err)
 	}
 }
 
@@ -1130,17 +1215,30 @@ func TestNothingIsAgreedToThatHasNoAddress(t *testing.T) {
 func TestNoCertificateIsMadeWithoutRoom(t *testing.T) {
 	t.Parallel()
 	w, e, old := dueWorld(t)
-	all, generation, err := w.list.List()
+	all, _, err := w.list.List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	extra := ""
 	key, _ := w.certificate("any", []string{"any.example.net"}, w.middle, w.middleKey, day)
-	for i := len(all); i < certstore.MaxCertificates; i++ {
-		name := fmt.Sprintf("s%d.example.net", i)
-		extra, generation = w.keepAt(generation, w.sign(name, []string{name}, key.Public(), w.middle, w.middleKey, nil, 90*day), key, "")
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
 	}
-	w.nap = 6 * time.Hour
+	if err := w.v.Update(func(v *vault.Tx) error { // all at once: each by itself takes long
+		for i := len(all); i < certstore.MaxCertificates && err == nil; i++ {
+			name := fmt.Sprintf("s%d.example.net", i)
+			extra, err = w.list.Renewed(v, [][]byte{w.sign(name, []string{name}, key.Public(), w.middle, w.middleKey, nil, 90*day).Raw}, private, "")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all, generation, err := w.list.List()
+	if err != nil || len(all) != certstore.MaxCertificates {
+		t.Fatal(len(all), err)
+	}
+	w.nap = 12 * time.Hour
 	w.rest(e, 9*day)
 	if r := w.only(e); w.issued != 0 || w.count("place") != 0 || r.Certificate != old || r.Trouble == nil || r.Trouble.Reason != ListFull {
 		t.Errorf("%d made, %+v", w.issued, r.Trouble)

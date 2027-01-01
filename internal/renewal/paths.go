@@ -145,7 +145,7 @@ func (p *Path) look(ctx context.Context, dns resolver, homes []opened) error {
 		p.Reason = explain(err).reason
 	}
 	p.Host = hostOf(p.Servers)
-	if p.Leads == "" || p.Zone == "" || p.Reason != "" || dnsname.ForProofs(at, p.Zone) {
+	if p.Leads == "" || p.Reason != "" || dnsname.ForProofs(at, p.Zone) {
 		return ctx.Err()
 	}
 	// At deSEC a whole domain may be for proofs, and then any name in it may hold one.

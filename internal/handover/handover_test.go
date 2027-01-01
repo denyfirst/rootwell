@@ -57,6 +57,9 @@ func TestWhatIsSaidIsUnderstood(t *testing.T) {
 		"one before that is none":    func(q *Request) { q.Was = []string{"AB"} },
 		"too many before":            func(q *Request) { q.Was = slices.Repeat(q.Was, MaxWas+1) },
 		"a list after a certificate": func(q *Request) { *q = Request{Version: Version, Do: List, Was: q.Was} },
+		"a list at a place":          func(q *Request) { *q = Request{Version: Version, Do: List, Place: q.Place} },
+		"a list with a certificate":  func(q *Request) { *q = Request{Version: Version, Do: List, Chain: q.Chain} },
+		"a list with a key":          func(q *Request) { *q = Request{Version: Version, Do: List, Key: q.Key} },
 		"too much":                   func(q *Request) { q.Key = make([]byte, MaxRequest) },
 	} {
 		q := good()

@@ -195,6 +195,8 @@ const need = (more) => ({ zone: "example.org", host: "", records: ["_acme-challe
 
   await p.press(p.$("start-empty"));
   assert.equal(p.step(), 1);
+  assert.equal(p.says("way-title"), "New renewal");
+  assert.equal(p.$("way-names").querySelector("h4").focused, 0, "the field is where one begins");
   assert.equal(p.$("renewals").seen(), false, "the page is about the new renewal alone");
   assert.equal(p.$("own-certificates").hidden, true, "there is none to offer");
   await p.press(p.$("names-next"));
@@ -241,6 +243,8 @@ const need = (more) => ({ zone: "example.org", host: "", records: ["_acme-challe
   await p.press(p.button("how-proofs", "Save the key"));
   assert.deepEqual(p.posts().at(-2), ["renewals/key", { id: "", key: { token: "https://desec.io/tokens/1ab70ce0-de5e-4c00-8000-00000000000b/policies", secret } }]);
   assert.equal(p.$("proofs-secret").value, "", "and one that was kept is gone from the page");
+  assert.equal(p.says("status"), "", "a first key took no other's place");
+  assert.equal(p.$("way-dns").querySelector("h4").focused, 1, "the page is at the same step, and moves nobody");
 
   // Then each record sends its proof there.
   assert.deepEqual(p.how(), ["cname"]);
@@ -251,6 +255,11 @@ const need = (more) => ({ zone: "example.org", host: "", records: ["_acme-challe
   await p.press(p.$("cname-records").querySelectorAll("button")[1]);
   assert.deepEqual(world.copied, ["shop.example.org.acme-proofs.dedyn.io"]);
   assert.equal(p.$("again-row").hidden, false);
+  // What is shown stays while looking again fails.
+  world.answers["/api/renewals/paths"] = [409, { error: "It took too long." }];
+  await p.press(p.$("again"));
+  assert.equal(p.says("way-status"), "It took too long.");
+  assert.deepEqual([p.$("cname-records").seen(), p.$("cname-records").children.length], [true, 2]);
   // One of two is there.
   world.answers["/api/renewals/paths"] = { proofs: "acme-proofs.dedyn.io", paths: [path("shop.example.org", { place: "p1" }), path("www.shop.example.org")], needs: [need()] };
   await p.press(p.$("again"));
@@ -267,6 +276,7 @@ const need = (more) => ({ zone: "example.org", host: "", records: ["_acme-challe
   assert.deepEqual(p.posts().at(-1), ["renewals/get", { names: ["shop.example.org", "www.shop.example.org"] }]);
   assert.equal(p.$("way").hidden, true);
   assert.equal(p.$("start").hidden, false);
+  assert.equal(p.$("silent").hidden, true, "alerts are on");
   assert.match(p.says("status"), /renews by itself from now on/);
   assert.deepEqual(p.rows("renewals-list"), ["shop.example.org and www.shop.example.org Asking Let's Encrypt The first one is on its way Turn off"]);
 
@@ -392,11 +402,15 @@ for (const [host, field, says] of [["route53", "line-route53", "at Amazon Route 
   assert.match(p.says("desec-records"), /^Domain example\.org Copy Subname _acme-challenge\.shop Copy Record Set Type TXT$/);
   assert.equal(p.$("how-desec").querySelectorAll("li").filter((li) => li.seen()).length, 5);
   assert.equal(p.$("desec-records").seen(), true);
+  assert.equal(p.$("desec-records").querySelectorAll("code").length, 3, "each of the three is a value");
+  assert.equal(p.$("way-dns").getAttribute("data-alone"), null);
   // It is somewhere else after all.
   assert.equal(p.$("hosts").hidden, true);
   await p.press(p.$("need-other"));
+  assert.equal(p.$("need-other").hidden, true, "the choice is open");
   assert.equal(p.$("hosts").querySelectorAll("input").find((i) => i.checked).value, "desec");
   await p.choose("own");
+  assert.equal(p.$("need-other").hidden, true);
   assert.deepEqual(p.how(), ["own"]);
   assert.equal(p.says("lines-bind"), lines.bind);
   assert.match(p.says("how-own"), /Let a key write these proofs Make a key called rootwell on the server .* PowerDNS/);
@@ -433,9 +447,35 @@ for (const [host, field, says] of [["route53", "line-route53", "at Amazon Route 
 {
   // Two zones, one after the other; and a name nobody knows.
   const p = await at({ paths: [path("shop.example.org", { host: "route53" }), { record: "_acme-challenge.x", names: ["x.nowhere.test"] }, path("a.example.net", { zone: "example.net", text: "It leads in a circle. <b>" })],
-    needs: [need({ host: "route53" }), need({ zone: "example.net" })] });
+    needs: [need({ host: "route53" }), need({ zone: "example.net", host: "azure" })] });
   assert.deepEqual(p.rows("dns-names"), ["shop.example.org Missing", "x.nowhere.test The public DNS does not know this name. Is it written right, and is its domain registered? Missing", "a.example.net It leads in a circle. <b> Missing"]);
   assert.equal(p.says("need-more"), "After this one: example.net");
+  const found = p.world.answers["/api/renewals/paths"];
+  // Where the first one is says nothing of the second.
+  await p.press(p.$("need-other"));
+  await p.choose("own");
+  p.$("own-server").value = "ns1.example.org"; p.$("own-algorithm").value = "hmac-sha256"; p.$("own-secret").value = secret;
+  p.world.answers["/api/renewals/paths"] = { paths: found.paths.slice(1), needs: found.needs.slice(1) };
+  await p.press(p.button("how-own", "Save the key"));
+  assert.equal(p.says("need-at"), "The DNS of example.net is at Azure DNS.");
+  assert.deepEqual(p.how(), ["azure"]);
+}
+{
+  // With a domain of proofs a record there is easier than a key for the whole zone.
+  let p = await at({ proofs: "acme-proofs.dedyn.io", paths: [path("shop.example.org", { host: "route53" })], needs: [need({ host: "route53" })] });
+  assert.deepEqual(p.how(), ["cname"]);
+  // Nobody knows where the DNS is, and it is at deSEC.
+  p = await at({ paths: [path("shop.example.org", { servers: [] })], needs: [need(), need({ zone: "example.net", records: ["_acme-challenge.a.example.net"] })] });
+  assert.equal(p.says("need-at"), "The DNS of example.org needs one step.");
+  await p.press(p.$("need-other"));
+  await p.choose("desec");
+  assert.match(p.says("desec-records"), /^Domain example\.org Copy Subname _acme-challenge\.shop Copy Record Set Type TXT$/);
+  // No lines can be made for the service it is at.
+  p = await at({ paths: [path("shop.example.org", { host: "route53" })], needs: [need({ host: "route53", lines: {} })] });
+  assert.deepEqual(p.how(), ["proofs"]);
+  p = await at({ paths: [path("shop.example.org", { host: "route53" })], needs: [need({ host: "route53", lines: { route53: "aws lines" } })] });
+  await p.press(p.$("need-other"));
+  assert.deepEqual(p.$("hosts").querySelectorAll("input").filter((i) => i.seen()).map((i) => i.value).sort(), ["desec", "other", "route53"]);
 }
 {
   // At a server of one's own what is there stays, and what is missing is added to it.
@@ -461,6 +501,8 @@ for (const [host, field, says] of [["route53", "line-route53", "at Amazon Route 
   const p = await at({ paths: [path("shop.example.org", { host: "desec" }), path("a.example.net", { zone: "example.net", host: "desec" }), path("b.example.com", { zone: "example.com", host: "route53" })],
     needs: [need({ host: "desec", lines: {} }), need({ zone: "example.net", host: "desec", records: ["_acme-challenge.a.example.net"] }), need({ zone: "example.com", host: "route53" })] });
   assert.equal(p.$("desec-records").children.length, 2);
+  const other = await at({ paths: [path("shop.example.org", { host: "desec" })], needs: [need({ host: "desec" }), need({ zone: "example.net", host: "desec", place: "p9" })] });
+  assert.equal(other.$("desec-records").children.length, 1, "what another token is for is not this one's");
   assert.match(p.says("desec-records"), /Domain example\.net Copy Subname _acme-challenge\.a Copy/);
   assert.equal(p.says("need-more"), "After this one: example.com");
   await p.press(p.$("need-other"));
@@ -631,9 +673,11 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   world.answers["/api/renewals/now"] = [401, "sign in first"];
   await p.press(nth("renewals-list", 3, "Try now"));
   assert.equal(p.says("status"), "Your session has ended. Sign in again.");
-  world.answers["/api/renewals/now"] = [500, "<html>"];
-  await p.press(nth("renewals-list", 3, "Try now"));
-  assert.equal(p.says("status"), "That did not work. Try again.");
+  for (const odd of ["<html>", "null", { error: 5 }, { error: "x".repeat(400) }, {}]) {
+    world.answers["/api/renewals/now"] = [500, odd];
+    await p.press(nth("renewals-list", 3, "Try now"));
+    assert.equal(p.says("status"), "That did not work. Try again.");
+  }
   assert.equal(nth("renewals-list", 3, "Try now").disabled, false);
   let go;
   world.answers["/api/renewals/now"] = () => new Promise((done) => { go = () => done({}); });
@@ -647,6 +691,7 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   world.answers = { "/api/renewals/paths": { paths: [path("a.example.net", { place: "p2" })] }, "/api/renewals/terms": { terms: account.terms } };
   await p.press(nth("renewals-list", 2, "Mend it"));
   assert.equal(p.says("way-title"), "Mend the renewal of a.example.net and 2 more");
+  assert.equal(p.$("way-terms").getAttribute("data-alone"), null, "it has its number again");
   assert.equal(p.step(), 4);
   await p.press(p.$("turn-on"));
   assert.deepEqual(p.posts().at(-1), ["renewals/now", { id: "r3" }]);
@@ -666,6 +711,17 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   await p.press(p.$("turn-on"));
   assert.equal(p.posts().at(-1)[0], "renewals/paths");
   world.state.renewals[2] = full().renewals[2];
+  // Or it was turned off in another window: whatever Rootwell says to that is said.
+  await p.tick();
+  await p.press(nth("renewals-list", 2, "Mend it"));
+  world.state.renewals.splice(2, 1);
+  world.answers["/api/renewals/now"] = [409, { error: "There is no such renewal." }];
+  await p.press(p.$("turn-on"));
+  assert.equal(p.says("way-status"), "There is no such renewal.");
+  await p.press(p.$("way-close"));
+  delete world.answers["/api/renewals/now"];
+  world.state.renewals.splice(2, 0, full().renewals[2]);
+  await p.tick();
   await p.press(nth("renewals-list", 4, "Mend it"));
   assert.equal(p.step(), 2, "new terms are agreed to again");
   await p.press(p.$("agree"));
@@ -675,6 +731,7 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   // A new key in the place of one: the DNS step alone, at the same service, and Rootwell
   // says all that it has to write.
   world.answers["/api/renewals/paths"] = { paths: [], needs: [need({ zone: "example.net", place: "p2" })] };
+  const moved = p.$("way-dns").querySelector("h4").focused;
   await p.press(nth("keys-list", 1, "Replace"));
   assert.equal(p.says("way-title"), "A new DNS key");
   assert.deepEqual(p.posts().at(-1), ["renewals/paths", { id: "p2" }]);
@@ -682,6 +739,8 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   assert.deepEqual(p.how(), ["own"]);
   assert.equal(p.says("need-at"), "A new key for example.net");
   assert.equal(p.$("need-other").hidden, true, "it takes the place of one at the same service");
+  assert.ok(p.$("way-dns").getAttribute("data-alone") !== null, "one step has no number");
+  assert.equal(p.$("way-dns").querySelector("h4").focused, moved, "there is no step to go on to");
   assert.match(p.says("how-own"), /Make the key called rootwell anew/);
   p.$("own-server").value = "ns1.example.net"; p.$("own-algorithm").value = "hmac-sha256"; p.$("own-secret").value = secret;
   await p.press(p.button("how-own", "Save the key"));
@@ -697,6 +756,7 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   assert.deepEqual(p.how(), ["desec"]);
   assert.equal(p.says("need-at"), "A new key for acme-proofs.dedyn.io, _acme-challenge.example.com");
   assert.equal(p.says("desec-records"), "Domain acme-proofs.dedyn.io Copy Subname leave it empty Record Set Type TXT Domain _acme-challenge.example.com Copy Subname leave it empty Record Set Type TXT");
+  assert.equal(p.$("desec-records").querySelectorAll("code").length, 4, "what is only said is no value");
   assert.equal(p.says("need-more"), "");
   p.$("desec-page").value = "x"; p.$("desec-secret").value = secret;
   await p.press(p.button("how-desec", "Save the key"));
@@ -707,6 +767,15 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   assert.equal(p.posts().at(-1)[1].id, "p1");
   assert.equal(p.$("way").hidden, true);
   assert.equal(p.says("status"), "Rootwell has the new key. Delete the old one where it was made.");
+
+  // At another service a key is for one zone at a time.
+  world.state.places.push({ id: "p3", kind: "route53", added: day(-3), key: "AKIA", grants: [{ zone: "example.net" }] });
+  await p.tick();
+  world.answers["/api/renewals/paths"] = { paths: [], needs: [need({ zone: "example.net", place: "p3" }), need({ zone: "example.com", place: "p3" })] };
+  await p.press(nth("keys-list", 2, "Replace"));
+  assert.equal(p.says("need-at"), "A new key for example.net");
+  assert.equal(p.says("need-more"), "After this one: example.com");
+  await p.press(p.$("way-close"));
 
   // Without an answer there is nothing to fill in.
   world.answers["/api/renewals/paths"] = [409, { error: "It took too long." }];
@@ -736,12 +805,18 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   // More certificates than are offered: the page says where the others are.
   const many = (n) => Array.from({ length: n }, (_, i) => cert("0" + i, ["n" + i + ".example.org"], 20 + i));
   for (const [n, more] of [[8, true], [9, false]]) {
-    const p = await open({ records: many(n), state: { ...nothing(), account } });
+    const p = await open({ records: many(n), state: { ...nothing(), account, silent: true } });
+    assert.equal(p.$("silent").hidden, true, "with no renewal nothing can fail");
     await p.press(p.$("start-empty"));
     assert.equal(p.$("own-row").children.length, 8);
     assert.equal(p.$("own-more").hidden, more);
-    assert.equal(p.$("silent").hidden, true, "with no renewal nothing can fail");
   }
+}
+{
+  // Rootwell does not answer at the first look: it is said, and nothing is followed.
+  const p = await open({ answers: { "/api/renewals": [500, "x"] } });
+  assert.equal(p.says("status"), "That did not work. Try again.");
+  assert.equal(p.waits(), false);
 }
 
 // ── A key somebody else may have ─────────────────────────────────────────
@@ -761,6 +836,7 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
     "one.example.org Not yet. <b> The next try: DATE It ends on DATE Tries again Revoke now",
     "one.example.org Let's Encrypt revoked it on DATE It ends on DATE Revoked"].entries()) assert.match(rows[i], new RegExp("^" + wanted.replaceAll(".", "\\.").replaceAll("DATE", date) + "$"));
   assert.equal(rows.length, 5);
+  assert.deepEqual([0, 1].map((i) => nth("known-list", i, "Revoke now").is(".btn-secondary")), [false, true], "the one that waits for a person stands out");
   // The page follows one that nothing holds back any more, and those alone.
   assert.equal(p.waits(), true);
   world.state.revocations[2] = known("EE", { done: day(0) });
@@ -791,7 +867,28 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   p = await open(world);
   await p.press(nth("waiting-list", 0, "It is installed"));
   assert.match(p.says("ask"), /^Is .* installed everywhere\? The one before it ends on .*\. It is also revoked now, because somebody may have its key: .*cannot be taken back/);
+  assert.doesNotMatch(p.says("ask"), /shuts visitors out/, "what follows says it");
   await p.press(p.$("ask-no"));
+
+  // Only what is still to be revoked is spoken of, and only what this one took the place of.
+  const others = world.state.revocations;
+  for (const [revocations, records, before, wanted] of [
+    [[known("DD", { done: day(0) }), known("AA", { waits: "x" })], world.records, fp("DD"), /^Is .* ends on [^.]*\. Rootwell reminds you of that one no more, and a server that still uses it then shuts visitors out\. Leave it/],
+    // A list that goes in a circle, as no Rootwell writes one, ends nevertheless.
+    [[known("DD", { waits: "x" })], [kept[2], cert("DD", ["a.example.org"], 9, { replaced_by: fp("EE") }), cert("EE", ["b.example.org"], 9, { replaced_by: fp("DD") })], fp("DD"), /no more, and a server/],
+    // The one before it was deleted from the list, and another one was not.
+    [[known("EE", { waits: "x" })], [kept[2], cert("EE", ["older.example.org"], 9, { replaced_by: fp("CC") })], fp("DD"), /^Is .* installed everywhere\? The one before it is also revoked now, because/]]) {
+    const q = await open({ records, state: { ...world.state, revocations, waiting: [{ certificate: fp("CC"), before, since: day(0) }] } });
+    await q.press(q.button("waiting-list", "It is installed"));
+    assert.match(q.says("ask"), wanted);
+    assert.equal(/revoked/.test(q.says("ask")), /revoked/.test(String(wanted)));
+  }
+  world.state.revocations = others;
+  // One that was deleted says nothing of its day.
+  const gone = await open({ records: [kept[2]], state: { ...world.state, revocations: [], waiting: [{ certificate: fp("CC"), before: fp("DD"), since: day(0) }] } });
+  assert.match(gone.rows("waiting-list")[0], /uses the one before it needs this one now\. Put it/);
+  await gone.press(gone.button("waiting-list", "It is installed"));
+  assert.deepEqual(gone.posts(), [["renewals/installed", { fingerprint: fp("CC") }]], "there is nothing to ask");
 
   // "Renew now" asks whether the key is known, and only where Rootwell can have it revoked.
   await p.press(nth("renewals-list", 0, "Renew now"));
@@ -813,6 +910,10 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
   await p.press(p.$("stolen"));
   await p.press(p.$("ask-no"));
   assert.deepEqual(p.posts().at(-1), ["renewals/now", { id: "r2" }]);
+  // One with a newer one, one that renews and one without a key are not for a person to replace.
+  const all = await open({ ...world, records: [cert("AA", ["one.example.org"], 50, { has_private_key: true }), cert("31", ["before.example.org"], 9, { has_private_key: true, replaced_by: fp("AA") }), cert("32", ["elsewhere.example.org"], 9)] });
+  await all.press(all.$("stolen"));
+  assert.doesNotMatch(all.says("ask"), /does not renew/);
   await p.press(p.$("stolen"));
   assert.equal(p.$("ask-more").hidden, true);
   assert.match(p.says("ask"), /once you say that the new one is in its place\. Leave it/, "and every key that is here belongs to one that renews");
@@ -840,7 +941,8 @@ const kept = [cert("AA", ["one.example.org"], 50), cert("BB", ["two.example.org"
 }
 
 // Only what is on its way is followed.
-for (const [more, wanted] of [[{ deliveries: full().deliveries.slice(0, 3) }, false], [{ deliveries: full().deliveries.slice(3) }, true], [{ renewals: full().renewals.slice(2) }, false], [{ renewals: full().renewals.slice(1, 2) }, true]]) {
+for (const [more, wanted] of [[{ deliveries: full().deliveries.slice(0, 3) }, false], [{ deliveries: full().deliveries.slice(3) }, true], [{ renewals: full().renewals.slice(2) }, false], [{ renewals: full().renewals.slice(1, 2) }, true],
+  [{ renewals: [{ ...full().renewals[1], works: false }] }, true], [{ renewals: [{ ...full().renewals[1], step: undefined }] }, true]]) {
   const p = await open({ records: kept, state: { ...nothing(), account, ...more } });
   assert.equal(p.waits(), wanted);
 }
@@ -855,6 +957,7 @@ for (const [more, wanted] of [[{ deliveries: full().deliveries.slice(0, 3) }, fa
     for (const label of ["Renew now", "Try now", "Put it there again"]) assert.equal(p.button(id, label), undefined, label);
   }
   assert.match(p.rows("renewals-list")[0], /Everything waits since the restore .*Waits Turn off$/);
+  assert.match(p.rows("renewals-list")[1], /Everything waits since the restore .*Waits Turn off$/, "nothing is at work, whatever was");
   assert.match(p.rows("here-list")[3], /Everything waits since the restore Waits Stop$/);
   await p.press(p.$("go-on"));
   assert.deepEqual(p.posts(), [["renewals/go-on", {}]]);
@@ -881,7 +984,12 @@ for (const [more, wanted] of [[{ deliveries: full().deliveries.slice(0, 3) }, fa
   for (const answer of [{ ready: false, places: [] }, { ready: true, places: places.slice(1, 2) }]) {
     world.answers["/api/deliveries/places"] = answer;
     p = await open(world);
-    await p.press(p.button("waiting-list", "Put it on this server"));
+    const from = p.button("waiting-list", "Put it on this server");
+    from.focus();
+    await p.press(from);
+    await p.press(p.$("put-close"));
+    assert.equal(from.focused, 2, "the keyboard is where it was");
+    await p.press(from);
     assert.equal(p.$("put-setup").hidden, false);
     assert.equal(p.says("put-command"), "sudo /usr/local/sbin/rootwell-deliver add");
     assert.ok(p.$("put-close").focused, "the keyboard is in the dialog");

@@ -286,20 +286,32 @@ func TestAWildcardLeadsNoProofAway(t *testing.T) {
 		dns  links
 		want string
 		err  error
+		asks int
 	}{
-		"no CNAME":          {links{to: made("")}, record, nil},
-		"one that was made": {links{to: made("x." + proofsZone)}, "x." + proofsZone, nil},
-		"a wildcard":        {links{to: wild("example.org")}, record, nil},
+		"no CNAME":          {links{to: made("")}, record, nil, 1},
+		"one that was made": {links{to: made("x." + proofsZone)}, "x." + proofsZone, nil, 2},
+		"a wildcard":        {links{to: wild("example.org")}, record, nil, 2},
 		"one that was made, and another": {links{to: func(name string) string {
 			return map[bool]string{true: "x." + proofsZone, false: "example.org"}[name == record]
-		}}, "x." + proofsZone, nil},
-		"the DNS does not answer": {links{to: wild("example.org"), err: always(dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer},
-		"and then not":            {links{to: wild("example.org"), err: only(false, dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer},
-		"a wildcard in a circle":  {links{to: wild(""), err: always(dnslook.ErrLinks)}, record, nil},
-		"a circle that was made":  {links{to: made(""), err: only(true, dnslook.ErrLinks)}, "", dnslook.ErrLinks},
+		}}, "x." + proofsZone, nil, 2},
+		"the DNS does not answer": {links{to: wild("example.org"), err: always(dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer, 1},
+		"and then not":            {links{to: wild("example.org"), err: only(false, dnslook.ErrNoAnswer)}, "", dnslook.ErrNoAnswer, 2},
+		"a wildcard in a circle":  {links{to: wild(""), err: always(dnslook.ErrLinks)}, record, nil, 2},
+		"a circle that was made":  {links{to: made(""), err: only(true, dnslook.ErrLinks)}, "", dnslook.ErrLinks, 2},
+		"a circle, and no answer": {links{to: made(""), err: func(name string) error {
+			return map[bool]error{true: dnslook.ErrLinks, false: dnslook.ErrNoAnswer}[name == record]
+		}}, "", dnslook.ErrLinks, 2},
+		"one that was made, and a wildcard in a circle": {links{to: made("x." + proofsZone), err: only(false, dnslook.ErrLinks)}, "x." + proofsZone, nil, 2},
 	} {
-		if got, err := ends(context.Background(), c.dns, record); got != c.want || !errors.Is(err, c.err) || (err == nil) != (c.err == nil) {
-			t.Errorf("%s: %q, %v", what, got, err)
+		asks, failing := 0, c.dns.err
+		c.dns.err = func(name string) error {
+			if asks++; failing != nil {
+				return failing(name)
+			}
+			return nil
+		}
+		if got, err := ends(context.Background(), c.dns, record); got != c.want || !errors.Is(err, c.err) || (err == nil) != (c.err == nil) || asks != c.asks {
+			t.Errorf("%s: %q, %v, after %d questions", what, got, err, asks)
 		}
 	}
 	// The name asked about is one nobody has, and never longer than a name may be.

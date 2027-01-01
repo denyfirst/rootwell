@@ -27,6 +27,7 @@ func TestPlacesAreReadStrictly(t *testing.T) {
 		{`"unit":"nginx.service"`, `"unit":"nginx.service","also":["postfix.service","docker:web"]`},
 		{`"unit":"nginx.service"`, `"container":"web","also":["nginx.service"]`},
 		{`"unit":"nginx.service"`, `"unit":"postgresql@16-main.service"`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["172.18.0.0/16","fd00:1::/64"]`},
 		{`,"look":"127.0.0.1:443","as":"shop.example.com"`, ``},
 		{`127.0.0.1:443`, `[::1]:8443`},
 		{`"shop.example.com","*.example.com"`, `"intranet"`},
@@ -75,6 +76,14 @@ func TestPlacesAreReadStrictly(t *testing.T) {
 		{`"unit":"nginx.service"`, `"unit":"nginx.service","also":["docker:"]`},
 		{`"unit":"nginx.service"`, `"unit":"nginx.service","also":[""]`},
 		{`"unit":"nginx.service"`, `"unit":"nginx.service","also":["a.service","b.service","c.service","d.service","e.service","f.service"]`},
+		{`"unit":"nginx.service"`, `"unit":"nginx.service","networks":["172.18.0.0/16"]`},
+		{`"unit":"nginx.service","look":"127.0.0.1:443","as":"shop.example.com"`, `"container":"web","networks":["172.18.0.0/16"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["172.18.0.2/16"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["0.0.0.0/0"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["128.0.0.0/7"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["172.18.0.0"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":["FD00:1::/64"]`},
+		{`"unit":"nginx.service"`, `"container":"web","networks":[` + strings.Repeat(`"10.0.0.0/8",`, 16) + `"10.0.0.0/8"]`},
 		{`127.0.0.1:443`, `127.0.0.1`},
 		{`127.0.0.1:443`, `127.0.0.1:0`},
 		{`127.0.0.1:443`, `localhost:443`},
@@ -236,7 +245,8 @@ func FuzzSettings(f *testing.F) {
 
 func FuzzPlace(f *testing.F) {
 	f.Add([]byte(`{"names":["shop.example.com"],"certificate":"/etc/ssl/shop.crt","key":"/etc/ssl/shop.key","unit":"nginx.service","look":"127.0.0.1:443","as":"shop.example.com"}`))
-	f.Add([]byte(`{"names":["a"],"certificate":"/etc/a/a","container":"web"}`))
+	f.Add([]byte(`{"names":["a"],"certificate":"/etc/a/a","container":"web","also":[],"networks":[]}`))
+	f.Add([]byte(`{"names":["a"],"certificate":"/etc/a/a","container":"web","look":"10.1.1.1:443","as":"a","networks":["172.18.0.0/16"]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := parsePlace("shop", data)
 		if err != nil {
@@ -246,7 +256,7 @@ func FuzzPlace(f *testing.F) {
 		if err != nil || !reflect.DeepEqual(again, p) {
 			t.Errorf("%v is read back as %v, %v", p, again, err)
 		}
-		if said := fmt.Sprint(p.files(), p.folders(), p.Unit, p.Container, p.Look); strings.ContainsAny(said, "\n\r%\\\"'") {
+		if said := fmt.Sprint(p.files(), p.folders(), p.Unit, p.Container, p.Look, p.Networks); strings.ContainsAny(said, "\n\r%\\\"'") {
 			t.Errorf("a unit would hold %q", said)
 		}
 	})

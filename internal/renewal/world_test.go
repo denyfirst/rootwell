@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ type world struct {
 	records map[string]time.Time // "record value" and since when
 	wide    error
 	granted []Grant            // what its token may write, when it is not all proofs
+	asked   int                // how often it was asked for that
 	keys    map[string]*dnsKey // of other places, by the secret
 }
 
@@ -104,6 +106,7 @@ type dnsKey struct {
 	zone string
 	may  []string // the TXT records
 	err  error
+	down string // the record it says nothing of
 	asks int
 }
 
@@ -116,6 +119,9 @@ type keyed struct {
 func (s keyed) Name(context.Context) (string, error) { return s.k.zone, s.k.err }
 func (s keyed) May(_ context.Context, name, kind string) (bool, error) {
 	s.k.asks++
+	if name == s.k.down {
+		return false, dnsplace.ErrDown
+	}
 	return kind == "TXT" && slices.Contains(s.k.may, name), s.k.err
 }
 func (s keyed) Change(ctx context.Context, sets []dnsplace.Set, add bool) error {
@@ -269,7 +275,7 @@ func (w *world) engine() *Engine {
 	e := New(w.v, w.list, func(f string) bool { return w.stays(f) }, func() { w.came() })
 	e.now = func() time.Time { return w.now }
 	e.authority = func(key *ecdsa.PrivateKey) (authority, error) { return &ca{w, key}, nil }
-	e.resolver = func() (resolver, error) { return names{w}, nil }
+	e.resolver = func() (resolver, error) { return w.dns(), nil }
 	e.place = func(p Place, k placeKey) (place, error) {
 		if key := w.keys[k.Secret]; key != nil && p.DeSEC == nil {
 			return dnsplace.Hold(keyed{w, key}), nil
@@ -638,8 +644,13 @@ func (c *ca) Revoke(_ context.Context, der []byte) error {
 	})
 }
 
-// names is the DNS as Rootwell sees it.
-type names struct{ w *world }
+// names is the DNS as Rootwell sees it. It is asked for many records at the same time.
+type names struct {
+	w   *world
+	one *sync.Mutex
+}
+
+func (w *world) dns() names { return names{w, new(sync.Mutex)} }
 
 // stands reports whether a proof is at record.
 func (w *world) stands(record string) bool {
@@ -652,6 +663,8 @@ func (w *world) stands(record string) bool {
 }
 
 func (n names) Follow(_ context.Context, name string) (to string, err error) {
+	n.one.Lock()
+	defer n.one.Unlock()
 	err = n.w.out("follow "+name, func() error {
 		if n.w.silent {
 			return dnslook.ErrNoAnswer
@@ -725,6 +738,7 @@ func atToken(id string) At { return At{DeSEC: &DeSEC{TokenID: id}} }
 type service struct{ w *world }
 
 func (s service) Grants(context.Context) ([]Grant, error) {
+	s.w.asked++
 	if s.w.granted != nil {
 		return s.w.granted, s.w.wide
 	}

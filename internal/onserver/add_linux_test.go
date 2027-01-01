@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -430,6 +432,153 @@ func leaf(t *testing.T, i issued) *x509.Certificate {
 	return c
 }
 
+// A file goes to one place, whoever reads it.
+func TestFilesThatOverlap(t *testing.T) {
+	a := newAuthorities(t)
+	shop := a.issue(t, nil, "shop.example.com")
+	const crt, key, other = "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "/etc/ssl/other.key"
+	nobody := place{name: "nobody", Names: []string{"shop.example.com"}, Certificate: crt, Key: key}
+	elsewhere := place{name: "elsewhere", Names: []string{"shop.example.com"}, Certificate: crt, Key: other, Unit: "mail.service"}
+	mail := place{name: "mail", Names: []string{"shop.example.com"}, Certificate: crt, Key: key, Unit: "mail.service"}
+	for name, c := range map[string]struct {
+		have     []place
+		apache   string // the key it uses
+		says     []string
+		not      string
+		programs []string
+	}{
+		"both read them":         {nil, key, []string{"nginx and apache2, " + crt + " and " + key}, "already", []string{"nginx.service", "apache2.service"}},
+		"another key with it":    {nil, other, []string{"     nginx, " + crt, "Left out: " + crt + " and " + other + ", which apache2 uses: nginx uses one of them too. Start this again for it afterwards.\n"}, "already", []string{"nginx.service"}},
+		"a place for nobody":     {[]place{nobody}, key, []string{"Kept up to date already: nobody\n", "No certificate that Rootwell could keep"}, "not told", nil},
+		"a place of other files": {[]place{elsewhere}, key, []string{"Kept up to date already: elsewhere\n", "No certificate that Rootwell could keep"}, "not told", nil},
+		"a place for the mail":   {[]place{mail}, key, []string{"Kept up to date already as mail, but nginx is not told of it yet.\n", "which apache2 uses: nginx uses one of them too.", "up to date already, as mail:\n\n  " + crt + "\n  " + key + "\n"}, "Left out: " + crt + " and " + other, []string{"mail.service", "nginx.service"}},
+	} {
+		s, m := newMachine(t)
+		m.running = []string{"nginx.service", "apache2.service", "mail.service"}
+		m.says[nginxSays] = "# configuration file /etc/nginx/nginx.conf:\nserver { ssl_certificate " + crt + "; ssl_certificate_key " + key + "; }\n"
+		m.says["/usr/sbin/apache2ctl -t -D DUMP_INCLUDES"] = "  (*) /etc/apache2/apache2.conf\n"
+		write(t, s, "/etc/apache2/apache2.conf", "SSLCertificateFile "+crt+"\nSSLCertificateKeyFile "+c.apache+"\n", 0o644)
+		write(t, s, crt, shop.certificate(), 0o644)
+		for _, name := range []string{key, other} {
+			write(t, s, name, shop.private(), 0o600)
+		}
+		for _, p := range c.have {
+			write(t, s, Places+"/"+p.name+".json", p.written(), 0o644)
+		}
+		m.shows["127.0.0.1:443 shop.example.com"] = shop.fingerprint()
+		said, err := answer(t, s, "1", "yes")
+		if says(t, said, c.says...); strings.Contains(said, c.not) {
+			t.Errorf("%s: it says %q:\n%s", name, c.not, said)
+		}
+		all, _, problem := s.places()
+		must(t, problem)
+		if c.programs == nil {
+			if err == nil || len(all) != len(c.have) {
+				t.Errorf("%s: %v, %v", name, all, err)
+			}
+		} else if err != nil || len(all) != 1 || !slices.Equal(all[0].programs(), c.programs) {
+			t.Errorf("%s: %v, %v", name, all, err)
+		}
+	}
+
+	// Somebody else was quicker.
+	s, _ := newMachine(t)
+	must(t, s.save(t.Context(), mail, nil))
+	if err := s.save(t.Context(), nobody, nil); err == nil || !strings.Contains(err.Error(), "kept up to date already") {
+		t.Errorf("two places for one file: %v", err)
+	}
+	edit := func(p place) (place, error) { return p, nil }
+	if err := s.save(t.Context(), nobody, edit); err == nil || !strings.Contains(err.Error(), "there is no nobody any more") {
+		t.Errorf("a place that is gone is changed: %v", err)
+	}
+	must(t, s.save(t.Context(), mail, edit))
+	free, err := s.lock(t.Context())
+	must(t, err)
+	if err := s.Repair(t.Context(), &strings.Builder{}); !errors.Is(err, errBusy) {
+		t.Errorf("put right while another one is at work: %v", err)
+	}
+	free()
+}
+
+// The signal to a container may be for a program of another user. No place without a
+// container gets that power.
+func TestOnlyAContainerIsSentASignal(t *testing.T) {
+	for name, c := range map[string]struct {
+		all  []place
+		want bool
+	}{
+		"none":              {[]place{{Certificate: "/etc/a/a", Unit: "nginx.service", Also: []string{"postfix.service"}}, {Certificate: "/etc/b/b"}}, false},
+		"the first program": {[]place{{Certificate: "/etc/b/b"}, {Certificate: "/etc/a/a", Container: "web"}}, true},
+		"one of the others": {[]place{{Certificate: "/etc/a/a", Unit: "nginx.service", Also: []string{"postfix.service", "docker:web"}}}, true},
+	} {
+		files := unitFiles(c.all)
+		if strings.Contains(files["rootwell-deliver@.service.d/places.conf"], "\nCapabilityBoundingSet=CAP_KILL\n") != c.want {
+			t.Errorf("%s:\n%s", name, files["rootwell-deliver@.service.d/places.conf"])
+		}
+		if strings.Contains(files["rootwell-deliver-finish.service.d/places.conf"], "CAP_KILL") {
+			t.Errorf("%s: the one that finishes may end programs", name)
+		}
+	}
+}
+
+// Whoever presses a key in the terminal, or loses the connection, does not end it half way.
+func TestItIsNotEndedHalfWay(t *testing.T) {
+	a := newAuthorities(t)
+	mail := a.issue(t, nil, "mail.example.com")
+	s, m := newMachine(t)
+	deaf, fresh := false, true
+	s.deaf = func() {
+		if _, err := os.Lstat(s.at(made)); fresh && !errors.Is(err, fs.ErrNotExist) {
+			t.Error("files were made before")
+		}
+		deaf, fresh = true, false
+	}
+	first := func(what string) {
+		t.Helper()
+		if !deaf || m.ran == nil {
+			t.Errorf("%s: %v, %q", what, deaf, m.ran)
+		}
+		deaf, m.ran = false, nil
+	}
+	said := s.run
+	s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+		if slices.Contains(args, "daemon-reload") && !deaf {
+			t.Error("it can be ended while systemd is told")
+		}
+		return said(ctx, program, args...)
+	}
+	m.running = []string{"nginx.service"}
+	_, err := answer(t, s, "2", "shop.example.com", "", "yes")
+	must(t, err)
+	first("a website without a certificate")
+	must(t, s.Repair(t.Context(), &strings.Builder{}))
+	first("repair")
+	must(t, s.Remove(t.Context(), "shop.example.com", &strings.Builder{}))
+	first("remove")
+	write(t, s, "/etc/mail/both.pem", mail.private()+mail.certificate(), 0o600)
+	must(t, s.save(t.Context(), place{name: "mail", Names: []string{"mail.example.com"}, Certificate: "/etc/mail/both.pem"}, nil))
+	first("save")
+}
+
+// The words after the files were made are those for what reads them.
+func TestHowAWebsiteReadsItsFirstFiles(t *testing.T) {
+	for program, want := range map[string]string{
+		"docker:web": "Then have it read them: sudo docker restart web\n",
+		"mail":       "Then have it read them: sudo systemctl reload mail.service\n",
+		"none":       "Then have it read them.\n",
+	} {
+		s, m := newMachine(t)
+		m.running = []string{"mail.service"}
+		lines := []string{"2", "shop.example.com", program, "", "yes"}
+		if program == "none" {
+			lines = []string{"2", "shop.example.com", program, "yes"}
+		}
+		said, err := answer(t, s, lines...)
+		must(t, err)
+		says(t, said, want)
+	}
+}
+
 // Files that are kept up to date for one program may have another one that reads them.
 func TestOneMoreProgramForThePlace(t *testing.T) {
 	a := newAuthorities(t)
@@ -510,6 +659,82 @@ func TestOneMoreProgramForThePlace(t *testing.T) {
 	}
 }
 
+// What goes to an address of this server and on into a container, goes to the network
+// of the container, which the service that looks there has to be let into.
+func TestAContainerIsLookedAtThroughItsNetwork(t *testing.T) {
+	const (
+		which  = "/usr/bin/docker inspect --type=container --format={{range $name, $of := .NetworkSettings.Networks}}{{$name}} {{end}} -- web"
+		subnet = "/usr/bin/docker network inspect --format={{range .IPAM.Config}}{{.Subnet}} {{end}} -- "
+		config = units + "/rootwell-deliver@.service.d/places.conf"
+	)
+	a := newAuthorities(t)
+	shop := a.issue(t, nil, "shop.example.com")
+	add := func(t *testing.T, says map[string]string, port string) (*Server, *machine, error) {
+		s, m := newMachine(t)
+		write(t, s, "/etc/web/both.pem", shop.private()+shop.certificate(), 0o600)
+		m.shows["127.0.0.1:8443 shop.example.com"] = shop.fingerprint()
+		maps.Copy(m.says, says)
+		_, err := answer(t, s, "1", "/etc/web/both.pem", "docker:web", port, "yes")
+		return s, m, err
+	}
+	allowed := func(s *Server) string {
+		unit, err := os.ReadFile(s.at(config))
+		must(t, err)
+		_, rest, _ := strings.Cut(string(unit), "\nIPAddressAllow=")
+		line, _, _ := strings.Cut(rest, "\n")
+		return line
+	}
+	many := func(n int) (out string) {
+		for i := range n {
+			out += fmt.Sprintf("10.%d.0.0/16 ", 10+i)
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		says map[string]string
+		port string
+		want string
+	}{
+		"two networks":       {map[string]string{which: "shop back \n", subnet + "shop back": "172.19.0.0/16 fd00:1::/64 \n172.18.0.0/16 \n"}, "8443", "127.0.0.1 172.18.0.0/16 172.19.0.0/16 fd00:1::/64"},
+		"that of the server": {map[string]string{which: "host \n", subnet + "host": "\n"}, "8443", "127.0.0.1"},
+		"none":               {map[string]string{which: "\n"}, "8443", "127.0.0.1"},
+		"nonsense":           {map[string]string{which: "shop \n", subnet + "shop": "0.0.0.0/0 172.18.0.1/16 <no 172.18.0.0/16 172.18.0.0/16\n"}, "8443", "127.0.0.1 172.18.0.0/16"},
+		"not looked at":      {nil, "", ""},
+		"too many":           {map[string]string{which: "shop \n", subnet + "shop": many(20)}, "8443", many(16) + "127.0.0.1"},
+	} {
+		s, _, err := add(t, c.says, c.port)
+		p, known := s.place("shop.example.com")
+		must(t, known)
+		if err != nil || allowed(s) != c.want || !slices.IsSorted(p.Networks) {
+			t.Errorf("%s: %q, %v", name, allowed(s), err)
+		}
+		must(t, s.List(t.Context(), &strings.Builder{}))
+	}
+	for name, says := range map[string]map[string]string{"nothing of the container": nil, "nothing of its network": {which: "shop \n"}} {
+		if s, m, err := add(t, says, "8443"); err == nil || !strings.Contains(err.Error(), "Nothing was changed") || m.ran != nil {
+			t.Errorf("Docker says %s: %v, %q", name, err, m.ran)
+		} else if all, _, err := s.places(); err != nil || len(all) != 0 {
+			t.Errorf("Docker says %s: %v, %v", name, all, err)
+		}
+	}
+
+	// Made anew, it is in another one.
+	s, m, err := add(t, map[string]string{which: "shop \n", subnet + "shop": "172.18.0.0/16 \n"}, "8443")
+	must(t, err)
+	m.says[subnet+"shop"] = "172.20.0.0/16 \n"
+	must(t, s.Repair(t.Context(), &strings.Builder{}))
+	p, err := s.place("shop.example.com")
+	if err != nil || !slices.Equal(p.Networks, []string{"172.20.0.0/16"}) || allowed(s) != "127.0.0.1 172.20.0.0/16" {
+		t.Errorf("%v, %v, %q", p, err, allowed(s))
+	}
+	// Without Docker, what is known stays, and the rest is put right.
+	delete(m.says, which)
+	must(t, os.Remove(s.at(config)))
+	if err := s.Repair(t.Context(), &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "container web") || allowed(s) != "127.0.0.1 172.20.0.0/16" {
+		t.Errorf("%v, %q", err, allowed(s))
+	}
+}
+
 // Two people add a place at once, or somebody changes what systemd has.
 func TestSystemdIsPutRight(t *testing.T) {
 	a := newAuthorities(t)
@@ -542,18 +767,20 @@ func TestSystemdIsPutRight(t *testing.T) {
 	must(t, err)
 	says(t, string(unit), "\nReadWritePaths=-/etc/one -/etc/two\n")
 	must(t, s.List(t.Context(), &out))
-	for name, change := range map[string]func(){
-		"another folder": func() { write(t, s, config, strings.Replace(string(unit), "-/etc/two", "", 1), 0o644) },
-		"no file":        func() { must(t, os.Remove(s.at(config))) },
-		"nobody listens": func() { m.silent = true },
-		"a place by hand": func() {
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"another folder", func() { write(t, s, config, strings.Replace(string(unit), "-/etc/two", "", 1), 0o644) }},
+		{"no file", func() { must(t, os.Remove(s.at(config))) }},
+		{"nobody listens", func() { m.silent = true }},
+		{"a place by hand", func() {
 			write(t, s, Places+"/three.json", place{Names: []string{"a"}, Certificate: "/etc/three/a.pem"}.written(), 0o644)
-		},
-		"no longer that place": func() { must(t, os.Remove(s.at(Places+"/three.json"))) },
+		}},
+		{"no longer that place", func() { must(t, os.Remove(s.at(Places+"/three.json"))) }},
 	} {
-		if change(); name == "no longer that place" {
-			continue
-		}
+		name := c.name
+		c.change()
 		if err := s.List(t.Context(), &out); err == nil || !strings.Contains(err.Error(), "sudo /usr/local/sbin/rootwell-deliver repair") {
 			t.Errorf("%s: %v", name, err)
 		}

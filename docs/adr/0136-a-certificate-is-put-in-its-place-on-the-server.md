@@ -100,6 +100,12 @@ container, and does not start it again when the server starts (tried with Docker
 the process, the process is held, and Docker is asked once more whether it is still that one before the signal
 goes. One that has ended is started with `docker restart`.
 
+**A look at a website in a container** goes to the port the server shows it on. Docker sends it on to the
+container, and only then systemd compares the address with those the helper may reach (tried with Docker 26.1 and
+systemd 257). So the place's file also names the networks the container is in, as Docker says them when the place is
+made, and the helper may reach these besides. A container made anew may be in another network. The website is then
+"not seen", Rootwell names `repair`, and that asks Docker again.
+
 **The files before come back** when the web server does not take the new ones, or when it answered
 before and no longer does. So a certificate that is wrong for the web server does not take the website down.
 
@@ -143,8 +149,8 @@ the files and did not complain.
 
 The helper is root, for it changes root's files. What it may do is still kept small. Systemd starts it
 for one request, with nothing of the server writable but the folders of its places, no way out but
-to the website on this server, and few of root's powers: those over the owner and the rights of files, and, only where
-a place has a container, the one to signal another user's process. It keeps nothing, opens no port, and reads at
+to the website on this server and the networks of its container, and few of root's powers: those over the
+owner and the rights of files, and, only where a place has a container, the one to signal another user's process. It keeps nothing, opens no port, and reads at
 most one small request. The one way it has to other programs is to ask systemd or Docker for a reload
 or a restart, and it asks for the one that stands in the place's file.
 
@@ -210,8 +216,21 @@ rights, no network.
 - The service could not reach an address that is not one of its places.
 - 213 connections to nginx and HAProxy while twelve certificates changed there: every one was answered.
 
-It was not tried with other versions of systemd, with other systems than Debian, where SELinux may have
-its own rules, or with a program that reads its files over a network.
+On 1 January 2027 again, after what fresh readers found, with Docker 26.1 from Debian beside it:
+
+- One pair of files that nginx and Apache both read: both were told. With broken settings in the second one the
+  files stayed, a person was told, and the next certificate reached both.
+- An older certificate was refused, and one that somebody else put there was left alone.
+- nginx in three containers: as root, as another user with none of root's powers, and published on one
+  address of the server alone. Each showed the new certificate within a second. The third was not seen at first,
+  which is why a place names the networks of its container. They came back after Docker and the server were
+  started again.
+- Ten more times the machine was switched off in the middle. Each time there was a certificate with its
+  own key, and the next one was shown.
+- No key was in the journal, and nobody but root could open the lock.
+
+It was not tried with other versions of systemd, with containers that are not Docker's, with other systems than
+Debian, where SELinux may have its own rules, or with a program that reads its files over a network.
 
 ## How it gets onto the server
 

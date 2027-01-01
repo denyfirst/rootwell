@@ -605,7 +605,11 @@ func TestAStepThatIsStoppedStops(t *testing.T) {
 	a, c := startAuthority(t)
 	a.account = true
 	ctx, stop := context.WithCancel(context.Background())
-	a.say["/new-order"] = func(http.ResponseWriter, *http.Request) bool { stop(); return false }
+	a.say["/new-order"] = func(_ http.ResponseWriter, r *http.Request) bool {
+		stop()
+		<-r.Context().Done() // an answer could be there before the step has stopped
+		return true
+	}
 	if _, err := c.Place(ctx, testNames); !errors.Is(err, context.Canceled) {
 		t.Errorf("a stopped step: %v", err)
 	}

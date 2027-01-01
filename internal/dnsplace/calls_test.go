@@ -101,7 +101,10 @@ func TestCallsReadWhatEndsAndFollowNothing(t *testing.T) {
 		w.Header().Set("Content-Length", "100")
 		_, _ = w.Write([]byte("half"))
 	})
-	mux.HandleFunc("/stop", func(http.ResponseWriter, *http.Request) { stop() })
+	mux.HandleFunc("/stop", func(_ http.ResponseWriter, r *http.Request) {
+		stop()
+		<-r.Context().Done() // an answer could be there before the call has stopped
+	})
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
 	calls := Through(srv.Client())

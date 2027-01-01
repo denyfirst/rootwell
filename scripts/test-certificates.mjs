@@ -1541,6 +1541,13 @@ assert.equal($("download-key-password").value, "", "the key file password is for
     await fresh();
     assert.deepEqual(strip(), []);
   }
+  // With days left it is said that it is renewed, and not what was wrong before.
+  api.records = [later, soon];
+  for (const at of [{ works: true }, { step: "proving" }]) {
+    self({ renewals: [renews(soon, { ...stuck, ...at })] });
+    await fresh();
+    assert.deepEqual(strip(), [["soon", "soon.test ends soon 13 days left. Rootwell is renewing it.", ...theirs]]);
+  }
   api.records = [later, last];
   self({ renewals: [renews(last, { ...stuck, works: true })] });
   await fresh();
@@ -1591,7 +1598,7 @@ assert.equal($("download-key-password").value, "", "the key file password is for
   assert.equal((await offers(fine, { renewals: [renews(fine, stuck)] }))[0], stuck.trouble.text);
   assert.equal((await offers(fine, { held: true, renewals: [renews(fine, stuck)] }))[0], "Rootwell renews it once you let renewals go on.");
   assert.equal((await offers(fine, { renewals: [renews(fine, { works: true, at: iso(Date.now()) })] }))[0], "Rootwell is at work on it now.");
-  assert.equal((await offers(fine, { renewals: [renews(fine, { ...stuck, works: true })] }))[0], "Rootwell is at work on it now.");
+  for (const at of [{ works: true }, { step: "showing" }]) assert.equal((await offers(fine, { renewals: [renews(fine, { ...stuck, ...at })] }))[0], "Rootwell is at work on it now.");
   assert.deepEqual((await offers(kept, { deliveries: [{ place: "mail", certificate: near.fingerprint }] })).slice(0, 2), [could, ["Renew it by itself", "/renewals" + plain]], "another one's place is not its own");
   assert.equal(await offers({ ...kept, replaced_by: near.fingerprint }), null, "one that was replaced is left alone");
   self({});

@@ -104,7 +104,7 @@ WantedBy=basic.target
 			folders = append(folders, "-"+dir) // one that is gone must not stop the others
 		}
 		if at, err := netip.ParseAddrPort(p.Look); err == nil {
-			addresses = append(addresses, at.Addr().String())
+			addresses = append(append(addresses, at.Addr().String()), p.Networks...)
 		}
 	}
 	slices.Sort(folders)

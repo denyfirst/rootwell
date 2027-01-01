@@ -754,7 +754,7 @@ func TestEveryReasonHasWords(t *testing.T) {
 	}
 	seen := map[string]Reason{}
 	for _, r := range reasons {
-		for _, program := range []string{"nginx", ""} {
+		for _, program := range []string{"nginx", "container web", ""} {
 			d := Delivery{Program: program, Trouble: &Trouble{Reason: r}}
 			said := d.Text()
 			if other, ok := seen[said]; said == "" || ok && other != r || len(said) > 400 || !strings.HasSuffix(said, ".") && !strings.Contains(said, "sudo ") {
@@ -764,6 +764,12 @@ func TestEveryReasonHasWords(t *testing.T) {
 			if strings.Contains(said, "  ") || strings.Contains(said, " , ") {
 				t.Errorf("%s says %q", r, said)
 			}
+		}
+	}
+	// Only one in a container can be in another network by now.
+	for program, want := range map[string]bool{"nginx": false, "container web": true} {
+		if said := (Delivery{Program: program, Trouble: &Trouble{Reason: Reason(handover.Unseen)}}).Text(); strings.Contains(said, "rootwell-deliver repair") != want {
+			t.Errorf("%s: %q", program, said)
 		}
 	}
 	if (Delivery{}).Text() != "" {
@@ -814,7 +820,7 @@ func TestThePlacesAreShownForACertificate(t *testing.T) {
 
 func TestWhatIsSaidWhenItWasNotDone(t *testing.T) {
 	seen := map[string]bool{}
-	for _, err := range []error{ErrNotFound, ErrReplaced, ErrNoKey, ErrNames, ErrTaken, ErrNobody, handover.ErrMalformed, errors.New("dial unix: something")} {
+	for _, err := range []error{ErrNotFound, ErrReplaced, ErrNoKey, ErrNames, ErrTaken, ErrNobody, handover.ErrMalformed, handover.ErrNoAnswer, errors.New("dial unix: something")} {
 		text := Say(fmt.Errorf("wrapped: %w", err))
 		if seen[text] || strings.Contains(text, "dial") || strings.Contains(text, "wrapped") {
 			t.Errorf("%v: %q", err, text)

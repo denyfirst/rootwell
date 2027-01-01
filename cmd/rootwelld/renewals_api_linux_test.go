@@ -167,6 +167,12 @@ func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 	if out, _ := renewalsOf(t, e, cookie); out.Silent {
 		t.Error("with Telegram somebody hears of it")
 	}
+	if err := errors.Join(g.alertStore.Remove("telegram"), g.alertStore.SetEmail(alerts.Email{Host: "mail.example.org", Port: 465, Security: "tls", From: "a@example.org", To: []string{"b@example.org"}}, false)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); out.Silent {
+		t.Error("with mail somebody hears of it")
+	}
 	atHome(g)
 	plant(t, e.v)
 	fingerprint := kept(t, e, cookie, "shop.example.org")
@@ -207,6 +213,16 @@ func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 	}
 	if out, _ := renewalsOf(t, e, cookie); len(out.Renewals) != 1 {
 		t.Errorf("after it: %+v", out.Renewals)
+	}
+
+	// Alert settings that cannot be read hide nothing here, and are not said to be none.
+	if err := e.v.Update(func(tx *vault.Tx) error {
+		return tx.Put("alert-settings", e.v.Index("alert-settings", "alert-settings"), []byte(`{"SECRET":1}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); out.Silent || len(out.Renewals) != 1 {
+		t.Errorf("with settings that cannot be read: %+v", out)
 	}
 
 	// One that cannot be read says so, and nothing else.

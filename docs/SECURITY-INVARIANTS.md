@@ -38,6 +38,7 @@ says who has to revoke it.
 Guarded by `TestAStolenKeyIsReplacedAndItsCertificateRevoked`, `TestWhatIsInUseIsNotRevoked`,
 `TestNothingIsRevokedWithoutAPersonsWord`, `TestAPersonReadsWhyItIsNotRevokedYet`,
 `TestAKnownKeyIsFollowedToItsCertificate`, `TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey`,
+`TestAnAccountThatWasClosedBeforeItWasKnown`,
 `TestAPersonHasItRevokedAtOnce`, `TestAKeyThatIsMadeAlreadyIsReplacedToo`, `TestEveryKeyIsReplaced`,
 `TestAStolenKeyWaitsForNoPause`, `TestADeletedCertificateIsStillRevoked`,
 `TestARevocationThatFailsIsTriedAgain`, `TestARevocationNeedsTheAccount`,
@@ -128,7 +129,8 @@ Only root can hold the lock that requests wait for.
 
 No other program of Rootwell holds what this one does as root, and this one holds nothing that opens the
 vault. It is started for one request, by systemd, with nothing writable but the folders of its places.
-It looks at a website with nobody trusted: it sees which certificate is shown, and says nothing there.
+It reaches the websites of its places and the networks their containers are in, and no other address. It looks
+at a website with nobody trusted: it sees which certificate is shown, and says nothing there.
 
 It does not protect a server whose Rootwell somebody took: that one can put any certificate it has a key
 for, for the names of a place, into that place.
@@ -149,7 +151,8 @@ Guarded by `TestRootwellHandsACertificateOver`, `TestWhatIsNoRequestChangesNothi
 `TestTheNewestCertificateGoesToTheServer`, `TestWhatCanBeTiedToAPlace`,
 `TestWhatNobodyTookGoesBackAtTheStart`, `TestWhatRootwellDidNotPutThereStays`,
 `TestWhatRootwellMayHavePutThere`, `TestEveryProgramThatReadsTheFilesIsTold`,
-`TestOneMoreProgramForThePlace`, `TestWhatDockerSaysOfAContainer`, `TestASignalReachesOneProcess`,
+`TestOneMoreProgramForThePlace`, `TestAContainerIsLookedAtThroughItsNetwork`,
+`TestOnlyAContainerIsSentASignal`, `TestWhatDockerSaysOfAContainer`, `TestASignalReachesOneProcess`,
 `TestAProgramThatStartsSlowly`, `TestSystemdIsPutRight`,
 `TestWhatFailsIsTriedAgainInItsTime`, `TestSomebodyWhoChangedItIsLeftAlone`,
 `TestNothingGoesOutAfterARestore`, `TestACertificateRootwellPutsInPlaceNeedsNobody`,

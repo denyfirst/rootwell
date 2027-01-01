@@ -3,6 +3,7 @@ package delivery
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/handover"
@@ -120,7 +121,11 @@ func (d Delivery) Text() string {
 	case Reason(handover.Busy):
 		return "Another certificate was being put in its place at the same time. Rootwell tries again soon."
 	case Reason(handover.Unseen):
-		return "It is in place, but the website does not show it. Look whether the settings of " + program + " name these files, and whether it reads them only when it starts."
+		text := "It is in place, but the website does not show it. Look whether the settings of " + program + " name these files, and whether it reads them only when it starts."
+		if strings.HasPrefix(program, "container ") {
+			text += " If the website does show it, the container is in another network by now: sudo /usr/local/sbin/rootwell-deliver repair"
+		}
+		return text
 	case Reason(handover.Partly):
 		return "The website shows it, but not every program there that reads these files took it. Which ones those are says: sudo /usr/local/sbin/rootwell-deliver list. Their own logs say why. Rootwell does not try again until you say so."
 	case Reason(handover.Stopped):

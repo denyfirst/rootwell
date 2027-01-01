@@ -164,7 +164,8 @@
   }
   // What a person mends on the way of steps.
   const mended = ["account", "terms", "elsewhere", "circle", "dns-key", "dns-key-wide", "dns-address"];
-  const atWork = (r) => Boolean(r && (r.works || r.step));
+  // Also while an order rests, such as until the DNS shows a proof.
+  const atWork = (r) => Boolean(r.works || r.step);
   // The new one that a person has to install while servers still use the one before it.
   const unplaced = (fingerprint) => state.waiting.find((w) => w.certificate === fingerprint && w.before);
 
@@ -494,7 +495,7 @@
     $("way-terms-done").textContent = state.account ? "You agreed to its terms on " + ui.formatDate(state.account.agreed) : "";
     $("way-dns-done").textContent = "Rootwell can write every proof it needs.";
     // Whoever uses the keyboard goes on where the page does.
-    if (way.step !== undefined && way.step !== now && !["key", "terms"].includes(way.kind)) $(steps[now]).querySelector("h4").focus();
+    if (way.step !== undefined && way.step !== now) $(steps[now]).querySelector("h4").focus();
     way.step = now;
     if (now === 1) void readTerms();
     if (now === 2) {
@@ -608,8 +609,8 @@
     const place = state.places.find((p) => p.id === need.place);
     // What has no lines cannot be made for these records.
     const offered = (kind) => kind === "desec" || kind === "other" || Boolean(need.lines[kind === "own" ? "bind" : kind]);
-    const guess = place ? place.kind : way.proofs ? "other" : need.host || "other";
-    const host = [way.host, guess].find((kind) => kind && offered(kind)) || "other";
+    const guess = place ? place.kind : way.proofs ? "other" : need.host;
+    const host = [way.host, guess].find(offered) || "other";
     const how = host !== "other" ? host : way.proofs ? "cname" : "proofs";
     const widen = Boolean(need.widen && place && place.kind === host);
     // A key takes the place of the one that is there only at the same service.
@@ -626,7 +627,7 @@
       radio.parentElement.hidden = !offered(radio.value);
     }
     for (const each of ["cname", "route53", "azure", "desec", "proofs", "own"]) $("how-" + each).hidden = each !== how;
-    for (const [kind, here] of [["new", !widen], ["widen", widen], ["first", !widen && !way.replaces], ["anew", !widen && Boolean(way.replaces)]]) {
+    for (const [kind, here] of [["new", !widen], ["widen", widen], ["first", !way.replaces], ["anew", !widen && Boolean(way.replaces)]]) {
       for (const node of $("need").querySelectorAll("[data-" + kind + "]")) node.hidden = !here;
     }
     for (const each of ["route53", "azure", "bind", "knot"]) $("lines-" + each).textContent = need.lines[each] || "";
@@ -680,9 +681,8 @@
     if (way !== mine) return void load();
     for (const input of $("need").querySelectorAll("input:not([type=radio])")) input.value = "";
     // At a server of one's own the new key stands where the old one did.
-    const done = "Rootwell has the new key." + (mine.replaces && kind !== "own" ? " Delete the old one where it was made." : "");
+    const done = "Rootwell has the new key." + (kind !== "own" ? " Delete the old one where it was made." : "");
     mine.paths = null;
-    mine.needs = [];
     mine.host = "";
     $("hosts").hidden = true;
     note();
