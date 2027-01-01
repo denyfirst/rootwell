@@ -40,8 +40,10 @@ import (
 const (
 	week = 7 * 24 * time.Hour
 	// perWeek is how many certificates are asked for with the same names in a week.
-	// Let's Encrypt gives five.
-	perWeek = 3
+	// Let's Encrypt gives five, and all of them may be needed once a key is known to
+	// somebody else.
+	perWeek     = 3
+	perWeekMost = 5
 	// longest is the longest wait that is kept: a week's limit, and an hour. A later
 	// time was written by a clock that was wrong.
 	longest = week + time.Hour
@@ -75,6 +77,7 @@ type authority interface {
 	Check(ctx context.Context, order letsencrypt.Order) error
 	Finish(ctx context.Context, order letsencrypt.Order, request []byte) ([][]byte, error)
 	RenewalInfo(ctx context.Context, der []byte) (renewalpolicy.Information, error)
+	Revoke(ctx context.Context, der []byte) error
 }
 
 // resolver is the DNS as it is asked.
@@ -209,6 +212,7 @@ type sight struct {
 	proofs       []proof
 	certificates map[string]saved
 	waits        map[string]wait
+	revocations  []Revocation
 }
 
 func (e *Engine) look() (sight, error) {
@@ -224,6 +228,9 @@ func (e *Engine) look() (sight, error) {
 			return err
 		}
 		if s.renewals, err = renewals(t); err != nil {
+			return err
+		}
+		if s.revocations, err = e.revocations(t); err != nil {
 			return err
 		}
 		s.proofs, err = e.proofs(t)
@@ -295,6 +302,10 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 			return 0, e.follow(r.ID)
 		}
 	}
+	// A key somebody else may have comes before everything, and takes one question.
+	if r, ok := e.toRevoke(s, now); ok {
+		return 0, e.revoke(ctx, r)
+	}
 	// An order that waits for its certificate holds up nothing but the same names:
 	// Let's Encrypt would give the same order for them, to another key.
 	free := func(r Renewal) bool {
@@ -316,7 +327,7 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 	// Then what a person waits for: a proof of the names, or a first certificate.
 	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && (r.Prove || r.Certificate == "") },
 		func(r Renewal) time.Time { return r.Added }); ok {
-		return 0, e.begin(r, !s.due(r, now), s.certificates[r.Certificate])
+		return 0, e.begin(r, !s.due(r, now), s)
 	}
 	if r, ok := next(s.renewals, func(r Renewal) bool {
 		return r.Order == nil && r.Certificate != "" && (!later(r.Ask, now) || r.Ask.Sub(now) > askAgainMost)
@@ -324,7 +335,7 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 		return 0, e.ask(ctx, r, s.certificates[r.Certificate])
 	}
 	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && s.due(r, now) }, end); ok {
-		return 0, e.begin(r, false, s.certificates[r.Certificate])
+		return 0, e.begin(r, false, s)
 	}
 	return idle, e.sweep(now)
 }
@@ -522,7 +533,8 @@ func (r *Renewal) pick(life renewalpolicy.Window, said *renewalpolicy.Informatio
 }
 
 // sweep deletes, once an hour, what nobody needs any more: certificates Rootwell
-// got itself that ended long ago, and the count of those asked for.
+// got itself that ended long ago, the count of those asked for, and what was to be
+// revoked and has ended.
 func (e *Engine) sweep(now time.Time) error {
 	if gone := now.Sub(e.swept); gone >= 0 && gone < sweepEvery {
 		return nil
@@ -538,7 +550,13 @@ func (e *Engine) sweep(now time.Time) error {
 		return ErrUnavailable
 	}
 	var old []string
+	var ended []Revocation
 	err = e.read(func(t *vault.Tx) error {
+		all, err := e.revocations(t)
+		if err != nil {
+			return err
+		}
+		ended = slices.DeleteFunc(all, func(r Revocation) bool { return now.Before(r.Ends) })
 		ids, err := t.IDs(kindMade)
 		if err != nil {
 			return ErrUnavailable
@@ -554,8 +572,13 @@ func (e *Engine) sweep(now time.Time) error {
 		}
 		return nil
 	})
-	if err == nil && len(old) > 0 {
+	if err == nil && len(old)+len(ended) > 0 {
 		err = e.write(func(t *vault.Tx) error {
+			for _, r := range ended {
+				if err := remove(t, kindRevoke, e.revocationID(r.Certificate)); err != nil {
+					return err
+				}
+			}
 			for _, id := range old {
 				if err := remove(t, kindMade, id); err != nil {
 					return err

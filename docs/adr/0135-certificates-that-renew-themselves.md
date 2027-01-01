@@ -167,8 +167,8 @@ With 45 days there would be twelve more keys a year for each name. One that a pe
 Against the token alone one more line helps, which the page offers: a `CAA` record that names
 Rootwell's account. With it Let's Encrypt gives nothing to any other account, and where it is
 the only such record, no other authority gives anything. After a stolen server or backup the guide
-says, in this order: delete the token at deSEC, give Rootwell a new account key, renew every
-certificate.
+says, in this order: delete the token at deSEC, give Rootwell a new account key, and have every
+certificate replaced and the old ones revoked (see "What the way back settled").
 
 **Every name in a public certificate is public,** in logs that anybody can read. The page says
 so before the first one, since names of inner servers tell something. A wildcard tells less.
@@ -178,10 +178,11 @@ so before the first one, since names of inner servers tell something. A wildcard
 - Put a certificate on another server than its own.
 - Other authorities, names that are not in the public DNS, IP addresses, client certificates.
 - More than 25 names in one certificate, or go through a proxy.
-- Revoke a certificate.
+- Revoke a certificate on its own. A person says that somebody else may have its key.
 - Tell Let's Encrypt which certificate is replaced (`replaces`, RFC 9773): Go's library cannot
   send it. A renewal with the same names is free of the limits that matter without it. Five
-  certificates a week for the same names remain, and Rootwell stops at three.
+  certificates a week for the same names remain, and Rootwell stops at three. Only to replace a key
+  somebody else may have it asks for all five.
 
 ## Alternatives rejected
 
@@ -427,6 +428,64 @@ certificate was there after 20 seconds and then on the website. The next one too
 itself. That walk found two things, both mended: the page asked to install what was on its way, and what
 was already in place.
 
+## What the way back settled
+
+The seventh part is what a person does after a server or a backup was stolen. The plan above said
+that Rootwell revokes nothing. That was wrong, and is changed. Let's Encrypt says on its page about
+revoking that its agreement asks for it: whoever knows that somebody else has the key of a certificate has to
+have it revoked. A guide that sends people to another program for that would be half a guide.
+
+**One thing to press, and not four.** A person says that somebody may have the key, for one
+certificate or for all of them. The rest is Rootwell's:
+
+1. A new certificate comes at once, with a new key. An order that runs already made its key, so
+   somebody may have that one too. It goes on, for it may be the only one that works, and what comes of
+   it is replaced again.
+2. The old one goes on a list, as a whole certificate. It is revoked from there even when somebody
+   deletes it meanwhile. What the old one replaced is on that list too, until it ends.
+3. It is revoked once nothing is seen to use it: no watched website, no place on this server, not
+   Rootwell's own pages, and no server whose new certificate nobody has called installed yet. What
+   cannot be read counts as in use.
+
+**Revoking first would shut the visitors out.** A browser that looks refuses the website from then on, and
+only the person knows whether that is worse than what somebody does with the key. So there is a button,
+"Revoke now", and it says so before it does it.
+
+**How it is asked for.** With the key of the account, and the reason that the key is known. The
+account that got a certificate may always do so, also once the key is gone from the vault. A new
+account key does not change that: it is the same account. Let's Encrypt says "it is revoked already" to
+a second request, which is what was wanted, so a lost answer does no harm. Whoever has the old key of the
+account may be faster and change it, which shuts Rootwell out. Then a person agrees to the terms again. That
+makes another account, and by Let's Encrypt's page it may revoke the same certificates once it has proven their
+names. What fails is tried again after an hour, then ever more seldom, and holds up no renewal.
+
+**Only what Rootwell got itself.** For a certificate a person brought, the page and the guide say that
+whoever issued it has to revoke it.
+
+**After a restore it waits like everything else.** The server the backup is from may still run and use
+what would be revoked.
+
+**What it does not reach.** Browsers learn of a revoked certificate from lists, hours later, and some
+do not look at all. So a new key, and a `CAA` record with the account's address, are worth more than
+revoking. And what was deleted before is on no list; it ends by itself.
+
+Tried with Let's Encrypt's own test authority: the account that got a certificate has it revoked, with
+the right reason, and another account does not. And it was switched off at every point between a person's
+word and the last of it.
+
+On 1 January 2027 the whole of it was walked once more, with the real service, the same test authority, a
+stand-in for deSEC and a real nginx:
+
+- **A renewal in which Rootwell was killed 34 times,** once before and once after each kind of request,
+  with nobody signed in. After 22 seconds the website showed the new certificate. One was made, and no proof
+  was left in the DNS. The order was placed twice, for its first answer was lost.
+- **A backup of that moment, restored.** Nothing went out, though a renewal was due.
+- **Then the three steps for a stolen copy, from the page alone.** Ten seconds after "Go on with renewals" the
+  website showed a certificate with a new key, and a few seconds later both certificates before it were revoked.
+
+That walk found one thing, which is mended: the page did not follow a revocation that was about to
+happen, and showed the old state until somebody loaded it again.
+
 ## Tried, and still to be tried
 
 - Go's own resolver reads the `TXT` record at a name server of our choice. It does not tell a
@@ -443,7 +502,8 @@ Read on 30 December 2026: Let's Encrypt on
 [chains](https://letsencrypt.org/certificates/),
 [CAA](https://letsencrypt.org/docs/caa/) and
 [the state of `dns-persist-01`](https://community.letsencrypt.org/t/is-there-a-current-timeline-for-dns-persist-01-in-production/254629);
-[RFC 9773](https://www.rfc-editor.org/rfc/rfc9773.html); deSEC on
+[RFC 9773](https://www.rfc-editor.org/rfc/rfc9773.html); on 1 January 2027 on
+[revoking](https://letsencrypt.org/docs/revoking/); deSEC on
 [tokens](https://desec.readthedocs.io/en/latest/auth/tokens.html) and
 [limits](https://desec.readthedocs.io/en/latest/rate-limits.html); Cloudflare on
 [token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).

@@ -207,7 +207,7 @@ func (a *authority) serve(w http.ResponseWriter, r *http.Request) {
 	case "/directory":
 		a.answer(w, 200, map[string]any{
 			"newNonce": a.at("", "/nonce"), "newAccount": a.at("newAccount", "/account"), "newOrder": a.at("newOrder", "/new-order"),
-			"keyChange": a.at("", "/key-change"), "renewalInfo": a.at("renewalInfo", "/renewal"),
+			"keyChange": a.at("", "/key-change"), "revokeCert": a.at("revokeCert", "/revoke"), "renewalInfo": a.at("renewalInfo", "/renewal"),
 			"meta": map[string]any{"termsOfService": a.terms},
 		})
 	case "/nonce":
@@ -264,7 +264,7 @@ func (a *authority) serve(w http.ResponseWriter, r *http.Request) {
 	case "/certificate":
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
 		_, _ = w.Write(a.chain)
-	case "/key-change":
+	case "/key-change", "/revoke":
 		w.WriteHeader(200)
 	default:
 		a.t.Errorf("%s was asked for", path)

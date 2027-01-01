@@ -106,7 +106,7 @@ var texts = map[Reason]string{
 	NotTaken:    "Let's Encrypt refused the request, or sent something else than was asked for. A newer Rootwell may mend that.",
 	CADown:      "Let's Encrypt did not answer, or could not do it.",
 	CALimit:     "Let's Encrypt gives no more certificates for now.",
-	OwnLimit:    "Rootwell got three certificates with the same names within a week, and waits before the next.",
+	OwnLimit:    "Rootwell got as many certificates with the same names as it asks for within a week, and waits before the next.",
 	DNSDown:     "The DNS service did not answer, or asked to wait.",
 	Unanswered:  "The DNS did not answer about %s.",
 	NotShown:    "The DNS servers did not show the proof for %s within an hour.",

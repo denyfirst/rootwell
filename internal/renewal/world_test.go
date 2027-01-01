@@ -75,6 +75,7 @@ type world struct {
 	order              []string
 	reuse              bool // a waiting order for the same names is given again
 	issued             int
+	revoked            []string // by fingerprint, as often as it was asked
 	life               time.Duration
 	window             func(c *x509.Certificate) (renewalpolicy.Window, bool)
 	refuse             func(what string) error // before anything happens
@@ -571,6 +572,20 @@ func (c *ca) RenewalInfo(_ context.Context, der []byte) (info renewalpolicy.Info
 		return nil
 	})
 	return info, err
+}
+
+func (c *ca) Revoke(_ context.Context, der []byte) error {
+	return c.w.out("revoke", func() error {
+		if _, err := c.account(); err != nil {
+			return err
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil || !c.w.now.Before(leaf.NotAfter) {
+			return fails(letsencrypt.ErrAnswer)
+		}
+		c.w.revoked = append(c.w.revoked, fingerprintOf(der))
+		return nil
+	})
 }
 
 // names is the DNS as Rootwell sees it.

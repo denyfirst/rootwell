@@ -297,6 +297,10 @@ type State struct {
 	// Waiting are the certificates that have to be installed, as far as Rootwell sees at
 	// this moment: the engine takes one off its list only with its next look.
 	Waiting []Waiting
+	// Revocations are the certificates whose key somebody else may have.
+	Revocations []Revocation
+	// Own are the certificates Rootwell got itself, which it can have revoked.
+	Own map[string]bool
 }
 
 // State reads what there is to show.
@@ -319,11 +323,20 @@ func (e *Engine) State() (State, error) {
 		if all.waits, err = e.waitList(t); err != nil {
 			return err
 		}
+		if s.Revocations, err = e.revocations(t); err != nil {
+			return err
+		}
 		all.certificates, err = e.list(t)
 		return err
 	})
 	if err != nil {
 		return State{}, err
+	}
+	s.Own = map[string]bool{}
+	for f, c := range all.certificates {
+		if c.Automatic {
+			s.Own[f] = true
+		}
 	}
 	for _, w := range e.settled(all, e.now()) {
 		delete(all.waits, w.Certificate)

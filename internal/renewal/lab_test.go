@@ -67,6 +67,10 @@ func (r real) RenewalInfo(ctx context.Context, der []byte) (i renewalpolicy.Info
 	return i, err
 }
 
+func (r real) Revoke(ctx context.Context, der []byte) error {
+	return r.w.out("revoke", func() error { return r.c.Revoke(ctx, der) })
+}
+
 // asked is the lab's one name server, which answers for every zone.
 type asked struct {
 	*dnslook.Asker
@@ -188,6 +192,35 @@ func TestLabRenewalFromEndToEnd(t *testing.T) {
 		if err := e.NewAccountKey(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	w.clean()
+
+	// Somebody may have the key: another comes, and the one before it is revoked once it is
+	// installed. The one that was there first was never Rootwell's to revoke.
+	stolen, _ := w.saved(w.only(e).Certificate)
+	if err := e.Stolen(""); err != nil {
+		t.Fatal(err)
+	}
+	w.lab(e, w.renewed(e, stolen.Fingerprint))
+	w.lab(e, func() bool { return !w.only(e).At.IsZero() })
+	if l.Revoked(stolen.DER) != -1 {
+		t.Error("revoked before the new one was installed")
+	}
+	if err := e.Installed(w.only(e).Certificate); err != nil {
+		t.Fatal(err)
+	}
+	all := func() (done int) {
+		for _, r := range w.state(e).Revocations {
+			if !r.Done.IsZero() {
+				done++
+			}
+		}
+		return done
+	}
+	w.lab(e, func() bool { return all() == 2 })
+	is, _ := w.saved(w.only(e).Certificate)
+	if l.Revoked(stolen.DER) != 1 || l.Revoked(is.DER) != -1 || len(w.state(e).Revocations) != 2 {
+		t.Errorf("revoked: the old one for %d, the new one for %d", l.Revoked(stolen.DER), l.Revoked(is.DER))
 	}
 	w.clean()
 }

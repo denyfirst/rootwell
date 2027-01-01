@@ -163,6 +163,20 @@ func TestLabCertificateFromEndToEnd(t *testing.T) {
 	if err != nil || info.Window.Start.Before(leaf.NotBefore) || info.Window.End.After(leaf.NotAfter) {
 		t.Errorf("when to renew: %+v, %v", info, err)
 	}
+
+	// Only the account that got it has it revoked, and once is enough.
+	other := labClient(t, l, labKey(t))
+	if err := other.Register(ctx, terms); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Revoke(ctx, chain[0]); !errors.Is(err, letsencrypt.ErrAnswer) || l.Revoked(chain[0]) != -1 {
+		t.Errorf("another account revoked it: %v", err)
+	}
+	for range 2 {
+		if err := c.Revoke(ctx, chain[0]); err != nil || l.Revoked(chain[0]) != 1 {
+			t.Errorf("revoked: %v, for reason %d", err, l.Revoked(chain[0]))
+		}
+	}
 }
 
 func oneServer(l *acmelab.Lab) [][]netip.AddrPort { return [][]netip.AddrPort{{l.DNS}} }

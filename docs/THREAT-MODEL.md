@@ -93,6 +93,7 @@ future boundaries.
 | Parsing follows AIA, CRL, OCSP, or other embedded URLs | Workbench parsing performs no network access |
 | A successful issuance is reported as successful deployment | lifecycle states keep issuance, placement, reload, health, and external verification separate |
 | A stolen session gets a certificate for somebody, or leads the proofs elsewhere | every change of renewals, DNS keys and places needs a code from the last ten minutes; what is shown holds no key (C134) |
+| Somebody has a copy of the server or a backup, with the key that opens it | a guide and one place on Renewals: new DNS keys, a new account key, every certificate replaced with a new key and the old ones revoked once nothing uses them (C135) |
 | Somebody who took Rootwell writes elsewhere on its server | which files may be replaced, for which names, and which program is told stands with root alone; a program outside Rootwell's container checks each certificate itself (C133) |
 | A pull request weakens a guard while keeping tests green | behavior tests, two-direction sabotage, signed commits, required review gates, and invariant citations |
 

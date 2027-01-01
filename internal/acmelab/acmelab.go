@@ -222,6 +222,32 @@ func (l *Lab) Roots() (*x509.CertPool, error) {
 	return pool, nil
 }
 
+// Revoked says for which reason Pebble revoked the certificate in der, or -1 when it
+// did not.
+func (l *Lab) Revoked(der []byte) int {
+	l.t.Helper()
+	c, err := certinspect.ParseDER(der)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	res, err := l.client.Get(l.pebble + "/cert-status-by-serial/" + c.SerialNumber.Text(16))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	said := struct {
+		Status string
+		Reason int
+	}{}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&said); err != nil || said.Status != "Revoked" && said.Status != "Valid" {
+		l.t.Fatalf("the state of a certificate: %+v, %v", said, err)
+	}
+	if said.Status == "Valid" {
+		return -1
+	}
+	return said.Reason
+}
+
 // Point makes from a CNAME to to.
 func (l *Lab) Point(from, to string) {
 	l.t.Helper()
