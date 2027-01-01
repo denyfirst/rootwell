@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ import (
 var fingerprint = strings.Repeat("AB:", 31) + "AB"
 
 func good() Request {
-	return Request{Version: Version, Do: Put, Place: "shop.example.com", Chain: [][]byte{{1}, {2}}, Key: []byte{3}}
+	return Request{Version: Version, Do: Put, Place: "shop.example.com", Chain: [][]byte{{1}, {2}}, Key: []byte{3}, Was: []string{fingerprint}}
 }
 
 func shop() Place {
@@ -52,8 +53,11 @@ func TestWhatIsSaidIsUnderstood(t *testing.T) {
 				q.Chain[i] = []byte{1}
 			}
 		},
-		"no key":   func(q *Request) { q.Key = nil },
-		"too much": func(q *Request) { q.Key = make([]byte, MaxRequest) },
+		"no key":                     func(q *Request) { q.Key = nil },
+		"one before that is none":    func(q *Request) { q.Was = []string{"AB"} },
+		"too many before":            func(q *Request) { q.Was = slices.Repeat(q.Was, MaxWas+1) },
+		"a list after a certificate": func(q *Request) { *q = Request{Version: Version, Do: List, Was: q.Was} },
+		"too much":                   func(q *Request) { q.Key = make([]byte, MaxRequest) },
 	} {
 		q := good()
 		change(&q)
@@ -149,7 +153,6 @@ func TestWhatComesBackIsHeldToItsForm(t *testing.T) {
 		"a certificate without an end": {place(func(p *Place) { p.Ends = time.Time{} }), List, false},
 		"an end without a certificate": {place(func(p *Place) { p.Certificate = "" }), List, false},
 		"no fingerprint":               {place(func(p *Place) { p.Certificate = "AB" }), List, false},
-		"nothing":                      {"", List, false},
 		"no JSON":                      {"HTTP/1.1 400 Bad Request", List, false},
 		"something more":               {`{"version":1,"result":"shown","key":"AAAA"}`, Put, false},
 		"too much":                     {`{"version":1,"result":"shown"}` + strings.Repeat(" ", MaxAnswer), Put, false},
@@ -177,8 +180,14 @@ func TestNobodyAnswers(t *testing.T) {
 	if _, err := Call(t.Context(), file, good()); !errors.Is(err, ErrNobody) {
 		t.Errorf("a file: %v", err)
 	}
+	at := answering(t, func(net.Conn) {})
+	for _, q := range []Request{good(), {Do: List}} {
+		if a, err := Call(t.Context(), at, q); !errors.Is(err, ErrNoAnswer) || !reflect.DeepEqual(a, Answer{}) {
+			t.Errorf("one that says nothing: %v, %v", a, err)
+		}
+	}
 	stop := make(chan struct{})
-	at := answering(t, func(net.Conn) { <-stop })
+	at = answering(t, func(net.Conn) { <-stop })
 	defer close(stop)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()

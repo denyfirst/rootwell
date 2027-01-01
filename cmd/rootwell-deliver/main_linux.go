@@ -23,6 +23,7 @@ const usage = `Rootwell puts certificates in their place on this server.
   sudo rootwell-deliver add           choose a certificate that Rootwell keeps up to date
   sudo rootwell-deliver list          show what it keeps up to date
   sudo rootwell-deliver remove NAME   stop that for one of them; its files stay
+  sudo rootwell-deliver repair        have systemd listen for Rootwell again
 
   rootwell-deliver --version
   rootwell-deliver --licences
@@ -51,7 +52,9 @@ func run(ctx context.Context, s *onserver.Server, user int, args []string, in *o
 	case len(args) == 1 && args[0] == "add":
 		do = func() error { return s.Add(ctx, in, out) }
 	case len(args) == 1 && args[0] == "list":
-		do = func() error { return s.List(out) }
+		do = func() error { return s.List(ctx, out) }
+	case len(args) == 1 && args[0] == "repair":
+		do = func() error { return s.Repair(ctx, out) }
 	case len(args) == 2 && args[0] == "remove":
 		do = func() error { return s.Remove(ctx, args[1], out) }
 	case len(args) == 1 && args[0] == "serve":

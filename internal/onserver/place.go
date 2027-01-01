@@ -32,6 +32,9 @@ type place struct {
 	// Unit is the service that reads them, and Container one that Docker runs instead.
 	Unit      string `json:"unit,omitempty"`
 	Container string `json:"container,omitempty"`
+	// Also are other programs that read the same files: a service, or docker: and the name
+	// of a container.
+	Also []string `json:"also,omitempty"`
 	// Look is where the program shows the certificate on this server, and As the name it
 	// is asked for there.
 	Look string `json:"look,omitempty"`
@@ -63,6 +66,13 @@ func (p place) valid() bool {
 		return false
 	}
 	if p.Unit != "" && (p.Container != "" || !validUnit(p.Unit)) || p.Container != "" && !validContainer(p.Container) {
+		return false
+	}
+	all := p.programs()
+	if len(p.Also) > 0 && !p.reads() || len(all) > maxPrograms || len(slices.Compact(slices.Sorted(slices.Values(all)))) != len(all) ||
+		slices.ContainsFunc(p.others(), func(o place) bool {
+			return o.Container == "" && !validUnit(o.Unit) || o.Container != "" && !validContainer(o.Container)
+		}) {
 		return false
 	}
 	if p.Look == "" {
@@ -119,12 +129,66 @@ func (p place) files() []string {
 	return []string{p.Certificate, p.Key}
 }
 
+// maxPrograms is how many may read the files of a place.
+const maxPrograms = 6
+
+// reads reports whether a program is to be told.
+func (p place) reads() bool { return p.Unit != "" || p.Container != "" }
+
+// others are the programs in Also, each as the one of a place.
+func (p place) others() []place {
+	out := make([]place, len(p.Also))
+	for i, name := range p.Also {
+		if container, ok := strings.CutPrefix(name, inDocker); ok {
+			out[i].Container = container
+		} else {
+			out[i].Unit = name
+		}
+	}
+	return out
+}
+
+const inDocker = "docker:"
+
+// called is what Also has for the program of p.
+func (p place) called() string {
+	if p.Container != "" {
+		return inDocker + p.Container
+	}
+	return p.Unit
+}
+
+// programs are all that read the files, as Also has them.
+func (p place) programs() []string {
+	if !p.reads() {
+		return nil
+	}
+	return append([]string{p.called()}, p.Also...)
+}
+
 // program is what a person calls the one that reads the files.
 func (p place) program() string {
 	if p.Container != "" {
 		return "container " + p.Container
 	}
 	return strings.TrimSuffix(p.Unit, ".service")
+}
+
+// every names all of names, of which there is one at least.
+func every(names []string) string {
+	if n := len(names); n > 1 {
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return names[0]
+}
+
+// readers are what a person calls all of them.
+func (p place) readers() string {
+	all := []string{p.program()}
+	for _, o := range p.others() {
+		all = append(all, o.program())
+	}
+	return every(all)
 }
 
 // folders are those a place is written in.

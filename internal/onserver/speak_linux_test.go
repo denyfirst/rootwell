@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -258,7 +259,7 @@ func TestProgramsAreStartedWithNothingOfOurs(t *testing.T) {
 	if err != nil || strings.Contains(said, "DOCKER_HOST") || !strings.Contains(said, "LC_ALL=C\n") {
 		t.Errorf("it is told %q, %v", said, err)
 	}
-	if said, err = run(t.Context(), "/bin/sh", "-c", "echo said; exit 3"); err == nil || said != "said\n" {
+	if said, err = run(t.Context(), "/bin/sh", "-c", "echo said; echo why >&2; exit 3"); err == nil || said != "said\n" || !strings.Contains(err.Error(), "/bin/sh") || !strings.Contains(err.Error(), "exit status 3: \"why\\n\"") {
 		t.Errorf("%q, %v", said, err)
 	}
 	if said, err = run(t.Context(), "/bin/sh", "-c", "head -c 9000000 /dev/zero"); err != nil || len(said) != maxOutput {
@@ -314,5 +315,61 @@ func TestAProgramThatHangs(t *testing.T) {
 	}
 	if same(t, s, holds(p, old)); len(w.told) != 1 || w.shows != old.fingerprint() {
 		t.Errorf("told %q, and it shows %q", w.told, w.shows)
+	}
+}
+
+// A signal goes to the process that was asked for, or to none.
+func TestASignalReachesOneProcess(t *testing.T) {
+	c := exec.CommandContext(t.Context(), "/bin/sh", "-c", "trap 'exit 7' HUP; echo ready; while :; do sleep 0.01; done")
+	out, err := c.StdoutPipe()
+	must(t, err, c.Start())
+	if _, err := io.ReadFull(out, make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	if err := hangUp(c.Process.Pid, func() bool { return false }); err == nil {
+		t.Error("another one has its number, and it was sent a signal")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := c.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("it ended: %v", err)
+	}
+	must(t, hangUp(c.Process.Pid, func() bool { return true }))
+	var ended *exec.ExitError
+	if err := c.Wait(); !errors.As(err, &ended) || ended.ExitCode() != 7 {
+		t.Errorf("it was not told: %v", err)
+	}
+	if err := hangUp(c.Process.Pid, func() bool { return true }); err == nil {
+		t.Error("one that ended was told")
+	}
+}
+
+// A program that needs more than a minute to start is looked at all the same.
+func TestAProgramThatStartsSlowly(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	p := kinds()["two files"]
+	for name, c := range map[string]struct {
+		comes bool
+		want  handover.Result
+		holds issued
+	}{"it comes": {true, handover.Shown, next}, "it does not": {false, handover.Silent, old}} {
+		s, w := newServer(t, p, old)
+		w.restarts, s.waits.tell = true, 20*time.Millisecond
+		s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+			if is, err := s.current(p); args[0] == "restart" && err == nil && is.Fingerprint == next.fingerprint() {
+				<-ctx.Done()
+				if w.shows = ""; c.comes {
+					w.shows, w.with = next.fingerprint(), next.below()
+				}
+				return "", ctx.Err()
+			}
+			return w.run(ctx, program, args...)
+		}
+		if got := s.put(t.Context(), request(next)); got != c.want {
+			t.Errorf("%s: %s", name, got)
+		}
+		if is, err := s.current(p); err != nil || is.Fingerprint != c.holds.fingerprint() || w.shows != c.holds.fingerprint() {
+			t.Errorf("%s: it shows %q, %v", name, w.shows, err)
+		}
 	}
 }

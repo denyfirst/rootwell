@@ -20,8 +20,10 @@ const (
 	Ended Reason = "ended"
 	// Nobody is a server on which nothing takes certificates.
 	Nobody Reason = "nobody"
+	// NoAnswer is a rootwell-deliver that began, and ended without a word.
+	NoAnswer Reason = "no-answer"
 	// Changed is a place where somebody put another certificate.
-	Changed Reason = "changed"
+	Changed = Reason(handover.Changed)
 )
 
 // own reports whether r is known from what Rootwell has itself.
@@ -31,7 +33,7 @@ func (r Reason) own() bool { return r == NoKey || r == Early || r == Ended }
 // certificate comes: another try would take the website away once more, or undo what
 // somebody did.
 func (r Reason) Halts() bool {
-	return slices.Contains([]Reason{Reason(handover.Silent), Reason(handover.Down), Reason(handover.Alone), Changed}, r)
+	return slices.Contains([]Reason{Reason(handover.Silent), Reason(handover.Down), Reason(handover.Alone), Reason(handover.Partly), Changed}, r)
 }
 
 // Tell reports whether a person has to hear of r. The others pass when their time
@@ -66,9 +68,18 @@ func Say(err error) string {
 		return "The server is not set up for this yet. Run there: sudo rootwell-deliver add"
 	case errors.Is(err, handover.ErrMalformed):
 		return "Rootwell and rootwell-deliver on the server are not of the same version. Finish the upgrade there."
+	case errors.Is(err, handover.ErrNoAnswer):
+		return withoutAnswer
 	}
 	return "rootwell-deliver on the server did not answer. Look there with: sudo rootwell-deliver list"
 }
+
+const (
+	// journal shows what rootwell-deliver had to say, on the server.
+	journal = "sudo journalctl -u 'rootwell-deliver@*'"
+
+	withoutAnswer = "rootwell-deliver began on the server, and ended without an answer. This says more there: " + journal
+)
 
 // Text says in plain words what is wrong with d and what to do, or "" when nothing is.
 func (d Delivery) Text() string {
@@ -88,6 +99,8 @@ func (d Delivery) Text() string {
 		return "The certificate has ended. A newer one goes there once Rootwell has it."
 	case Nobody:
 		return "rootwell-deliver does not answer on the server. Look there with: sudo rootwell-deliver list"
+	case NoAnswer:
+		return withoutAnswer
 	case Changed:
 		return "Somebody has put another certificate there since. Rootwell leaves it alone until you have it put there again."
 	case Reason(handover.NoPlace):
@@ -103,11 +116,13 @@ func (d Delivery) Text() string {
 	case Reason(handover.NoFiles):
 		return "Its files on the server are missing, or not safe to replace. This says more there: sudo rootwell-deliver list"
 	case Reason(handover.NotWritten):
-		return "The disk of the server did not take the files. Look whether it is full."
+		return "The files could not be written on the server. Look whether its disk is full. This says more there: " + journal
 	case Reason(handover.Busy):
 		return "Another certificate was being put in its place at the same time. Rootwell tries again soon."
 	case Reason(handover.Unseen):
-		return "It is in place, but the website shows another one. Look whether the settings of " + program + " name these files."
+		return "It is in place, but the website does not show it. Look whether the settings of " + program + " name these files, and whether it reads them only when it starts."
+	case Reason(handover.Partly):
+		return "The website shows it, but not every program there that reads these files took it. Which ones those are says: sudo rootwell-deliver list. Their own logs say why. Rootwell does not try again until you say so."
 	case Reason(handover.Stopped):
 		return "It is in place, but " + program + " does not run."
 	case Reason(handover.Refused):

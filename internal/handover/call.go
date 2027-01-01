@@ -1,6 +1,7 @@
 package handover
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
@@ -16,6 +17,9 @@ const (
 
 // ErrNobody says that no program answers: it was never set up, or it does not run.
 var ErrNobody = errors.New("nothing on the server takes certificates")
+
+// ErrNoAnswer says that a program took the request, and ended without a word.
+var ErrNoAnswer = errors.New("the program on the server ended without an answer")
 
 // Call asks the program behind the socket at path, and returns what it says.
 func Call(ctx context.Context, path string, q Request) (Answer, error) {
@@ -40,12 +44,14 @@ func Call(ctx context.Context, path string, q Request) (Answer, error) {
 		err = conn.(*net.UnixConn).CloseWrite()
 	}
 	// One that hangs up on a request may have said why.
-	if readErr := read(conn, MaxAnswer, &a); readErr != nil {
+	in := bufio.NewReader(conn)
+	_, none := in.Peek(1)
+	if readErr := read(in, MaxAnswer, &a); readErr != nil {
 		if ctx.Err() != nil {
 			return Answer{}, ctx.Err()
 		}
-		if err != nil {
-			return Answer{}, ErrNobody
+		if none != nil || err != nil {
+			return Answer{}, ErrNoAnswer
 		}
 		return Answer{}, ErrMalformed
 	}

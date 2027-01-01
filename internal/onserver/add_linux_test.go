@@ -24,6 +24,7 @@ type machine struct {
 	shows   map[string]string // the certificate at address/name, and those it is sent with
 	ran     []string          // what was changed with systemctl
 	refuses string            // a systemctl command that fails
+	silent  bool              // systemd does not listen for Rootwell
 }
 
 func (m *machine) run(_ context.Context, program string, args ...string) (string, error) {
@@ -35,8 +36,14 @@ func (m *machine) run(_ context.Context, program string, args ...string) (string
 		reloads := map[bool]string{true: "no", false: "yes"}[unit == "mail.service"]
 		return "LoadState=loaded\nActiveState=active\nCanReload=" + reloads + "\n", nil
 	}
-	if name, ok := strings.CutPrefix(line, "/usr/bin/docker inspect --type=container --format={{.State.Running}} -- "); ok && name == "web" {
-		return "true\n", nil
+	if name, ok := strings.CutPrefix(line, "/usr/bin/docker inspect --type=container --format={{.State.Running}} {{.State.Restarting}} {{.State.Pid}} -- "); ok && name == "web" {
+		return "true false 4321\n", nil
+	}
+	if line == "/usr/bin/systemctl is-active -- rootwell-deliver.socket" {
+		if m.silent {
+			return "inactive\n", errors.New("exit status 3")
+		}
+		return "active\n", nil
 	}
 	if do, ok := strings.CutPrefix(line, "/usr/bin/systemctl "); ok {
 		m.ran = append(m.ran, do)
@@ -63,7 +70,7 @@ const nginxSays = "/usr/sbin/nginx -T"
 // newMachine is a server with the program in its place, and Rootwell's folder.
 func newMachine(t *testing.T) (*Server, *machine) {
 	m := &machine{t: t, says: map[string]string{}, shows: map[string]string{}}
-	s := &Server{base: t.TempDir(), owner: uint32(os.Getuid()), now: func() time.Time { return noon }, cut: func() {},
+	s := &Server{base: t.TempDir(), owner: uint32(os.Getuid()), now: func() time.Time { return noon }, cut: func() {}, deaf: func() {}, log: &strings.Builder{},
 		run: m.run, look: m.look, waits: waits{tell: time.Second, show: 20 * time.Millisecond, between: time.Millisecond, lock: 20 * time.Millisecond, read: time.Second}}
 	write(t, s, Program, "the program", 0o755)
 	must(t, os.MkdirAll(s.at(Folder), 0o750), os.MkdirAll(s.at(units), 0o755))
@@ -120,14 +127,14 @@ func TestACertificateInUseIsChosenByItsNumber(t *testing.T) {
 	if !errors.Is(err, ErrStopped) {
 		t.Fatal(err)
 	}
-	says(t, said, "  1  shop.example.com, www.shop.example.com, until 14 February 2027\n     nginx, /etc/ssl/shop.crt and /etc/ssl/shop.key\n",
+	says(t, said, "  1  shop.example.com, www.shop.example.com, until 14 February 2027\n     nginx and apache2, /etc/ssl/shop.crt and /etc/ssl/shop.key\n",
 		"  2  *.example.org, until 14 February 2027\n     haproxy, /etc/haproxy/certs/mail.pem\n", "  3  Files of another program\n",
 		"Left out: /etc/letsencrypt/live/old/fullchain.pem and /etc/letsencrypt/live/old/privkey.pem, which nginx uses: ", "who made them keeps them up to date.\n",
 		"Left out: /etc/ssl/gone.crt, which apache2 uses: it is not there.\n",
 		"Left out: /etc/ssl/two.crt and /etc/ssl/two.key, which apache2 uses: its settings name one more file for the same website (SSLCertificateChainFile), and would go on with the old content of that one. To have it all in one:\n"+
 			"     1. sudo sh -c '(echo; cat /etc/ssl/below.crt) >> /etc/ssl/two.crt'\n     2. Take the line SSLCertificateChainFile out of the settings.\n     3. sudo systemctl reload apache2.service\n     4. Start this again.\n",
 		"Left out: /etc/ssl/three.crt and /etc/ssl/three.key, which apache2 uses: its settings name one more file for the same website (SSLCertificateChainFile), and would go on with the old content of that one.\n",
-		"Rootwell replaces:\n\n  /etc/ssl/shop.crt\n  /etc/ssl/shop.key\n\nIt does so only with a certificate for shop.example.com and www.shop.example.com.\nThen it has nginx read them, without a break.\n")
+		"Rootwell replaces:\n\n  /etc/ssl/shop.crt\n  /etc/ssl/shop.key\n\nIt does so only with a certificate for shop.example.com and www.shop.example.com.\nThen it has nginx read them, without a break.\nAfter that it has apache2 read them, without a break. It takes the word of apache2 for it.\n")
 	if strings.Contains(said, "/home/me") || strings.Contains(said, "cannot see which certificate") {
 		t.Errorf("it says\n%s", said)
 	}
@@ -146,7 +153,7 @@ func TestACertificateInUseIsChosenByItsNumber(t *testing.T) {
 	says(t, said, "Every account on this server can read the key. If only root is to read it: sudo chmod o-r /etc/ssl/shop.key\n", "pick: shop.example.com\n")
 	p, err := s.place("shop.example.com")
 	if err != nil || p.written() != (place{Names: []string{"shop.example.com", "www.shop.example.com"}, Certificate: "/etc/ssl/shop.crt", Key: "/etc/ssl/shop.key", Unit: "nginx.service",
-		Look: "127.0.0.1:443", As: "shop.example.com"}).written() {
+		Also: []string{"apache2.service"}, Look: "127.0.0.1:443", As: "shop.example.com"}).written() {
 		t.Fatalf("%v, %v", p, err)
 	}
 	if want := []string{"daemon-reload", "enable -- rootwell-deliver-finish.service", "enable --now -- rootwell-deliver.socket"}; !slices.Equal(m.ran, want) {
@@ -211,7 +218,7 @@ func TestFilesOfAnotherProgram(t *testing.T) {
 	}
 	said, err = answer(t, s, "1", "/etc/mail/both.pem", "docker:web", "", "yes")
 	must(t, err)
-	says(t, said, "Then it has container web read them, without a break.\n", "pick: mail.example.com-2\n")
+	says(t, said, "Then it sends container web the signal HUP, and on that the program there has to read them.\n", "pick: mail.example.com-2\n")
 	if err := s.Remove(t.Context(), "mail.example.com-2", &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +260,7 @@ func TestAWebsiteThatHasNoCertificate(t *testing.T) {
 				t.Errorf("the key has the rights %v", info.Mode())
 			}
 			var list strings.Builder
-			must(t, s.List(&list))
+			must(t, s.List(t.Context(), &list))
 			says(t, list.String(), "a placeholder, until Rootwell puts a certificate there\n")
 			// Any certificate is newer than the placeholder.
 			next := a.issue(t, func(c1 *x509.Certificate) { c1.NotBefore = noon.AddDate(-1, 0, 0) }, "*.shop.example.com", "shop.example.com")
@@ -306,10 +313,10 @@ func TestSystemdThatRefuses(t *testing.T) {
 		s, m := newMachine(t)
 		m.refuses = refuses
 		write(t, s, "/etc/mail/both.pem", mail.private()+mail.certificate(), 0o600)
-		if _, err := answer(t, s, "1", "/etc/mail/both.pem", "none", "yes"); err == nil || !strings.Contains(err.Error(), "nothing is kept up to date") {
+		if _, err := answer(t, s, "1", "/etc/mail/both.pem", "none", "yes"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 			t.Errorf("%s: %v", refuses, err)
 		}
-		if all, damaged, err := s.places(); err != nil || len(all)+damaged != 0 {
+		if all, damaged, err := s.places(); err != nil || len(all)+len(damaged) != 0 {
 			t.Errorf("%s left %v", refuses, all)
 		}
 		if left, _ := filepath.Glob(s.at(units + "/*")); len(left) != 0 {
@@ -352,13 +359,13 @@ func TestAPlaceIsForgotten(t *testing.T) {
 		t.Errorf("left: %q", left)
 	}
 	out.Reset()
-	must(t, s.List(&out))
+	must(t, s.List(t.Context(), &out))
 	says(t, out.String(), "Rootwell keeps nothing up to date on this server.")
 
 	// One that is damaged can be forgotten too.
 	write(t, s, Places+"/broken.json", "{", 0o644)
 	must(t, s.Remove(t.Context(), "broken", &out))
-	if all, damaged, err := s.places(); err != nil || len(all)+damaged != 0 {
+	if all, damaged, err := s.places(); err != nil || len(all)+len(damaged) != 0 {
 		t.Error("the damaged one is still there")
 	}
 }
@@ -397,7 +404,7 @@ func TestItLooksOnEveryAddressOfTheServer(t *testing.T) {
 			own = n.IP.String()
 		}
 	}
-	f := found{place{Names: handover.Names(leaf(t, shop)), Unit: "nginx.service"}, leafOf{Fingerprint: shop.fingerprint()}}
+	f := found{place: place{Names: handover.Names(leaf(t, shop)), Unit: "nginx.service"}, is: leafOf{Fingerprint: shop.fingerprint()}}
 	if s.find(t.Context(), &f, "443"); f.Look != "" {
 		t.Errorf("found at %s, where nobody is", f.Look)
 	}
@@ -421,4 +428,142 @@ func leaf(t *testing.T, i issued) *x509.Certificate {
 	c, err := x509.ParseCertificate(i.chain[0])
 	must(t, err)
 	return c
+}
+
+// Files that are kept up to date for one program may have another one that reads them.
+func TestOneMoreProgramForThePlace(t *testing.T) {
+	a := newAuthorities(t)
+	shop := a.issue(t, nil, "shop.example.com")
+	s, m := newMachine(t)
+	deaf := 0
+	s.deaf = func() { deaf++ }
+	m.running = []string{"nginx.service", "apache2.service", "mail.service", "haproxy.service"}
+	m.says[nginxSays] = "# configuration file /etc/nginx/nginx.conf:\nserver { ssl_certificate /etc/ssl/shop.crt; ssl_certificate_key /etc/ssl/shop.key; }\n"
+	write(t, s, "/etc/ssl/shop.crt", shop.certificate(), 0o644)
+	write(t, s, "/etc/ssl/shop.key", shop.private(), 0o600)
+	m.shows["127.0.0.1:443 shop.example.com"] = shop.fingerprint()
+	_, err := answer(t, s, "1", "yes")
+	must(t, err)
+	if deaf == 0 {
+		t.Error("a key pressed in the terminal ends it half way")
+	}
+	// Apache is set up with the same files later.
+	m.says["/usr/sbin/apache2ctl -t -D DUMP_INCLUDES"] = "  (*) /etc/apache2/apache2.conf\n"
+	write(t, s, "/etc/apache2/apache2.conf", "SSLCertificateFile /etc/ssl/shop.crt\nSSLCertificateKeyFile /etc/ssl/shop.key\n", 0o644)
+	before, err := s.place("shop.example.com")
+	must(t, err)
+	if said, err := answer(t, s, "1", "no"); !errors.Is(err, ErrStopped) {
+		t.Fatalf("%v\n%s", err, said)
+	}
+	if p, err := s.place("shop.example.com"); err != nil || p.written() != before.written() {
+		t.Errorf("without a yes it is %v, %v", p, err)
+	}
+	said, err := answer(t, s, "1", "yes")
+	must(t, err)
+	says(t, said, "Kept up to date already as shop.example.com, but apache2 is not told of it yet.\n",
+		"Once nginx took them, it has apache2 read them, without a break.\n", "Done. Apache2 is told from the next certificate on.\n")
+	said, err = answer(t, s, "1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "mail", "yes")
+	must(t, err)
+	says(t, said, "Kept up to date already: shop.example.com\n", "Once nginx took them, it restarts mail, which cannot read new files while it runs: it is away for a moment.\n")
+	said, err = answer(t, s, "1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "docker:web", "yes")
+	must(t, err)
+	says(t, said, "it sends container web the signal HUP", "Done. Container web is told from")
+	p, err := s.place("shop.example.com")
+	if before.Also = []string{"apache2.service", "mail.service", "docker:web"}; err != nil || p.written() != before.written() {
+		t.Errorf("%v, %v", p, err)
+	}
+	unit, err := os.ReadFile(s.at(units + "/rootwell-deliver@.service.d/places.conf"))
+	must(t, err)
+	says(t, string(unit), "\nCapabilityBoundingSet=CAP_KILL\n")
+	write(t, s, "/etc/mail/both.pem", shop.private()+shop.certificate(), 0o600)
+	write(t, s, "/etc/mail/key.pem", shop.private(), 0o600)
+	_, err = answer(t, s, "1", "/etc/mail/both.pem", "none", "yes")
+	must(t, err)
+	for name, lines := range map[string][]string{
+		"the same program again":   {"1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "apache2", "yes"},
+		"no program":               {"1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "none", "yes"},
+		"another key with them":    {"1", "/etc/ssl/shop.crt", "/etc/mail/key.pem", "haproxy", "yes"},
+		"a place without programs": {"1", "/etc/mail/both.pem", "haproxy", "yes"},
+	} {
+		if said, err := answer(t, s, lines...); err == nil || !strings.Contains(err.Error(), "up to date already") {
+			t.Errorf("%s: %v\n%s", name, err, said)
+		}
+	}
+	if m.refuses = "enable --now"; true {
+		if _, err := answer(t, s, "1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "haproxy", "yes"); err == nil {
+			t.Error("systemd refuses, and it is done")
+		}
+		m.refuses = ""
+	}
+	if p, err := s.place("shop.example.com"); err != nil || p.written() != before.written() {
+		t.Errorf("what systemd refused stays: %v, %v", p, err)
+	}
+	for _, unit := range []string{"a.service", "b.service"} {
+		m.running = append(m.running, unit)
+		_, err = answer(t, s, "1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", unit, "yes")
+	}
+	if err != nil {
+		t.Errorf("six programs: %v", err)
+	}
+	if _, err = answer(t, s, "1", "/etc/ssl/shop.crt", "/etc/ssl/shop.key", "haproxy", "yes"); err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Errorf("a seventh: %v", err)
+	}
+}
+
+// Two people add a place at once, or somebody changes what systemd has.
+func TestSystemdIsPutRight(t *testing.T) {
+	a := newAuthorities(t)
+	mail := a.issue(t, nil, "mail.example.com")
+	s, m := newMachine(t)
+	var out strings.Builder
+	must(t, s.Repair(t.Context(), &out)) // nothing to do
+	for _, name := range []string{"one", "two"} {
+		write(t, s, "/etc/"+name+"/both.pem", mail.private()+mail.certificate(), 0o600)
+	}
+	// The second one is there before the first has answered its last question.
+	second := s.run
+	s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+		if s.run = second; true {
+			if _, err := answer(t, s, "1", "/etc/two/both.pem", "none", "yes"); err != nil {
+				t.Error(err)
+			}
+		}
+		return second(ctx, program, args...)
+	}
+	m.running = []string{"mail.service"}
+	said, err := answer(t, s, "1", "/etc/one/both.pem", "none", "yes")
+	if err == nil || !strings.Contains(err.Error(), "is there already") {
+		t.Errorf("two places of one name: %v\n%s", err, said)
+	}
+	_, err = answer(t, s, "1", "/etc/one/both.pem", "none", "yes")
+	must(t, err)
+	config := units + "/rootwell-deliver@.service.d/places.conf"
+	unit, err := os.ReadFile(s.at(config))
+	must(t, err)
+	says(t, string(unit), "\nReadWritePaths=-/etc/one -/etc/two\n")
+	must(t, s.List(t.Context(), &out))
+	for name, change := range map[string]func(){
+		"another folder": func() { write(t, s, config, strings.Replace(string(unit), "-/etc/two", "", 1), 0o644) },
+		"no file":        func() { must(t, os.Remove(s.at(config))) },
+		"nobody listens": func() { m.silent = true },
+		"a place by hand": func() {
+			write(t, s, Places+"/three.json", place{Names: []string{"a"}, Certificate: "/etc/three/a.pem"}.written(), 0o644)
+		},
+		"no longer that place": func() { must(t, os.Remove(s.at(Places+"/three.json"))) },
+	} {
+		if change(); name == "no longer that place" {
+			continue
+		}
+		if err := s.List(t.Context(), &out); err == nil || !strings.Contains(err.Error(), "sudo rootwell-deliver repair") {
+			t.Errorf("%s: %v", name, err)
+		}
+		m.silent = false
+		if err := s.Repair(t.Context(), &out); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	m.refuses = "daemon-reload"
+	if err := s.Repair(t.Context(), &out); err == nil {
+		t.Error("systemd refuses, and it is said to be right")
+	}
 }

@@ -32,6 +32,7 @@ type web struct {
 	p place
 	// running, reloads and known are what systemd says of it.
 	stopped, restarts, unknown bool
+	limited                    bool              // systemd starts it no more until it is told to forget
 	refuses                    func(leafOf) bool // takes no such certificate
 	dies                       func(leafOf) bool // takes it, and answers no more
 	elsewhere                  string            // what it shows, whatever is in the files
@@ -39,6 +40,8 @@ type web struct {
 	shows                      string
 	with                       []string
 	told                       []string
+	others                     map[string]error // other programs of the place, and what they say to a reload
+	heard                      []string         // who of them was told
 }
 
 func (w *web) read(do string) error {
@@ -71,14 +74,56 @@ func (w *web) run(_ context.Context, program string, args ...string) (string, er
 	case "/usr/bin/systemctl reload -- nginx.service":
 		return "", w.read("reload")
 	case "/usr/bin/systemctl restart -- nginx.service":
+		if w.limited {
+			return "", errors.New("start request repeated too quickly")
+		}
+		err := w.read("restart")
+		w.limited = err != nil
+		return "", err
+	case "/usr/bin/systemctl reset-failed -- nginx.service":
+		w.limited = false
+		return "", nil
+	case "/usr/bin/docker inspect --type=container --format={{.State.Running}} {{.State.Restarting}} {{.State.Pid}} -- web":
+		return map[bool]string{true: "false false 0\n", false: "true false 4321\n"}[w.stopped], nil
+	case "/usr/bin/docker restart -- web":
 		return "", w.read("restart")
-	case "/usr/bin/docker inspect --type=container --format={{.State.Running}} -- web":
-		return map[bool]string{true: "false\n", false: "true\n"}[w.stopped], nil
-	case "/usr/bin/docker kill --signal=HUP -- web":
-		return "", w.read("signal")
+	}
+	for name, err := range w.others {
+		container := strings.HasPrefix(name, inDocker)
+		switch line {
+		case "/usr/bin/systemctl show --property=LoadState,ActiveState,CanReload -- " + name:
+			if errors.Is(err, errOut) {
+				return "LoadState=loaded\nActiveState=inactive\nCanReload=no\n", nil
+			}
+			return "LoadState=loaded\nActiveState=active\nCanReload=yes\n", nil
+		case "/usr/bin/systemctl reload -- " + name:
+			w.heard = append(w.heard, name)
+			return "", err
+		case "/usr/bin/docker inspect --type=container --format={{.State.Running}} {{.State.Restarting}} {{.State.Pid}} -- " + strings.TrimPrefix(name, inDocker):
+			if container {
+				return "true false 77\n", nil
+			}
+		}
 	}
 	w.t.Errorf("ran %q", line)
 	return "", errors.New("not a program of this server")
+}
+
+// errOut is a program that does not run.
+var errOut = errors.New("it does not run")
+
+// signal is a process that is sent HUP.
+func (w *web) signal(process int, still func() bool) error {
+	switch {
+	case !still():
+		w.t.Error("the container is another one by now")
+	case process == 77:
+		w.heard = append(w.heard, "docker:cache")
+		return w.others["docker:cache"]
+	case process != 4321:
+		w.t.Errorf("a signal for process %d", process)
+	}
+	return w.read("signal")
 }
 
 func (w *web) look(_ context.Context, where, as string) (shown, error) {
@@ -101,14 +146,14 @@ func (w *web) look(_ context.Context, where, as string) (shown, error) {
 // newServer is a server in a folder of the test, with one place in it.
 func newServer(t *testing.T, p place, now issued) (*Server, *web) {
 	t.Helper()
-	s := &Server{base: t.TempDir(), owner: uint32(os.Getuid()), now: func() time.Time { return noon }, cut: func() {},
+	s := &Server{base: t.TempDir(), owner: uint32(os.Getuid()), now: func() time.Time { return noon }, cut: func() {}, deaf: func() {}, log: &strings.Builder{},
 		waits: waits{tell: time.Second, show: 20 * time.Millisecond, between: time.Millisecond, lock: 20 * time.Millisecond, read: time.Second}}
 	p.name = "shop.example.com"
 	if p.Names == nil {
 		p.Names = []string{"shop.example.com"}
 	}
 	w := &web{t: t, s: s, p: p, shows: now.fingerprint(), with: now.below()}
-	s.run, s.look = w.run, w.look
+	s.run, s.look, s.signal = w.run, w.look, w.signal
 	if p.Key == "" {
 		write(t, s, p.Certificate, now.certificate()+now.private(), 0o600)
 	} else {
@@ -249,9 +294,16 @@ func TestACertificateIsPutInItsPlace(t *testing.T) {
 func TestAProgramThatEndedIsNotWaitedFor(t *testing.T) {
 	a := newAuthorities(t)
 	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
-	for name, change := range map[string]func(*place, *web){"a service": func(*place, *web) {}, "a container": func(p *place, _ *web) { p.Unit, p.Container = "", "web" }} {
+	for name, c := range map[string]struct {
+		change func(*place)
+		told   []string
+	}{
+		"a service": {func(*place) {}, []string{"reload", "restart"}},
+		// The signal ended it, and another one would reach nobody.
+		"a container": {func(p *place) { p.Unit, p.Container = "", "web" }, []string{"signal", "restart"}},
+	} {
 		p := kinds()["two files"]
-		change(&p, nil)
+		c.change(&p)
 		s, w := newServer(t, p, old)
 		s.waits.show = time.Minute
 		w.dies = func(is leafOf) bool { return is.Fingerprint == next.fingerprint() }
@@ -259,7 +311,9 @@ func TestAProgramThatEndedIsNotWaitedFor(t *testing.T) {
 		if got := s.put(t.Context(), request(next)); got != handover.Silent || time.Since(began) > 30*time.Second {
 			t.Errorf("%s: %s after %v", name, got, time.Since(began))
 		}
-		same(t, s, holds(p, old))
+		if same(t, s, holds(p, old)); w.shows != old.fingerprint() || !slices.Equal(w.told, c.told) {
+			t.Errorf("%s was told %q, and shows %q", name, w.told, w.shows)
+		}
 	}
 }
 
@@ -320,6 +374,9 @@ func TestOwnerRightsAndAccessListStay(t *testing.T) {
 	if err := errors.Join(os.Chown(s.at(theKey), os.Getuid(), group), os.Chmod(s.at(theCertificate), 0o604)); err != nil {
 		t.Fatal(err)
 	}
+	if lists { // each new file in this folder is open to one more account
+		must(t, syscall.Setxattr(s.at("/etc/ssl"), "system.posix_acl_default", list, 0))
+	}
 	if got := s.put(t.Context(), request(a.issue(t, nil, "shop.example.com"))); got != handover.Shown {
 		t.Fatal(got)
 	}
@@ -338,6 +395,9 @@ func TestOwnerRightsAndAccessListStay(t *testing.T) {
 		n, err := syscall.Getxattr(s.at(theKey), accessList, is)
 		if err != nil || !slices.Equal(is[:max(n, 0)], list) {
 			t.Errorf("the access list is %v: %v", is[:max(n, 0)], err)
+		}
+		if n, err := syscall.Getxattr(s.at(theCertificate), accessList, nil); n > 0 || !errors.Is(err, syscall.ENODATA) {
+			t.Errorf("the certificate has a list of %d bytes, which it did not have: %v", n, err)
 		}
 	}
 }
@@ -390,6 +450,20 @@ func TestWhatIsNotPutAnywhere(t *testing.T) {
 	s, _ := newServer(t, p, a.issue(t, func(c *x509.Certificate) { c.NotBefore, c.NotAfter = noon.AddDate(0, -2, 0), noon.AddDate(0, 10, 0) }, "shop.example.com"))
 	if got := s.put(t.Context(), request(good)); got != handover.Shown {
 		t.Errorf("a certificate of 45 days in the place of one of a year: %s", got)
+	}
+	// Nor is one that the server made for itself a moment ago, or one that is over, better.
+	own := a.issue(t, nil, "shop.example.com")
+	itself := sign(t, nil, func(c *x509.Certificate) {
+		c.DNSNames, c.NotBefore = []string{"shop.example.com"}, noon.Add(-time.Minute)
+	})
+	own.chain = [][]byte{itself.certificate.Raw}
+	own.key, _ = x509.MarshalPKCS8PrivateKey(itself.key)
+	over := a.issue(t, func(c *x509.Certificate) { c.NotBefore, c.NotAfter = noon.Add(-time.Minute), noon }, "shop.example.com")
+	for name, there := range map[string]issued{"one it made for itself": own, "one that is over": over} {
+		s, _ = newServer(t, p, there)
+		if got := s.put(t.Context(), request(good)); got != handover.Shown {
+			t.Errorf("in the place of %s: %s", name, got)
+		}
 	}
 	// Its root may come with it.
 	s, _ = newServer(t, p, a.issue(t, since(30), "shop.example.com"))
@@ -538,6 +612,14 @@ func TestAnotherFileForWhatLeadsToTheRoot(t *testing.T) {
 			t.Errorf("%s, no more with them: %s, and it shows %s", kind, got, w.shows)
 		}
 		same(t, s, holds(p, old))
+		// One whose file held none before was no better.
+		alone := issued{old.chain[:1], old.key}
+		s, w = newServer(t, p, alone)
+		w.chain = []string{}
+		if got := s.put(t.Context(), request(next)); got != handover.Alone || w.shows != next.fingerprint() || len(w.told) != 1 {
+			t.Errorf("%s, alone before: %s, and told the program %q", kind, got, w.told)
+		}
+		same(t, s, holds(p, next), hidden(p, "previous", alone))
 		// One that showed nothing before has nothing to go back to.
 		s, w = newServer(t, p, old)
 		w.shows, w.chain = "", old.below()
@@ -618,7 +700,13 @@ func TestAServerThatIsSwitchedOffAnywhere(t *testing.T) {
 							must(t, err)
 							begun = begun || string(data) != content
 						}
-						// The server starts: what was begun is finished before any program runs.
+						kept := hidden(p, "before", old) // for as long as no program was seen to take the new ones
+						for name := range kept {
+							_, err := os.Lstat(s.at(name))
+							begun = begun && err != nil
+						}
+						// The server starts: what was begun is finished or taken back before any
+						// program runs.
 						if err := s.Finish(); err != nil {
 							t.Fatalf("step %d: %v", after, err)
 						}
@@ -626,8 +714,11 @@ func TestAServerThatIsSwitchedOffAnywhere(t *testing.T) {
 						if err != nil || is.Fingerprint != old.fingerprint() && is.Fingerprint != next.fingerprint() {
 							t.Fatalf("step %d: %v", after, err)
 						}
-						if refuses == nil && begun != isNew(is) {
-							t.Errorf("step %d: begun is %v, and it is the new one: %v", after, begun, isNew(is))
+						if refuses != nil && isNew(is) {
+							t.Errorf("step %d: the new one is there, which no program took", after)
+						}
+						if begun && !isNew(is) {
+							t.Errorf("step %d: the one that was taken is gone", after)
 						}
 						for name := range tree(t, s) {
 							if strings.HasSuffix(name, "-new") {
@@ -709,7 +800,7 @@ func TestEveryPlaceIsFinished(t *testing.T) {
 	}
 }
 
-// A certificate that was put in place just before the server went off was not seen to
+// A certificate that was put in place just before this program was ended was not seen to
 // be taken. When it is not, the one before comes back.
 func TestOneThatWasNeverTriedCanStillGoBack(t *testing.T) {
 	a := newAuthorities(t)
@@ -720,9 +811,6 @@ func TestOneThatWasNeverTriedCanStillGoBack(t *testing.T) {
 				s, w := newServer(t, p, old)
 				if !putUntil(t, s, next, after) {
 					t.Fatal("no step leaves the new one untried")
-				}
-				if err := s.Finish(); err != nil {
-					t.Fatal(err)
 				}
 				if is, err := s.current(p); err == nil && is.Fingerprint == next.fingerprint() && w.told == nil {
 					return s, w
@@ -925,7 +1013,19 @@ func TestOneRequestAtATime(t *testing.T) {
 	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
 	p := kinds()["two files"]
 	s, _ := newServer(t, p, old)
+	// Whoever can read a file or a folder can hold it. Nobody but root can hold these up.
+	for _, name := range []string{Places, Places + "/shop.example.com.json", "/etc/ssl/shop.crt"} {
+		held, err := os.Open(s.at(name))
+		must(t, err, syscall.Flock(int(held.Fd()), syscall.LOCK_EX))
+		defer held.Close()
+	}
 	free, err := s.lock(t.Context())
+	must(t, err)
+	free()
+	if info, err := os.Lstat(s.at(Places + "/" + lockFile)); err != nil || info.Mode() != 0o600 {
+		t.Errorf("others may open the file that is held: %v, %v", info, err)
+	}
+	free, err = s.lock(t.Context())
 	must(t, err)
 	if got := s.put(t.Context(), request(next)); got != handover.Busy {
 		t.Errorf("%s while another is at work", got)
@@ -964,6 +1064,9 @@ func TestPlacesThatRootDidNotMakeAreNone(t *testing.T) {
 			if got := s.put(t.Context(), request(next)); got != handover.NoPlace || w.told != nil {
 				t.Errorf("%s, and told the program %q", got, w.told)
 			}
+			if said := s.log.(*strings.Builder).String(); !strings.HasPrefix(said, "shop.example.com: ") {
+				t.Errorf("the one who looks after the server reads %q", said)
+			}
 			is, err := s.current(p)
 			if err != nil || is.Fingerprint != old.fingerprint() {
 				t.Error("the files changed")
@@ -982,8 +1085,8 @@ func TestPlacesThatRootDidNotMakeAreNone(t *testing.T) {
 	for i := range handover.MaxPlaces + 1 {
 		write(t, s, fmt.Sprintf("%s/a%d.json", Places, i), p.written(), 0o644)
 	}
-	if all, damaged, err := s.places(); err != nil || len(all) != handover.MaxPlaces || damaged != 2 {
-		t.Errorf("%d places, %d left out, %v", len(all), damaged, err)
+	if all, damaged, err := s.places(); err != nil || len(all) != handover.MaxPlaces || len(damaged) != 2 {
+		t.Errorf("%d places, %q left out, %v", len(all), damaged, err)
 	}
 	if os.Getuid() == 0 {
 		must(t, os.Chown(s.at(file), 33, 33))
@@ -1012,11 +1115,153 @@ func TestWhatIsListed(t *testing.T) {
 		t.Errorf("%v\nnot %v", got.Places, want)
 	}
 	var said strings.Builder
-	if err := s.List(&said); err == nil || !strings.Contains(err.Error(), "1 more in /etc/rootwell/delivery") {
-		t.Errorf("the one that is broken: %v", err)
+	if err := s.List(t.Context(), &said); err == nil || !strings.Contains(err.Error(), "these in /etc/rootwell/delivery cannot be used: broken. ") ||
+		!strings.Contains(err.Error(), "sudo rootwell-deliver repair") {
+		t.Errorf("the one that is broken, and systemd that knows nothing: %v", err)
 	}
 	if want := "mail\n  its files cannot be used: it is not there\n  /etc/mail/mail.pem\n  read by container mail\n" +
 		"shop.example.com\n  a certificate until 14 February 2027\n  /etc/ssl/shop.crt and /etc/ssl/keys/shop.key\n  read by nginx\n"; said.String() != want {
 		t.Errorf("it says\n%s", said.String())
+	}
+}
+
+// A server that was switched off before any program took the new certificate starts with
+// the one it had, as long as that is valid.
+func TestWhatNobodyTookGoesBackAtTheStart(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	ended := a.issue(t, func(c *x509.Certificate) { c.NotBefore, c.NotAfter = noon.AddDate(0, 0, -90), noon.AddDate(0, 0, -1) }, "shop.example.com")
+	for kind, p := range kinds() {
+		for name, c := range map[string]struct {
+			before issued
+			want   []map[string]string
+		}{"valid": {old, []map[string]string{holds(p, old)}}, "ended": {ended, []map[string]string{holds(p, next), hidden(p, "before", ended)}}} {
+			s, w := newServer(t, p, c.before)
+			for name, content := range hidden(p, "before", c.before) {
+				write(t, s, name, content, 0o600)
+			}
+			for name, content := range holds(p, next) {
+				write(t, s, name, content, 0o600)
+			}
+			must(t, s.Finish())
+			same(t, s, c.want...)
+			must(t, s.Finish()) // switched off once more
+			same(t, s, c.want...)
+			w.shows = ""
+			if got := s.put(t.Context(), request(next)); got != handover.Shown {
+				t.Errorf("%s, %s: %s", kind, name, got)
+			}
+			same(t, s, holds(p, next), hidden(p, "previous", c.before))
+		}
+	}
+}
+
+// What somebody else put there is theirs, until a person says otherwise.
+func TestWhatRootwellDidNotPutThereStays(t *testing.T) {
+	a := newAuthorities(t)
+	old, theirs, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, since(9), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	for kind, p := range kinds() {
+		for name, c := range map[string]struct {
+			there issued
+			was   []string
+			want  handover.Result
+		}{
+			"theirs":                       {theirs, []string{old.fingerprint()}, handover.Changed},
+			"ours":                         {old, []string{next.fingerprint(), old.fingerprint()}, handover.Shown},
+			"the new one":                  {next, []string{old.fingerprint()}, handover.Shown},
+			"a person wants it replaced":   {theirs, nil, handover.Shown},
+			"theirs, and older than it is": {a.issue(t, func(c *x509.Certificate) { c.NotAfter = noon }, "shop.example.com"), []string{old.fingerprint()}, handover.Changed},
+		} {
+			s, w := newServer(t, p, c.there)
+			before := tree(t, s)
+			q := request(next)
+			q.Was = c.was
+			if got := s.put(t.Context(), q); got != c.want {
+				t.Errorf("%s, %s: %s", kind, name, got)
+			}
+			if c.want == handover.Changed {
+				if same(t, s, before); w.told != nil {
+					t.Errorf("%s, %s: the program was told %q", kind, name, w.told)
+				}
+			}
+		}
+	}
+}
+
+// A web server and a mail server may read the same files.
+func TestEveryProgramThatReadsTheFilesIsTold(t *testing.T) {
+	a := newAuthorities(t)
+	old, next := a.issue(t, since(30), "shop.example.com"), a.issue(t, nil, "shop.example.com")
+	refused := errors.New("exit status 1")
+	all := []string{"postfix.service", "docker:cache", "dovecot.service"}
+	for kind, p := range kinds() {
+		p.Also = all
+		for name, c := range map[string]struct {
+			change func(*web)
+			others map[string]error
+			want   handover.Result
+			heard  []string
+			then   handover.Result
+		}{
+			"all take it":             {func(*web) {}, nil, handover.Shown, all, handover.Shown},
+			"one does not":            {func(*web) {}, map[string]error{all[0]: refused}, handover.Partly, all, handover.Shown},
+			"one in a container":      {func(*web) {}, map[string]error{all[1]: refused}, handover.Partly, all, handover.Shown},
+			"one does not run":        {func(*web) {}, map[string]error{all[0]: errOut}, handover.Shown, all[1:], handover.Shown},
+			"the first refuses it":    {func(w *web) { w.refuses = func(is leafOf) bool { return is.Fingerprint == next.fingerprint() } }, nil, handover.Refused, nil, handover.Shown},
+			"the first does not run":  {func(w *web) { w.shows, w.stopped = "", true }, nil, handover.Stopped, all, handover.Shown},
+			"the first has it unseen": {func(w *web) { w.elsewhere = old.fingerprint() }, map[string]error{all[2]: refused}, handover.Unseen, all, handover.Shown},
+		} {
+			t.Run(kind+", "+name, func(t *testing.T) {
+				s, w := newServer(t, p, old)
+				w.others = map[string]error{all[0]: nil, all[1]: nil, all[2]: nil}
+				for who, says := range c.others {
+					w.others[who] = says
+				}
+				c.change(w)
+				if got := s.put(t.Context(), request(next)); got != c.want || !slices.Equal(w.heard, c.heard) {
+					t.Errorf("%s, and told %q", got, w.heard)
+				}
+				w.others, w.elsewhere, w.refuses, w.stopped = map[string]error{all[0]: nil, all[1]: nil, all[2]: nil}, "", nil, false
+				if got := s.put(t.Context(), request(next)); got != c.then {
+					t.Errorf("%s once it is mended", got)
+				}
+			})
+		}
+		// It may be another one that shows the website.
+		s, w := newServer(t, p, old)
+		w.others = map[string]error{all[0]: nil, all[1]: nil, all[2]: nil}
+		w.elsewhere = old.fingerprint()
+		said := s.run
+		s.run = func(ctx context.Context, program string, args ...string) (string, error) {
+			if slices.Equal(args, []string{"reload", "--", all[0]}) {
+				w.elsewhere = ""
+			}
+			return said(ctx, program, args...)
+		}
+		if got := s.put(t.Context(), request(next)); got != handover.Shown {
+			t.Errorf("%s, shown by another one: %s", kind, got)
+		}
+		if listed := s.list(); len(listed.Places) != 1 || listed.Places[0].Program != "nginx, postfix, container cache and dovecot" {
+			t.Errorf("it is listed as %v", listed.Places)
+		}
+	}
+}
+
+// What Docker says of a container that it starts again and again, or that is out.
+func TestWhatDockerSaysOfAContainer(t *testing.T) {
+	s, _ := newServer(t, kinds()["one file"], newAuthorities(t).issue(t, nil, "shop.example.com"))
+	for said, want := range map[string]state{
+		"true false 4321\n": {known: true, running: true, reloads: true, process: 4321},
+		"true true 0\n":     {known: true, reloads: true},
+		"true false 0\n":    {known: true, reloads: true},
+		"true false 1\n":    {known: true, reloads: true, process: 1}, // no container is the first program of a server
+		"false false 0\n":   {known: true, reloads: true, ended: true},
+		"true\n":            {},
+		"":                  {},
+	} {
+		s.run = func(context.Context, string, ...string) (string, error) { return said, nil }
+		if got, err := s.state(t.Context(), place{Container: "web"}); got != want || (err == nil) != want.known {
+			t.Errorf("%q is %+v, %v", said, got, err)
+		}
 	}
 }

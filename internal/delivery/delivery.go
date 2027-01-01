@@ -62,6 +62,10 @@ type Delivery struct {
 	At   time.Time `json:"at,omitzero"`
 	Seen bool      `json:"seen,omitempty"`
 
+	// Sent are those that were handed over since, the last one at the end. What became of
+	// one is not always known: the server may have been switched off.
+	Sent []string `json:"sent,omitempty"`
+
 	// Again is a person's wish to have it put there anew.
 	Again bool `json:"again,omitempty"`
 	// Next is when it is tried again, or when somebody looks whether it is still there.
@@ -79,12 +83,25 @@ type Trouble struct {
 	Tries int       `json:"tries"`
 }
 
+// mostSent is how many of those that were handed over are remembered.
+const mostSent = handover.MaxWas - 1
+
+// was are the certificates that may be at the place, for all Rootwell did. There are none
+// before the first one was taken, and when a person wants it there whatever is there now.
+func (d Delivery) was() []string {
+	if d.Done == "" || d.Again {
+		return nil
+	}
+	return append([]string{d.Done}, d.Sent...)
+}
+
 // Waits reports whether d has a certificate to put in its place.
 func (d Delivery) Waits() bool { return d.Done != d.Certificate || d.Again }
 
 func (d *Delivery) valid() bool {
 	return handover.ValidName(d.Place) && !d.Added.IsZero() && publicinventory.ValidFingerprint(d.Certificate) &&
 		(d.Done == "") == d.At.IsZero() && (d.Done == "" || publicinventory.ValidFingerprint(d.Done)) &&
+		len(d.Sent) <= mostSent && !slices.ContainsFunc(d.Sent, func(f string) bool { return !publicinventory.ValidFingerprint(f) }) &&
 		(d.Trouble == nil || d.Trouble.Reason != "" && publicinventory.ValidFingerprint(d.Trouble.Certificate) && !d.Trouble.Since.IsZero() && d.Trouble.Tries > 0)
 }
 

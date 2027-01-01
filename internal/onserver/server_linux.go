@@ -3,8 +3,11 @@ package onserver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
@@ -35,6 +38,12 @@ type Server struct {
 	run   func(ctx context.Context, program string, args ...string) (string, error)
 	look  func(ctx context.Context, at, as string) (shown, error)
 	waits waits
+	// signal has a process read its files anew, as long as still says it is the right one.
+	signal func(process int, still func() bool) error
+	// log takes what went wrong, for who looks after the server.
+	log io.Writer
+	// deaf keeps a key pressed in the terminal from ending a change half way.
+	deaf func()
 	// cut is called between two steps that change a file. Tests switch the server off
 	// there.
 	cut func()
@@ -51,7 +60,8 @@ type waits struct {
 
 // New is the server this program runs on.
 func New() *Server {
-	return &Server{base: "/", now: time.Now, run: run, look: look, cut: func() {},
+	return &Server{base: "/", now: time.Now, run: run, look: look, signal: hangUp, log: os.Stderr, cut: func() {},
+		deaf:  func() { signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) },
 		waits: waits{tell: time.Minute, show: 30 * time.Second, between: 500 * time.Millisecond, lock: 20 * time.Second, read: 30 * time.Second}}
 }
 
@@ -321,72 +331,88 @@ func (s *Server) write(f file, data []byte) error {
 	s.cut()
 	_, err = out.Write(data)
 	s.cut()
-	err = errors.Join(err, out.Chown(int(stat.Uid), int(stat.Gid)), out.Chmod(info.Mode().Perm()),
-		copyAccess(filepath.Join(f.dir, f.name), filepath.Join(f.dir, f.fresh())), out.Sync(), out.Close())
+	err = errors.Join(err, out.Chown(int(stat.Uid), int(stat.Gid)),
+		copyRights(filepath.Join(f.dir, f.name), filepath.Join(f.dir, f.fresh()), info.Mode().Perm()), out.Sync(), out.Close())
 	s.cut()
 	return err
 }
 
 const accessList = "system.posix_acl_access"
 
-// copyAccess gives to the access list of from, where it has one.
-func copyAccess(from, to string) error {
+// copyRights gives to the rights of from, which are mode, or its access list, where it
+// has one. Nobody reads the file on the way who could not read from.
+func copyRights(from, to string, mode fs.FileMode) error {
+	none := func(err error) bool { return errors.Is(err, syscall.ENODATA) || errors.Is(err, syscall.ENOTSUP) }
 	size, err := syscall.Getxattr(from, accessList, nil)
-	if err != nil || size == 0 {
-		if err == nil || errors.Is(err, syscall.ENODATA) || errors.Is(err, syscall.ENOTSUP) {
-			return nil
-		}
+	if err != nil && !none(err) {
 		return err
+	}
+	if err != nil || size == 0 {
+		// The folder may have given it a list of its own, which the rights would open.
+		if err := syscall.Removexattr(to, accessList); err != nil && !none(err) {
+			return err
+		}
+		return os.Chmod(to, mode)
 	}
 	list := make([]byte, size)
 	n, err := syscall.Getxattr(from, accessList, list)
 	if err != nil {
 		return err
 	}
-	return syscall.Setxattr(to, accessList, list[:n], 0)
+	return syscall.Setxattr(to, accessList, list[:n], 0) // the rights are in it
 }
 
-// lock keeps two requests from changing the same files. It is held on the folder of the
-// places, which stays readable where nothing else is writable.
+// lockFile is beside the places. Whoever can open a file can hold it, so only root can.
+const lockFile = ".lock"
+
+// lock keeps two requests from changing the same files. The file is made with the first
+// place, and is only read later, where nothing but the folders of the places is writable.
 func (s *Server) lock(ctx context.Context) (free func(), err error) {
 	root, err := s.folder(Places)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	dir, err := root.Open(".")
+	file, err := root.OpenFile(lockFile, os.O_RDONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	until := time.Now().Add(s.waits.lock)
 	for {
-		err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) // #nosec G115 -- a file's number is small
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) // #nosec G115 -- a file's number is small
 		if err == nil {
-			return func() { _ = dir.Close() }, nil
+			return func() { _ = file.Close() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Now().After(until) || ctx.Err() != nil {
-			_ = dir.Close()
+			_ = file.Close()
 			return nil, errBusy
 		}
 		time.Sleep(s.waits.between)
 	}
 }
 
+// problem writes down what went wrong at the place name.
+func (s *Server) problem(name string, err error) {
+	if err != nil {
+		_, _ = fmt.Fprintf(s.log, "%s: %v\n", name, err)
+	}
+}
+
 var errBusy = errors.New("another request is at work")
 
-// places reads every place. One whose file cannot be used is left out, and counted.
-func (s *Server) places() (all []place, damaged int, err error) {
+// places reads every place. One whose file cannot be used is left out, and named.
+func (s *Server) places() (all []place, damaged []string, err error) {
 	root, err := s.folder(Places)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, 0, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	defer root.Close()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	for _, entry := range entries { // sorted by name
 		name, ok := strings.CutSuffix(entry.Name(), ".json")
@@ -395,7 +421,7 @@ func (s *Server) places() (all []place, damaged int, err error) {
 		}
 		p, err := s.placeIn(root, name)
 		if err != nil || len(all) == handover.MaxPlaces {
-			damaged++
+			damaged = append(damaged, name)
 			continue
 		}
 		all = append(all, p)

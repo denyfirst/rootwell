@@ -31,8 +31,10 @@ const (
 	// names a place may have.
 	MaxChain = 8
 	MaxNames = 100
-	// MaxPlaces is how many places there are at most.
+	// MaxPlaces is how many places there are at most, and MaxWas how many certificates may
+	// be named that were there before.
 	MaxPlaces = 200
+	MaxWas    = 10
 )
 
 // What a request asks for.
@@ -54,6 +56,10 @@ type Request struct {
 	// Chain is the certificate and those that lead to its root, each signed by the next.
 	Chain [][]byte `json:"chain,omitempty"`
 	Key   []byte   `json:"key,omitempty"` // PKCS #8
+	// Was are the certificates Rootwell may have put there before, by their fingerprints.
+	// With any other one there nothing is changed. Without Was, whatever is there is
+	// replaced.
+	Was []string `json:"was,omitempty"`
 }
 
 // Answer is what comes back.
@@ -91,10 +97,12 @@ const (
 	// Placed is one that is in place, where nobody can look at what the program shows.
 	Placed Result = "placed"
 
-	// These two are in place too, but not in use.
+	// These are in place too, but not in use, or not everywhere.
 
 	// Unseen is one the program does not show.
 	Unseen Result = "unseen"
+	// Partly is one the first program took, and another that reads the same files did not.
+	Partly Result = "partly"
 	// Stopped is one whose program does not run.
 	Stopped Result = "stopped"
 
@@ -108,6 +116,8 @@ const (
 	NotNow Result = "dates"
 	// Older is one that was issued before the one that is there.
 	Older Result = "older"
+	// Changed is a place where somebody put another certificate since.
+	Changed Result = "changed"
 	// Unfit is one that cannot be used, or whose key is another.
 	Unfit Result = "unfit"
 	// NoFiles are files to replace that are not there, or not safe to replace.
@@ -134,7 +144,7 @@ const (
 	Misunderstood Result = "request"
 )
 
-var results = []Result{Listed, Shown, Placed, Unseen, Stopped, NoPlace, OtherNames, NotNow, Older, Unfit, NoFiles, NotWritten,
+var results = []Result{Listed, Shown, Placed, Unseen, Partly, Stopped, NoPlace, OtherNames, NotNow, Older, Changed, Unfit, NoFiles, NotWritten,
 	Busy, Refused, Silent, Alone, Down, Misunderstood}
 
 // Known reports whether r is one of the results there are.
@@ -194,9 +204,10 @@ func (r Request) valid() bool {
 	}
 	switch r.Do {
 	case List:
-		return r.Place == "" && len(r.Chain) == 0 && len(r.Key) == 0
+		return r.Place == "" && len(r.Chain) == 0 && len(r.Key) == 0 && len(r.Was) == 0
 	case Put:
 		return ValidName(r.Place) && len(r.Chain) > 0 && len(r.Chain) <= MaxChain && len(r.Key) > 0 &&
+			len(r.Was) <= MaxWas && !slices.ContainsFunc(r.Was, func(f string) bool { return !publicinventory.ValidFingerprint(f) }) &&
 			!slices.ContainsFunc(r.Chain, func(der []byte) bool { return len(der) == 0 })
 	}
 	return false

@@ -68,6 +68,8 @@ func (t talk) ask(question string) (string, error) {
 type found struct {
 	place
 	is leafOf
+	// joins is the place there is for these files already, which gets one more program.
+	joins string
 }
 
 // Add asks which files are to be kept up to date, and makes a place of them.
@@ -97,7 +99,10 @@ func (s *Server) Add(ctx context.Context, in io.Reader, out io.Writer) error {
 	if len(all) > 0 {
 		t.say("\nCertificates in use on this server:\n\n")
 		for i, f := range all {
-			t.say("  %d  %s, until %s\n     %s, %s\n", i+1, some(handover.Names(f.is.Leaf)), date(f.is.Leaf.NotAfter), f.program(), strings.Join(f.files(), " and "))
+			t.say("  %d  %s, until %s\n     %s, %s\n", i+1, some(handover.Names(f.is.Leaf)), date(f.is.Leaf.NotAfter), f.readers(), strings.Join(f.files(), " and "))
+			if f.joins != "" {
+				t.say("     Kept up to date already as %s, but %s is not told of it yet.\n", f.joins, f.program())
+			}
 		}
 		t.say("\n")
 	} else {
@@ -129,8 +134,16 @@ func (s *Server) Add(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(have, func(h place) bool { return overlap(h, p.place) }) {
-		return errors.New("these files are kept up to date already. Nothing was changed")
+	if at := slices.IndexFunc(have, func(h place) bool { return overlap(h, p.place) }); at >= 0 {
+		switch {
+		case !slices.Equal(have[at].files(), p.files()):
+			return errors.New("one of these files is kept up to date already, as " + have[at].name + ", and together with another one. Nothing was changed")
+		case !p.reads() || slices.Contains(have[at].programs(), p.called()):
+			return errors.New("these files are kept up to date already, as " + have[at].name + ". Nothing was changed")
+		case !have[at].reads():
+			return errors.New("these files are kept up to date already, as " + have[at].name + ", with no program that is told. To name one: sudo rootwell-deliver remove " + have[at].name + ", and then start this again. Nothing was changed")
+		}
+		return s.join(ctx, t, have[at], p.place)
 	}
 	if p.Look == "" && p.reads() {
 		if err := s.where(ctx, t, &p, fresh); err != nil {
@@ -141,11 +154,48 @@ func (s *Server) Add(ctx context.Context, in io.Reader, out io.Writer) error {
 	if !p.valid() {
 		return errors.New("these files cannot be kept up to date from here. Nothing was changed")
 	}
-	return s.agree(ctx, t, p, fresh, have)
+	return s.agree(ctx, t, p, fresh)
+}
+
+// how says how the program of p comes to read new files.
+func (s *Server) how(ctx context.Context, p place) string {
+	is, err := s.state(ctx, p)
+	switch {
+	case p.Container != "":
+		return fmt.Sprintf("it sends %s the signal HUP, and on that the program there has to read them", p.program())
+	case err == nil && !is.reloads:
+		return fmt.Sprintf("it restarts %s, which cannot read new files while it runs: it is away for a moment", p.program())
+	}
+	return fmt.Sprintf("it has %s read them, without a break", p.program())
+}
+
+// join has one more program told of the files of the place p.
+func (s *Server) join(ctx context.Context, t talk, p, more place) error {
+	t.say("\nRootwell keeps these files up to date already, as %s:\n\n", p.name)
+	for _, file := range p.files() {
+		t.say("  %s\n", file)
+	}
+	t.say("\nOnce %s took them, %s.\nIt cannot see which certificate %s shows, and takes its word.\n", p.program(), s.how(ctx, more), more.program())
+	if answer, err := t.ask("Type yes to allow this:"); err != nil {
+		return err
+	} else if !strings.EqualFold(answer, "yes") {
+		return ErrStopped
+	}
+	if err := s.save(ctx, p, func(was place) (place, error) {
+		was.Also = append(slices.Clone(was.Also), more.called())
+		if !was.valid() {
+			return place{}, errors.New("that is one program too many for " + was.name + ". Nothing was changed")
+		}
+		return was, nil
+	}); err != nil {
+		return err
+	}
+	t.say("\nDone. %s is told from the next certificate on.\n", strings.ToUpper(more.program()[:1])+more.program()[1:])
+	return nil
 }
 
 // agree says what will be done from then on, and does it after a yes.
-func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool, have []place) error {
+func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool) error {
 	verb := "replaces"
 	if fresh {
 		verb = "makes, with a placeholder in them for now, and later replaces"
@@ -155,17 +205,16 @@ func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool, have []
 		t.say("  %s\n", file)
 	}
 	t.say("\nIt does so only with a certificate for %s.\n", every(p.Names))
-	is, err := s.state(ctx, p.place)
-	switch {
-	case !p.reads():
+	if !p.reads() {
 		t.say("No program is told of it: what reads the files has to notice by itself.\n")
-	case err == nil && !is.reloads:
-		t.say("Then it restarts %s, which cannot read new files while it runs: it is away for a moment.\n", p.program())
-	default:
-		t.say("Then it has %s read them, without a break.\n", p.program())
+	} else {
+		t.say("Then %s.\n", s.how(ctx, p.place))
 	}
 	if p.Look == "" && p.reads() {
 		t.say("It cannot see which certificate %s shows, and takes its word.\n", p.program())
+	}
+	for _, o := range p.others() {
+		t.say("After that %s. It takes the word of %s for it.\n", s.how(ctx, o), o.program())
 	}
 	answer, err := t.ask("Type yes to allow this:")
 	if err != nil {
@@ -174,16 +223,25 @@ func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool, have []
 	if !strings.EqualFold(answer, "yes") {
 		return ErrStopped
 	}
+	s.deaf()
 	if fresh {
 		if err := s.placeholder(p.place); err != nil {
 			return errors.New("the files could not be made: " + err.Error())
 		}
 	}
-	if err := s.save(ctx, p.place, have); err != nil {
+	if err := s.save(ctx, p.place, nil); err != nil {
 		return err
 	}
 	if fresh {
-		t.say("\nThe files are there. Put this into the settings of the website:\n\n%s\nThen have it read them: sudo systemctl reload %s\n", lines(p.place), p.Unit)
+		t.say("\nThe files are there. Put this into the settings of the website:\n\n%s\nThen have it read them", lines(p.place))
+		switch {
+		case p.Container != "":
+			t.say(": sudo docker restart %s\n", p.Container)
+		case p.Unit != "":
+			t.say(": sudo systemctl reload %s\n", p.Unit)
+		default:
+			t.say(".\n")
+		}
 	}
 	if s.open4all(p.place) {
 		t.say("\nEvery account on this server can read the key. If only root is to read it: sudo chmod o-r %s\n", p.files()[len(p.files())-1])
@@ -191,9 +249,6 @@ func (s *Server) agree(ctx context.Context, t talk, p found, fresh bool, have []
 	t.say("\nDone. Now open the certificate in Rootwell, choose “Put it on this server”, and pick: %s\n", p.name)
 	return nil
 }
-
-// reads reports whether a program is to be told.
-func (p place) reads() bool { return p.Unit != "" || p.Container != "" }
 
 // search finds what the web servers that run here use. others are lines about what
 // cannot be offered.
@@ -208,11 +263,22 @@ func (s *Server) search(ctx context.Context, have []place) (all []found, others 
 				others = append(others, apart(p, u.chain))
 				continue
 			}
+			joins := ""
 			if at := slices.IndexFunc(have, func(h place) bool { return overlap(h, p) }); at >= 0 {
-				others = append(others, "Kept up to date already: "+have[at].name)
-				continue
+				if h := have[at]; !h.reads() || !slices.Equal(h.files(), p.files()) || slices.Contains(h.programs(), p.called()) {
+					others = append(others, "Kept up to date already: "+h.name)
+					continue
+				}
+				joins = have[at].name
 			}
-			if slices.ContainsFunc(all, func(f found) bool { return overlap(f.place, p) }) {
+			if at := slices.IndexFunc(all, func(f found) bool { return overlap(f.place, p) }); at >= 0 {
+				switch f := &all[at]; {
+				case slices.Contains(f.programs(), p.called()):
+				case joins == "" && slices.Equal(f.files(), p.files()):
+					f.Also = append(f.Also, p.called())
+				default:
+					others = append(others, fmt.Sprintf("Left out: %s, which %s uses: %s uses one of them too. Start this again for it afterwards.", strings.Join(p.files(), " and "), p.program(), f.program()))
+				}
 				continue
 			}
 			is, err := s.current(p)
@@ -224,7 +290,7 @@ func (s *Server) search(ctx context.Context, have []place) (all []found, others 
 			if len(p.Names) > handover.MaxNames {
 				continue
 			}
-			f := found{p, is}
+			f := found{place: p, is: is, joins: joins}
 			s.find(ctx, &f, "443")
 			all = append(all, f)
 		}
@@ -500,7 +566,7 @@ func nameFor(name string, have []place) string {
 
 func date(t time.Time) string { return t.UTC().Format("2 January 2006") }
 
-// some names the first of names, and every all of them.
+// some names the first of names.
 func some(names []string) string {
 	switch n := len(names); {
 	case n == 0:
@@ -509,13 +575,6 @@ func some(names []string) string {
 		return strings.Join(names[:3], ", ") + fmt.Sprintf(" and %d more", n-3)
 	}
 	return strings.Join(names, ", ")
-}
-
-func every(names []string) string {
-	if n := len(names); n > 1 {
-		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
-	}
-	return names[0]
 }
 
 // lines are what the settings of a new website need.
@@ -581,8 +640,10 @@ func writeNew(in *os.Root, name string, data []byte, mode fs.FileMode) error {
 	return errors.Join(err, f.Chmod(mode), f.Sync(), f.Close())
 }
 
-// save keeps the place p beside those there are, and has systemd listen for Rootwell.
-func (s *Server) save(ctx context.Context, p place, have []place) error {
+// save keeps the place p beside those there are, or what edit makes of the one of that
+// name, and has systemd listen for Rootwell.
+func (s *Server) save(ctx context.Context, p place, edit func(place) (place, error)) error {
+	s.deaf()
 	if err := os.MkdirAll(s.at(Places), 0o755); err != nil { // #nosec G301 -- it holds paths, and no secret
 		return err
 	}
@@ -591,22 +652,72 @@ func (s *Server) save(ctx context.Context, p place, have []place) error {
 		return err
 	}
 	defer free()
+	// Somebody else may have added or removed one since the questions began.
+	have, _, err := s.places()
+	if err != nil {
+		return err
+	}
 	at := s.at(path.Join(Places, p.name+".json"))
-	if _, err := os.Lstat(at); !errors.Is(err, fs.ErrNotExist) {
-		return errors.New(at + " is there already. Nothing was changed")
+	before := ""
+	if edit == nil {
+		if _, err := os.Lstat(at); !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(at + " is there already. If nothing is kept up to date by that name, take it away first: sudo rootwell-deliver remove " + p.name)
+		}
+		if slices.ContainsFunc(have, func(h place) bool { return overlap(h, p) }) {
+			return errors.New("these files are kept up to date already. Nothing was changed")
+		}
+	} else {
+		was, err := s.place(p.name)
+		if err != nil {
+			return errors.New("there is no " + p.name + " any more. Nothing was changed")
+		}
+		before = was.written()
+		if p, err = edit(was); err != nil {
+			return err
+		}
 	}
 	if err := writeWhole(at, p.written(), 0o644); err != nil {
 		return err
 	}
-	if err := s.arrange(ctx, append(slices.Clone(have), p)); err != nil {
-		_ = errors.Join(os.Remove(at), s.arrange(ctx, have))
-		return errors.New("systemd did not take it, so nothing is kept up to date: " + err.Error())
+	now, _, err := s.places()
+	if err == nil {
+		err = s.arrange(ctx, now)
+	}
+	if err != nil {
+		if before == "" {
+			err = errors.Join(err, os.Remove(at))
+		} else {
+			err = errors.Join(err, writeWhole(at, before, 0o644))
+		}
+		_ = s.arrange(ctx, have)
+		return errors.New("systemd did not take it, so nothing was changed: " + err.Error())
 	}
 	return nil
 }
 
+// Repair has systemd begin anew with the places there are.
+func (s *Server) Repair(ctx context.Context, out io.Writer) error {
+	s.deaf()
+	free, err := s.lock(ctx)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s.List(ctx, out)
+	}
+	if err != nil {
+		return err
+	}
+	defer free()
+	all, _, err := s.places()
+	if err != nil {
+		return err
+	}
+	if err := s.arrange(ctx, all); err != nil {
+		return errors.New("systemd did not take it: " + err.Error())
+	}
+	return s.List(ctx, out)
+}
+
 // List says which places there are, and what is in them.
-func (s *Server) List(out io.Writer) error {
+func (s *Server) List(ctx context.Context, out io.Writer) error {
 	t := talk{out: out}
 	all, damaged, err := s.places()
 	if err != nil {
@@ -628,13 +739,17 @@ func (s *Server) List(out io.Writer) error {
 		}
 		t.say("%s\n  %s\n  %s\n", p.name, what, strings.Join(p.files(), " and "))
 		if p.reads() {
-			t.say("  read by %s\n", p.program())
+			t.say("  read by %s\n", p.readers())
 		}
 	}
-	if damaged > 0 {
-		return fmt.Errorf("%d more in %s cannot be used, and are left alone: rootwell-deliver did not make them, or somebody else than root can change them", damaged, Places)
+	var wrong []error
+	if len(damaged) > 0 {
+		wrong = append(wrong, fmt.Errorf("these in %s cannot be used: %s. rootwell-deliver did not make them so, or somebody else than root can change them. Take each away with sudo rootwell-deliver remove and its name, and add it again", Places, strings.Join(damaged, ", ")))
 	}
-	return nil
+	if len(all) > 0 && !s.arranged(ctx, all) {
+		wrong = append(wrong, errors.New("systemd does not listen for Rootwell as it should. This puts it right: sudo rootwell-deliver repair"))
+	}
+	return errors.Join(wrong...)
 }
 
 // Remove forgets the place name. The files stay as they are; the older key beside
@@ -643,6 +758,7 @@ func (s *Server) Remove(ctx context.Context, name string, out io.Writer) error {
 	if !handover.ValidName(name) {
 		return errors.New("there is no place of that name")
 	}
+	s.deaf()
 	free, err := s.lock(ctx)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
