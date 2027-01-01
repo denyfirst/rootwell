@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,9 +34,18 @@ func (e *Engine) begin(r Renewal, trial bool, s sight) error {
 	if !trial {
 		var m made
 		if err := e.read(func(t *vault.Tx) (err error) {
-			m, err = e.made(t, r.Names, now)
-			return err
-		}); err != nil {
+			if m, err = e.made(t, r.Names, now); err != nil {
+				return err
+			}
+			if err := e.certificates.Room(t); errors.Is(err, certstore.ErrFull) {
+				return err
+			} else if err != nil {
+				return ErrUnavailable
+			}
+			return nil
+		}); errors.Is(err, certstore.ErrFull) {
+			return e.failed(r, err) // before one is made that would have no place
+		} else if err != nil {
 			return err
 		}
 		most := perWeek
@@ -120,14 +130,24 @@ var pauses = []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.H
 
 // failed writes down that a try failed, and when the next may begin. The order ends
 // with it, and its key goes, unless the certificate may have been made already: then
-// the same order is asked for it again, for a day.
+// the same order is asked for it again, for a day. Where somebody else may have the key,
+// the certificate has to be known to be revoked, and is asked for as long as the order
+// lasts.
 func (e *Engine) failed(r Renewal, cause error) error {
 	why, now := explain(cause), e.now()
-	keep := r.Order != nil && r.Order.Step == Finishing && !why.over && now.Sub(r.Order.Began) < pauses[len(pauses)-1]
+	patience := pauses[len(pauses)-1]
+	if r.Order != nil && r.Order.Exposed {
+		patience = week
+	}
+	keep := r.Order != nil && r.Order.Step == Finishing && !why.over && now.Sub(r.Order.Began) < patience
 	return handled(e.change(r, keep || r.Order == nil, func(t *vault.Tx, r *Renewal) error {
-		trouble := Trouble{Reason: why.reason, Names: why.names, Since: now, Tries: 1}
-		if r.Trouble != nil {
-			trouble.Since, trouble.Tries = r.Trouble.Since, r.Trouble.Tries+1
+		trouble := Trouble{Reason: why.reason, Names: ofThese(why.names, r.Names), Since: now, Tries: 1}
+		if was := r.Trouble; was != nil {
+			trouble.Since, trouble.Tries = was.Since, was.Tries+1
+			// Those that Rootwell refused count for its limit, which then says less than why.
+			if why.reason == OwnLimit && (was.Reason == NotTaken || was.Reason == ClockBehind) {
+				trouble.Reason = was.Reason
+			}
 		}
 		r.Trouble, r.Last = &trouble, now
 		r.Next = now.Add(min(max(pauses[min(trouble.Tries, len(pauses))-1], why.wait), longest))
@@ -137,6 +157,14 @@ func (e *Engine) failed(r Renewal, cause error) error {
 		r.Order = nil
 		return remove(t, kindNewKey, r.ID)
 	}))
+}
+
+// ofThese are those of told that are names of the certificate. Let's Encrypt says them,
+// and writes a wildcard without its star.
+func ofThese(told, names []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		return !slices.Contains(told, n) && !slices.Contains(told, strings.TrimPrefix(n, "*."))
+	})
 }
 
 // step moves the order of r to step.
@@ -210,11 +238,11 @@ func (e *Engine) proving(ctx context.Context, r Renewal) error {
 			all = append(all, q)
 			continue
 		}
-		record, err := dns.Follow(ctx, p.Record)
+		record, err := ends(ctx, dns, p.Record)
 		var place opened
 		var zone string
 		if err == nil {
-			place, zone, err = home(ctx, homes, record)
+			place, zone, err = home(ctx, dns, homes, record)
 		}
 		if broken(ctx, err) {
 			return err

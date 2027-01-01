@@ -104,13 +104,19 @@ WantedBy=basic.target
 			folders = append(folders, "-"+dir) // one that is gone must not stop the others
 		}
 		if at, err := netip.ParseAddrPort(p.Look); err == nil {
-			addresses = append(addresses, at.Addr().String())
+			addresses = append(append(addresses, at.Addr().String()), p.Networks...)
 		}
 	}
 	slices.Sort(folders)
 	slices.Sort(addresses)
 	writable := made + "[Service]\nReadWritePaths=" + strings.Join(slices.Compact(folders), " ") + "\n"
 	files[serviceUnit+dropIn] = writable + "IPAddressAllow=" + strings.Join(slices.Compact(addresses), " ") + "\n"
+	if slices.ContainsFunc(all, func(p place) bool {
+		return p.Container != "" || slices.ContainsFunc(p.others(), func(o place) bool { return o.Container != "" })
+	}) {
+		// The program in a container may run as another user, who gets a signal all the same.
+		files[serviceUnit+dropIn] += "CapabilityBoundingSet=CAP_KILL\n"
+	}
 	files[finishUnit+dropIn] = writable
 	return files
 }
@@ -152,6 +158,18 @@ func (s *Server) arrange(ctx context.Context, all []place) error {
 	}
 	_, err := s.run(ctx, systemctl, "enable", "--now", "--", socketUnit)
 	return err
+}
+
+// arranged reports whether systemd has what it needs for the places all, and listens.
+func (s *Server) arranged(ctx context.Context, all []place) bool {
+	for name, content := range unitFiles(all) {
+		is, err := os.ReadFile(s.at(path.Join(units, name))) // #nosec G304 -- a name of our own
+		if err != nil || string(is) != content {
+			return false
+		}
+	}
+	said, err := s.run(ctx, systemctl, "is-active", "--", socketUnit)
+	return err == nil && strings.TrimSpace(said) == "active"
 }
 
 // writeWhole puts content into the file at, all of it or nothing.

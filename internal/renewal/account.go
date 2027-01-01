@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"strings"
 
 	"github.com/denyfirst/rootwell/internal/keymatch"
 	"github.com/denyfirst/rootwell/internal/letsencrypt"
@@ -140,8 +141,15 @@ func (e *Engine) Agree(ctx context.Context, terms string) error {
 		return err
 	}
 	defer e.give()
-	address, err := e.register(ctx, terms, false)
-	if errors.Is(err, letsencrypt.ErrAccount) {
+	if !strings.HasPrefix(terms, "https://") { // nobody read those
+		return letsencrypt.ErrTerms
+	}
+	lost, err := e.lost(ctx)
+	if err != nil {
+		return err
+	}
+	address, err := e.register(ctx, terms, lost)
+	if errors.Is(err, letsencrypt.ErrAccount) && !lost {
 		// The account was closed, and its key never gets another.
 		address, err = e.register(ctx, terms, true)
 	}
@@ -158,6 +166,30 @@ func (e *Engine) Agree(ctx context.Context, terms string) error {
 	}
 	e.rouse()
 	return nil
+}
+
+// lost reports whether there was an account, and Let's Encrypt knows none for its key any
+// more. Whoever has a copy of that key may have given the account another one. So the
+// key is known to somebody, and no new account gets it.
+func (e *Engine) lost(ctx context.Context) (bool, error) {
+	var was Account
+	if err := e.read(func(t *vault.Tx) error {
+		a, k, _, err := e.keys(t)
+		clear(k.Key)
+		clear(k.Next)
+		was = a
+		return err
+	}); err != nil || was.Address == "" {
+		return false, err
+	}
+	a, err := e.account(ctx)
+	if err == nil {
+		_, err = a.Account(ctx)
+	}
+	if errors.Is(err, letsencrypt.ErrAccount) {
+		return true, nil
+	}
+	return false, err
 }
 
 // register opens an account and returns its address. The key is sealed before Let's
@@ -200,9 +232,6 @@ func (e *Engine) NewAccountKey(ctx context.Context) error {
 	}
 	defer e.give()
 	a, err := e.account(ctx) // ends an earlier change first
-	if errors.Is(err, letsencrypt.ErrAccount) {
-		return ErrNoAccount
-	}
 	if err != nil {
 		return err
 	}

@@ -5,10 +5,14 @@
 // zone, and lets it read its own limits. So a token that could do more is refused
 // before it is used: one that can manage tokens could give itself any power, and
 // one that writes by default, or anything but TXT, or in a zone that holds
-// something else than proofs, could move a website or its mail.
+// something else than proofs, could move a website or its mail. deSEC does not show a
+// token whether it may also make or delete domains. Those made on its pages may not,
+// and to delete one takes the right to write all that is in it.
 //
 // The client adds and removes only its own values, so another value in the same
-// record set stays. It follows no redirect, sends the token to deSEC alone and
+// record set stays. deSEC takes whole sets alone, and not on the condition that they
+// are as they were read: what another program writes in the moment between is lost, so
+// all are read at once, right before they are written. It follows no redirect, sends the token to deSEC alone and
 // over HTTPS, reads bounded answers, and never puts the token or anything deSEC
 // sent into an error.
 package desec
@@ -82,6 +86,10 @@ type Client struct {
 	calls    *dnsplace.Calls
 	id       string
 	token    string
+	// domains are the account's, once they were asked for. They are nil where deSEC has
+	// more than it lists at once.
+	domains []string
+	listed  bool
 }
 
 // New returns a client of deSEC with the token whose ID is id.
@@ -261,35 +269,78 @@ func (c *Client) onlyProofs(ctx context.Context, zone string) error {
 }
 
 // Zone returns the account's zone that holds record, when grants let the token
-// write there.
+// write there. deSEC lets few questions through in a minute, so it is not asked about a
+// record no grant is for, and for its domains only once.
 func (c *Client) Zone(ctx context.Context, grants []Grant, record string) (string, error) {
 	if !dnsname.Record(record) {
 		return "", ErrInput
 	}
-	var zones []struct {
-		Name string `json:"name"`
+	if !slices.ContainsFunc(grants, func(g Grant) bool { return g.Holds(record) }) {
+		return "", ErrElsewhere
 	}
-	status, err := c.do(ctx, http.MethodGet, "domains/", url.Values{"owns_qname": {record}}, nil, &zones)
+	zone, err := c.zoneOf(ctx, record)
 	switch {
 	case err != nil:
 		return "", err
-	case status != http.StatusOK:
-		return "", failure(status)
-	case len(zones) == 0:
+	case zone == "":
 		return "", ErrNoZone
-	case len(zones) > 1:
-		return "", ErrAnswer
-	}
-	zone := zones[0].Name
-	if _, ok := dnsname.Under(record, zone); !ok || !dnsname.Record(zone) {
-		return "", ErrAnswer
-	}
-	if !slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Zone == zone && (g.Record == "" || g.Record == record)
-	}) {
+	case !slices.ContainsFunc(grants, func(g Grant) bool { return g.Zone == zone && g.Holds(record) }):
 		return "", ErrElsewhere
 	}
 	return zone, nil
+}
+
+// zoneOf returns the account's zone that holds record, or "".
+func (c *Client) zoneOf(ctx context.Context, record string) (string, error) {
+	if !c.listed {
+		names, status, err := c.names(ctx, nil)
+		if err == nil && status != http.StatusOK && status != http.StatusBadRequest {
+			err = failure(status)
+		}
+		if err != nil {
+			return "", err
+		}
+		c.domains, c.listed = names, true
+	}
+	all := c.domains
+	if all == nil { // too many for one answer: it is asked who holds this one
+		names, status, err := c.names(ctx, url.Values{"owns_qname": {record}})
+		switch {
+		case err != nil:
+			return "", err
+		case status != http.StatusOK:
+			return "", failure(status)
+		case len(names) > 1:
+			return "", ErrAnswer
+		}
+		all = names
+	}
+	zone := ""
+	for _, name := range all {
+		if _, in := dnsname.Under(record, name); in && len(name) > len(zone) {
+			zone = name
+		}
+	}
+	return zone, nil
+}
+
+// names are those of the account's domains that query is for, and nil when deSEC did
+// not list any.
+func (c *Client) names(ctx context.Context, query url.Values) ([]string, int, error) {
+	var zones []struct {
+		Name string `json:"name"`
+	}
+	status, err := c.do(ctx, http.MethodGet, "domains/", query, nil, &zones)
+	if err != nil || status != http.StatusOK {
+		return nil, status, err
+	}
+	names := []string{}
+	for _, z := range zones {
+		if dnsname.Record(z.Name) { // no other goes into an address
+			names = append(names, z.Name)
+		}
+	}
+	return names, status, nil
 }
 
 // rrset is a record set as deSEC writes and reads it.
@@ -337,13 +388,21 @@ func (c *Client) change(ctx context.Context, zone string, proofs []Proof, add bo
 		}
 		values[sub] = append(values[sub], quoted(p.Value))
 	}
-	var sets []rrset
 	shortest := 0
-	for _, sub := range subs {
-		set, found, err := c.read(ctx, zone, sub)
-		if err != nil {
+	if add {
+		var err error
+		if shortest, err = c.shortestTTL(ctx, zone); err != nil {
 			return err
 		}
+	}
+	// Nothing is asked between this and the change.
+	there, err := c.read(ctx, zone, subs)
+	if err != nil {
+		return err
+	}
+	var sets []rrset
+	for _, sub := range subs {
+		set := there[sub]
 		after, changed := slices.Clone(set.Records), false
 		for _, v := range values[sub] {
 			switch at := slices.Index(after, v); {
@@ -356,13 +415,8 @@ func (c *Client) change(ctx context.Context, zone string, proofs []Proof, add bo
 		if !changed {
 			continue
 		}
-		if !found {
-			if shortest == 0 {
-				if shortest, err = c.shortestTTL(ctx, zone); err != nil {
-					return err
-				}
-			}
-			set.TTL = shortest
+		if len(set.Records) == 0 {
+			set = rrset{Subname: &sub, Type: "TXT", TTL: shortest}
 		}
 		set.Records = after // none left takes the set away
 		sets = append(sets, set)
@@ -388,27 +442,65 @@ func (c *Client) change(ctx context.Context, zone string, proofs []Proof, add bo
 	return failure(status)
 }
 
-// read returns the TXT record set at sub in zone, and whether there is one.
-func (c *Client) read(ctx context.Context, zone, sub string) (rrset, bool, error) {
+// read returns the TXT record sets of zone at each of subs that has one.
+func (c *Client) read(ctx context.Context, zone string, subs []string) (map[string]rrset, error) {
+	there := map[string]rrset{}
+	var all []rrset
+	switch status, err := c.do(ctx, http.MethodGet, "domains/"+zone+"/rrsets/", url.Values{"type": {"TXT"}}, nil, &all); {
+	case err != nil:
+		return nil, err
+	case status == http.StatusNotFound:
+		return nil, ErrNoZone
+	case status == http.StatusBadRequest: // too many for one answer
+		for _, sub := range subs {
+			set, found, err := c.readOne(ctx, zone, sub)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				there[sub] = set
+			}
+		}
+		return there, nil
+	case status != http.StatusOK:
+		return nil, failure(status)
+	}
+	for _, set := range all {
+		switch {
+		case set.Subname == nil || set.Type != "TXT":
+			return nil, ErrAnswer
+		case !slices.Contains(subs, *set.Subname):
+			continue
+		case !set.whole():
+			return nil, ErrAnswer
+		}
+		there[*set.Subname] = set
+	}
+	return there, nil
+}
+
+// whole reports whether deSEC said all there is to say of a record set that is there.
+func (s rrset) whole() bool { return s.TTL >= 1 && s.TTL <= maxTTL && len(s.Records) > 0 }
+
+// readOne returns the TXT record set at sub in zone, and whether there is one.
+func (c *Client) readOne(ctx context.Context, zone, sub string) (rrset, bool, error) {
 	at := sub
 	if at == "" {
 		at = "@"
 	}
-	set := rrset{Subname: &sub, Type: "TXT"}
 	var got rrset
 	status, err := c.do(ctx, http.MethodGet, "domains/"+zone+"/rrsets/"+at+"/TXT/", nil, nil, &got)
 	switch {
 	case err != nil:
-		return set, false, err
+		return rrset{}, false, err
 	case status == http.StatusNotFound:
-		return set, false, nil
+		return rrset{}, false, nil
 	case status != http.StatusOK:
-		return set, false, failure(status)
-	case got.Subname == nil || *got.Subname != sub || got.Type != "TXT" || got.TTL < 1 || got.TTL > maxTTL || len(got.Records) == 0:
-		return set, false, ErrAnswer
+		return rrset{}, false, failure(status)
+	case got.Subname == nil || *got.Subname != sub || got.Type != "TXT" || !got.whole():
+		return rrset{}, false, ErrAnswer
 	}
-	set.TTL, set.Records = got.TTL, got.Records
-	return set, true, nil
+	return got, true, nil
 }
 
 // shortestTTL is the shortest time to live zone takes, so a proof that is gone is

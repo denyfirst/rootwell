@@ -349,6 +349,9 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .way > li[hidden] { display: none; }
 .way > li:last-child { padding-bottom: 0; }
 .way-mark { display: grid; place-items: center; width: 32px; height: 32px; color: var(--ink-faint); background: var(--paper-sunk); border-radius: var(--r-full); font-size: var(--fs-14); font-weight: 600; transition: color 0.2s, background-color 0.2s; }
+/* A step that stands alone has no number, and nothing leads on from it. */
+.way > li[data-alone] { display: block; }
+.way > li[data-alone] > .way-mark, .way > li[data-alone]::after { display: none; }
 [data-state="now"] > .way-mark { color: var(--on-accent); background: var(--accent); }
 [data-state="done"] > .way-mark { color: var(--strong); background: var(--strong-wash); }
 .way > li:not(:last-child)::after {
@@ -386,7 +389,7 @@ button.nav-item { width: 100%; border: 0; background: transparent; cursor: point
 .link-button:hover { text-decoration: underline; }
 
 /* ── Fields ─────────────────────────────────────────────────────────────── */
-.field { display: grid; gap: var(--sp-2); }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .field label, .label { font-size: var(--fs-14); font-weight: 600; color: var(--ink-soft); }
 .input, .select {
   width: 100%; min-height: var(--control); padding: 0 var(--sp-4);

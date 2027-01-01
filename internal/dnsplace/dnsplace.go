@@ -41,6 +41,8 @@ var (
 	// ErrBusy is a place that asks to wait longer than it is waited here. Wait says how
 	// long.
 	ErrBusy = errors.New("dns place: it asks to wait")
+	// ErrAddress is a server whose name leads to an address Rootwell does not go to.
+	ErrAddress = errors.New("dns place: the server is at an address that is not gone to")
 	// ErrAnswer is an answer that cannot be read, or is not expected.
 	ErrAnswer = errors.New("dns place: the answer could not be read")
 	// ErrDown is a place out of reach, or failing on its side.
@@ -57,6 +59,12 @@ type Proof struct {
 type Grant struct {
 	Zone   string `json:"zone"`
 	Record string `json:"record,omitempty"`
+}
+
+// Holds reports whether the proof at record is one of those g is for.
+func (g Grant) Holds(record string) bool {
+	_, inside := dnsname.Under(record, g.Zone)
+	return inside && (g.Record == "" || g.Record == record)
 }
 
 // Set is the proofs of one change that belong to one record.
@@ -167,7 +175,7 @@ func (p *Place) Zone(ctx context.Context, record string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !forProofs(zone, record) {
+	if !dnsname.ForProofs(record, zone) {
 		return "", ErrElsewhere // the key is not even asked
 	}
 	if _, err := p.look(ctx); err != nil {
@@ -185,13 +193,6 @@ func (p *Place) Zone(ctx context.Context, record string) (string, error) {
 		}
 	}
 	return zone, nil
-}
-
-// forProofs reports whether record is one in zone that only proofs are written at:
-// a name that begins with _acme-challenge, or any in a zone whose own name does.
-func forProofs(zone, record string) bool {
-	_, inside := dnsname.Under(record, zone)
-	return inside && dnsname.Record(record) && (dnsname.IsChallenge(record) || dnsname.IsChallenge(zone))
 }
 
 // Add shows proofs in zone.
@@ -219,7 +220,7 @@ func (p *Place) change(ctx context.Context, zone string, proofs []Proof, add boo
 		return ErrInput
 	}
 	for _, q := range proofs {
-		if !forProofs(zone, q.Record) || !dnsname.Proof(q.Value) {
+		if !dnsname.ForProofs(q.Record, zone) || !dnsname.Proof(q.Value) {
 			return ErrInput
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/denyfirst/rootwell/internal/azuredns"
@@ -79,6 +80,9 @@ func (g Given) read() (At, string, error) {
 // Give keeps the DNS key a person gives, as SetPlace does.
 func (e *Engine) Give(ctx context.Context, id string, g Given) (Place, error) {
 	at, secret, err := g.read()
+	if err == nil && at.Own != nil && dnsupdate.Inside(at.Own.Server) {
+		err = dnsplace.ErrAddress
+	}
 	if err != nil {
 		return Place{}, err
 	}
@@ -90,65 +94,234 @@ type Need struct {
 	Zone    string
 	Host    Host
 	Records []string
+	// Whole says that the key was for every record of the zone, and a new one is to be.
+	Whole bool
 	// Place is the ID of the place whose key is for this zone already, or "". Widen says
 	// that this key only has to be let write these records too; without it the key is
-	// not taken any more, and a new one takes its place.
+	// not taken any more, and a new one takes its place. Then Records are all it has to
+	// write, and not only what is missing.
 	Place string
 	Widen bool
 	// Lines make a key for them, or let that one write them, by where the zone is:
-	// route53, azure, bind or knot.
+	// route53, azure, bind or knot. There are none where no proof can be written so.
 	Lines map[string]string
 }
 
-// Needs gathers what paths lack, by zone. The keys there are are at places.
-func Needs(paths []Path, places []Place) []Need {
+// Found is where the proofs of some names would go, and what has to be made for that.
+type Found struct {
+	Paths []Path
+	Needs []Need
+	// Proofs is a domain for proofs alone that a saved key covers, or "": a CNAME into it
+	// is all that any other name needs.
+	Proofs string
+}
+
+// Look looks where the proofs of names would go, and says what is missing. Nothing is
+// written into any DNS.
+func (e *Engine) Look(ctx context.Context, names []string) (Found, error) {
+	paths, err := e.Paths(ctx, names)
+	if err != nil {
+		return Found{}, err
+	}
+	all, err := e.places()
+	if err != nil {
+		return Found{}, err
+	}
+	var failed error
+	needs := Needs(paths, all, func(p Place) []Need {
+		needs, err := e.anew(ctx, p)
+		failed = errors.Join(failed, err)
+		return needs
+	})
+	return Found{Paths: paths, Needs: needs, Proofs: ForProofs(all)}, failed
+}
+
+// Anew says what a new key needs to take the place of the one at id: all that this one
+// was for.
+func (e *Engine) Anew(ctx context.Context, id string) (Found, error) {
+	all, err := e.places()
+	if err != nil {
+		return Found{}, err
+	}
+	at := slices.IndexFunc(all, func(p Place) bool { return p.ID == id })
+	if at < 0 {
+		return Found{}, ErrNotFound
+	}
+	needs, err := e.anew(ctx, all[at])
+	if err != nil {
+		return Found{}, err
+	}
+	for i := range needs {
+		needs[i].write(nil)
+	}
+	return Found{Needs: needs, Proofs: ForProofs(all)}, nil
+}
+
+// anew are the records a new key in the place of p's has to write, by zone.
+func (e *Engine) anew(ctx context.Context, p Place) ([]Need, error) {
+	records, err := e.needed(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	var out []Need
+	for _, g := range p.Grants {
+		at := slices.IndexFunc(out, func(n Need) bool { return n.Zone == g.Zone })
+		if at < 0 {
+			at = len(out)
+			out = append(out, Need{Zone: g.Zone, Place: p.ID})
+		}
+		n := &out[at]
+		switch {
+		case p.DeSEC != nil && g.Record == "":
+			n.Whole, n.Records = true, nil
+		case g.Record != "": // deSEC says each by its name
+			if !n.Whole {
+				n.Records = append(n.Records, g.Record)
+			}
+		default:
+			if n.Records = within(records, g.Zone); len(n.Records) == 0 {
+				n.Records = []string{top(g.Zone)}
+			}
+		}
+	}
+	return out, nil
+}
+
+// top is the record that proves zone's own name.
+func top(zone string) string {
+	if dnsname.IsChallenge(zone) {
+		return zone
+	}
+	return dnsname.Challenge(zone)
+}
+
+// within are those of records that only proofs are written at in zone.
+func within(records []string, zone string) []string {
+	return slices.DeleteFunc(slices.Clone(records), func(r string) bool { return !dnsname.ForProofs(r, zone) })
+}
+
+// Needs gathers what paths lack, by zone. The keys there are are at places, and anew says
+// all that a new one in the place of one of them has to write.
+func Needs(paths []Path, places []Place, anew func(Place) []Need) []Need {
 	var out []Need
 	fresh := map[string]bool{}
 	for _, p := range paths {
-		if p.Place != "" || p.Zone == "" {
+		if p.Place != "" || p.Zone == "" || p.able {
 			continue
 		}
-		record := cmp.Or(p.Leads, p.Record)
+		record := p.at()
 		at := slices.IndexFunc(out, func(n Need) bool { return n.Zone == p.Zone })
 		if at < 0 {
 			at = len(out)
 			out = append(out, Need{Zone: p.Zone, Host: p.Host})
 		}
-		if p.Reason == KeyRefused || p.Reason == KeyTooWide {
+		if p.Reason == KeyRefused || p.Reason == KeyTooWide || p.Reason == Inside {
 			fresh[p.Zone] = true
 		}
 		if !slices.Contains(out[at].Records, record) {
 			out[at].Records = append(out[at].Records, record)
 		}
 	}
+	var all []Need // what is lacking comes first, and what else the same key is for after it
 	for i := range out {
 		n := &out[i]
-		access, app := "", ""
-		for _, p := range places {
-			if !slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Zone == n.Zone }) {
-				continue
-			}
-			n.Place, n.Widen, access, app = p.ID, !fresh[n.Zone], "", ""
-			switch {
-			case n.Widen && p.Route53 != nil:
-				access = p.Route53.AccessKey
-			case n.Widen && p.Azure != nil:
-				app = p.Azure.App
+		var at *Place
+		for j, p := range places {
+			if slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Zone == n.Zone }) {
+				at = &places[j]
 			}
 		}
-		n.Lines = map[string]string{}
-		for host, write := range map[string]func() (string, error){
-			"route53": func() (string, error) { return narrowkey.Route53(n.Zone, n.Records, access) },
-			"azure":   func() (string, error) { return narrowkey.Azure(n.Zone, n.Records, app) },
-			"bind":    func() (string, error) { return narrowkey.BIND(n.Zone, n.Records) },
-			"knot":    func() (string, error) { return narrowkey.Knot(n.Zone, n.Records) },
-		} {
-			if lines, err := write(); err == nil {
-				n.Lines[host] = lines
+		if at != nil {
+			n.Place, n.Widen = at.ID, !fresh[n.Zone]
+			n.Whole = slices.Contains(at.Grants, Grant{Zone: n.Zone}) && at.DeSEC != nil
+			if !n.Widen && anew != nil {
+				for _, m := range anew(*at) {
+					if m.Zone == n.Zone {
+						n.Records = dnsname.Sorted(append(n.Records, m.Records...))
+					} else if !slices.ContainsFunc(append(out, all...), func(o Need) bool { return o.Zone == m.Zone }) {
+						m.write(nil)
+						all = append(all, m)
+					}
+				}
 			}
+		}
+		n.write(at)
+	}
+	return append(out, all...)
+}
+
+// write writes the lines for n. Where a key only has to be let write more, it is at p.
+func (n *Need) write(p *Place) {
+	access, app := "", ""
+	if n.Widen && p.Route53 != nil {
+		access = p.Route53.AccessKey
+	}
+	if n.Widen && p.Azure != nil {
+		app = p.Azure.App
+	}
+	more := n.Widen && p.Own != nil
+	n.Lines = map[string]string{}
+	for host, write := range map[string]func() (string, error){
+		"route53": func() (string, error) { return narrowkey.Route53(n.Zone, n.Records, access) },
+		"azure":   func() (string, error) { return narrowkey.Azure(n.Zone, n.Records, app) },
+		"bind":    func() (string, error) { return narrowkey.BIND(n.Zone, n.Records, more) },
+		"knot":    func() (string, error) { return narrowkey.Knot(n.Zone, n.Records, more) },
+	} {
+		if lines, err := write(); err == nil {
+			n.Lines[host] = lines
 		}
 	}
-	return out
+}
+
+// places are those there is a key for.
+func (e *Engine) places() (all []Place, err error) {
+	err = e.read(func(t *vault.Tx) error {
+		all, err = places(t)
+		return err
+	})
+	return all, err
+}
+
+// needed are the records that the key at p has to write for all renewals together, so
+// that no renewal stops when another takes its place. Where the DNS does not say where
+// one leads, it counts as one that leads nowhere.
+func (e *Engine) needed(ctx context.Context, p Place) ([]string, error) {
+	var all []Renewal
+	if err := e.read(func(t *vault.Tx) (err error) {
+		all, err = renewals(t)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var records []string
+	for _, r := range all {
+		for _, name := range r.Names {
+			records = append(records, dnsname.Challenge(name))
+		}
+	}
+	records = dnsname.Sorted(records)
+	dns, err := e.resolver()
+	if err != nil {
+		dns = nil // none is asked
+	}
+	var wg sync.WaitGroup
+	turn := make(chan struct{}, 16)
+	for i := range records {
+		turn <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-turn }()
+			if dns == nil || ctx.Err() != nil {
+				return
+			}
+			if at, err := ends(ctx, dns, records[i]); err == nil {
+				records[i] = at
+			}
+		})
+	}
+	wg.Wait()
+	return slices.DeleteFunc(dnsname.Sorted(records), func(r string) bool {
+		return !slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Holds(r) && (p.DeSEC != nil || dnsname.ForProofs(r, g.Zone)) })
+	}), ctx.Err()
 }
 
 // ForProofs is the domain at deSEC which is for proofs alone, and in which a saved
@@ -179,7 +352,7 @@ func (r Renewal) Works(now time.Time) bool {
 func AfterRestore(v *vault.Store) (bool, error) {
 	holds := false
 	err := v.Update(func(t *vault.Tx) error {
-		for _, kind := range []string{kindRenewal, kindProof, "delivery"} {
+		for _, kind := range []string{kindRenewal, kindProof, kindRevoke, "delivery"} {
 			ids, err := t.IDs(kind)
 			if err != nil {
 				return err
@@ -227,10 +400,13 @@ var says = []struct {
 	{dnsplace.ErrPrivate, "This domain is private: nobody on the internet sees it, and Let's Encrypt does not either."},
 	{dnsplace.ErrKey, "The key was refused. Look whether all of it was pasted. One that was just made may need a minute."},
 	{dnsplace.ErrInput, "This is no key Rootwell can use. Look whether all of it was pasted."},
+	{dnsplace.ErrAddress, "This server is at an address Rootwell does not go to: its own machine, or where a cloud keeps its secrets. Use the address it has in your network."},
+	{dnsplace.ErrRefused, "The DNS server takes no changes, or not this one. Let it take changes with this key."},
 	{dnsplace.ErrBusy, "The DNS service asks to wait. Try again in a few minutes."},
 	{dnsplace.ErrDown, "The DNS service did not answer. Try again in a moment."},
 	{dnsplace.ErrAnswer, "The DNS service answered with something Rootwell cannot use."},
 
+	{letsencrypt.ErrAccount, "Let's Encrypt does not know Rootwell's account any more. If nobody of yours closed it, somebody has taken it. Agree to the terms again: that makes a new account, with a new key."},
 	{letsencrypt.ErrTerms, "The terms changed a moment ago. Read them again."},
 	{letsencrypt.ErrLimit, "Let's Encrypt asks to wait. Try again in an hour."},
 	{letsencrypt.ErrDown, "Let's Encrypt did not answer. Try again in a moment."},
@@ -240,9 +416,19 @@ var says = []struct {
 	{context.DeadlineExceeded, "It took too long. Try again in a moment."},
 }
 
+// NeedsTerms reports whether what a person asked for was not done because Rootwell has no
+// account at Let's Encrypt, or none any more. Agreeing to the terms makes one.
+func NeedsTerms(err error) bool {
+	return errors.Is(err, ErrNoAccount) || errors.Is(err, letsencrypt.ErrAccount)
+}
+
 // Say tells a person why what they asked for was not done. It holds nothing Let's
 // Encrypt or a DNS service sent.
 func Say(err error) string {
+	var less *Less
+	if errors.As(err, &less) {
+		return "This key may not write the proof at " + some(less.Records) + " yet, and the one before could. Let it write there, wait a minute, and save it again. Until then Rootwell keeps the key it has."
+	}
 	for _, s := range says {
 		if errors.Is(err, s.err) {
 			return s.text
@@ -251,13 +437,13 @@ func Say(err error) string {
 	return "Rootwell could not do that. Try again."
 }
 
-// normal returns names as a certificate for them has them, and whether Let's Encrypt
+// normal returns names as a certificate for them from Let's Encrypt has them, and whether Let's Encrypt
 // could give one.
 func normal(names []string) ([]string, bool) {
 	own := make([]string, len(names))
 	for i, name := range names {
 		own[i] = nameIn(name)
 	}
-	own = dnsname.Sorted(own)
+	own = dnsname.Needed(own)
 	return own, dnsname.Certificates(own)
 }

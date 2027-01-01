@@ -17,20 +17,23 @@ const maxChain = 5
 // certificate refuses every chain but the one that was asked for: its first
 // certificate has the key that was made for it and exactly the names asked for, is
 // for a server and valid at now, each is signed by the next, and they lead to one
-// of roots.
+// of roots. One that is all of this but begins later is ErrClock.
 func certificate(chain [][]byte, key []byte, names []string, roots *x509.CertPool, now time.Time) error {
 	bad := fail(ErrCertificate)
 	if len(chain) == 0 || len(chain) > maxChain || roots == nil {
 		return bad
 	}
+	at := now // or when the last of them begins
 	between := x509.NewCertPool()
 	var leaf, before *x509.Certificate
 	for i, der := range chain {
 		// certinspect refuses a key so large that checking a signature by it costs.
 		c, err := certinspect.ParseDER(der)
-		if err != nil || !bytes.Equal(c.Raw, der) || certverify.CheckCertificatePolicy(c) != nil ||
-			now.Before(c.NotBefore) || !now.Before(c.NotAfter) {
+		if err != nil || !bytes.Equal(c.Raw, der) || certverify.CheckCertificatePolicy(c) != nil || !now.Before(c.NotAfter) {
 			return bad
+		}
+		if at.Before(c.NotBefore) {
+			at = c.NotBefore
 		}
 		if i == 0 {
 			leaf = c
@@ -46,10 +49,13 @@ func certificate(chain [][]byte, key []byte, names []string, roots *x509.CertPoo
 		return bad
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots: roots, Intermediates: between, CurrentTime: now,
+		Roots: roots, Intermediates: between, CurrentTime: at,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, MaxConstraintComparisions: 10000,
 	}); err != nil {
 		return bad
+	}
+	if at.After(now) {
+		return fail(ErrClock)
 	}
 	return nil
 }

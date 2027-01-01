@@ -21,7 +21,8 @@ type renewer interface {
 	State() (renewal.State, error)
 	Alerts() ([]alerts.Certificate, error)
 	Terms(ctx context.Context) (string, error)
-	Paths(ctx context.Context, names []string) ([]renewal.Path, error)
+	Look(ctx context.Context, names []string) (renewal.Found, error)
+	Anew(ctx context.Context, id string) (renewal.Found, error)
 	Agree(ctx context.Context, terms string) error
 	NewAccountKey(ctx context.Context) error
 	Give(ctx context.Context, id string, given renewal.Given) (renewal.Place, error)
@@ -70,7 +71,9 @@ func (g *gate) work(messages io.Writer) (halt func()) {
 
 type renewalsOutput struct {
 	// Held says that nothing goes out since a restore, until a person says so.
-	Held        bool               `json:"held"`
+	Held bool `json:"held"`
+	// Silent says that no alert goes to anybody, whatever fails.
+	Silent      bool               `json:"silent"`
 	Account     *accountOutput     `json:"account"`
 	Places      []placeOutput      `json:"places"`
 	Renewals    []renewalOutput    `json:"renewals"`
@@ -142,8 +145,11 @@ type revocationOutput struct {
 	Certificate string    `json:"certificate"`
 	Names       []string  `json:"names"`
 	Ends        time.Time `json:"ends"`
+	// Waits says what keeps it from being revoked, and Asks that a person has to end that.
+	Waits string `json:"waits,omitempty"`
+	Asks  bool   `json:"asks,omitempty"`
 	// Now says that a person does not want to wait until nothing uses it. Done is when it
-	// was revoked, Text why it is not yet, and Next when another try may begin.
+	// was revoked, Text why the last try failed, and Next when another may begin.
 	Now  bool      `json:"now,omitempty"`
 	Done time.Time `json:"done,omitzero"`
 	Text string    `json:"text,omitempty"`
@@ -205,6 +211,9 @@ func (g *gate) renewalsState() (renewalsOutput, error) {
 		return renewalsOutput{}, err
 	}
 	out := renewalsOutput{Held: state.Held, Places: []placeOutput{}, Renewals: []renewalOutput{}, Waiting: []waitingOutput{}, Deliveries: []deliveryOutput{}, Revocations: []revocationOutput{}}
+	// Settings that cannot be read are no reason to say that there are none.
+	settings, _, err := g.alertStore.Settings()
+	out.Silent = err == nil && settings.Email == nil && settings.Telegram == nil
 	if a := state.Account; a.Address != "" {
 		out.Account = &accountOutput{Terms: a.Terms, Agreed: a.Agreed, Address: a.Address}
 	}
@@ -218,7 +227,11 @@ func (g *gate) renewalsState() (renewalsOutput, error) {
 		out.Renewals = append(out.Renewals, one)
 	}
 	for _, r := range state.Revocations {
-		out.Revocations = append(out.Revocations, revocationOutput{Certificate: r.Certificate, Names: r.Names, Ends: r.Ends, Now: r.Now, Done: r.Done, Text: r.Text(), Next: r.Next})
+		one := revocationOutput{Certificate: r.Certificate, Names: r.Names, Ends: r.Ends, Now: r.Now, Done: r.Done, Text: r.Text(), Next: r.Next}
+		if stands := state.Standing[r.Certificate]; !r.Now {
+			one.Waits, one.Asks = stands.Text, stands.Asks
+		}
+		out.Revocations = append(out.Revocations, one)
 	}
 	for _, w := range state.Waiting {
 		if !onItsWay(w.Certificate, delivered) {
@@ -252,7 +265,7 @@ type pathOutput struct {
 	// Servers are the names of the zone's name servers: they tell a person where it is.
 	Servers []string `json:"servers,omitempty"`
 	// Place is the DNS key that may write the proof there, or "". Text is then why one
-	// that is for it cannot be used, or why the DNS did not say more.
+	// that is for it cannot be used, or what in the DNS stands in its way.
 	Place string `json:"place,omitempty"`
 	Text  string `json:"text,omitempty"`
 }
@@ -261,6 +274,7 @@ type needOutput struct {
 	Zone    string            `json:"zone"`
 	Host    string            `json:"host,omitempty"`
 	Records []string          `json:"records"`
+	Whole   bool              `json:"whole,omitempty"` // every record of the zone, and not these alone
 	Place   string            `json:"place,omitempty"`
 	Widen   bool              `json:"widen,omitempty"`
 	Lines   map[string]string `json:"lines"`
@@ -274,32 +288,23 @@ type pathsOutput struct {
 	Proofs string `json:"proofs,omitempty"`
 }
 
-// lookForPaths looks where the proofs of names would go. With the ID of a DNS key it
-// says what a new one in its place needs, as if that one were refused.
+// lookForPaths looks where the proofs of names would go, and what is missing for that.
+// With the ID of a DNS key it says instead what a new one in its place has to write.
 func (g *gate) lookForPaths(ctx context.Context, names []string, replace string) (pathsOutput, error) {
-	paths, err := g.renewals.Paths(ctx, names)
+	look := func() (renewal.Found, error) { return g.renewals.Look(ctx, names) }
+	if replace != "" {
+		look = func() (renewal.Found, error) { return g.renewals.Anew(ctx, replace) }
+	}
+	found, err := look()
 	if err != nil {
 		return pathsOutput{}, err
 	}
-	for i := range paths {
-		if p := &paths[i]; replace != "" && p.Place == replace {
-			p.Place, p.Reason = "", renewal.KeyRefused
-		}
+	out := pathsOutput{Paths: []pathOutput{}, Needs: []needOutput{}, Proofs: found.Proofs}
+	for _, p := range found.Paths {
+		out.Paths = append(out.Paths, pathOutput{Record: p.Record, Names: p.Names, Leads: p.Leads, Zone: p.Zone, Host: string(p.Host), Servers: p.Servers, Place: p.Place, Text: p.Text()})
 	}
-	state, err := g.renewals.State()
-	if err != nil {
-		return pathsOutput{}, err
-	}
-	out := pathsOutput{Paths: []pathOutput{}, Needs: []needOutput{}, Proofs: renewal.ForProofs(state.Places)}
-	for _, p := range paths {
-		one := pathOutput{Record: p.Record, Names: p.Names, Leads: p.Leads, Zone: p.Zone, Host: string(p.Host), Servers: p.Servers, Place: p.Place}
-		if p.Reason != "" {
-			one.Text = p.Reason.Text(p.Names)
-		}
-		out.Paths = append(out.Paths, one)
-	}
-	for _, n := range renewal.Needs(paths, state.Places) {
-		out.Needs = append(out.Needs, needOutput{Zone: n.Zone, Host: string(n.Host), Records: n.Records, Place: n.Place, Widen: n.Widen, Lines: n.Lines})
+	for _, n := range found.Needs {
+		out.Needs = append(out.Needs, needOutput{Zone: n.Zone, Host: string(n.Host), Records: append([]string{}, n.Records...), Whole: n.Whole, Place: n.Place, Widen: n.Widen, Lines: n.Lines})
 	}
 	return out, nil
 }
@@ -454,7 +459,14 @@ func renewalRefused(w http.ResponseWriter, err error) {
 		http.Error(w, "the renewals could not be read or kept", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusConflict, map[string]string{"error": renewal.Say(err)})
+	writeJSON(w, http.StatusConflict, refusalOutput{renewal.Say(err), renewal.NeedsTerms(err)})
+}
+
+// refusalOutput is what a person reads, and whether agreeing to the terms of Let's
+// Encrypt mends it.
+type refusalOutput struct {
+	Error string `json:"error"`
+	Terms bool   `json:"terms,omitempty"`
 }
 
 type deliveryInput struct {

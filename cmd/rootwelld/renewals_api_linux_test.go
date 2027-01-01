@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/denyfirst/rootwell/internal/alerts"
 	"github.com/denyfirst/rootwell/internal/delivery"
 	"github.com/denyfirst/rootwell/internal/handover"
 	"github.com/denyfirst/rootwell/internal/renewal"
@@ -56,8 +57,10 @@ func (a *abroad) ask(format string, args ...any) error {
 func (a *abroad) Terms(context.Context) (string, error)       { return theirTerms, a.ask("terms") }
 func (a *abroad) Agree(_ context.Context, terms string) error { return a.ask("agree %s", terms) }
 func (a *abroad) NewAccountKey(context.Context) error         { return a.ask("account key") }
-func (a *abroad) Paths(_ context.Context, names []string) ([]renewal.Path, error) {
-	return a.paths, a.ask("paths %s", names)
+func (a *abroad) Look(_ context.Context, names []string) (renewal.Found, error) {
+	err := a.ask("paths %s", names)
+	state, stateErr := a.Engine.State()
+	return renewal.Found{Paths: a.paths, Needs: renewal.Needs(a.paths, state.Places, nil), Proofs: renewal.ForProofs(state.Places)}, errors.Join(err, stateErr)
 }
 func (a *abroad) Give(_ context.Context, id string, g renewal.Given) (renewal.Place, error) {
 	return renewal.Place{ID: "new", At: renewal.At{DeSEC: &renewal.DeSEC{TokenID: g.Token}}, Grants: []renewal.Grant{{Zone: "proofs.example.net"}}}, a.ask("key %q %s", id, g.Token)
@@ -155,8 +158,20 @@ func kept(t *testing.T, e *testEnv, cookie *http.Cookie, name string) string {
 
 func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 	g, cookie, e := readyGate(t)
-	if out, _ := renewalsOf(t, e, cookie); out.Held || out.Account != nil || out.Places == nil || out.Renewals == nil || out.Waiting == nil || out.Deliveries == nil || out.Revocations == nil {
+	if out, _ := renewalsOf(t, e, cookie); !out.Silent || out.Held || out.Account != nil || out.Places == nil || out.Renewals == nil || out.Waiting == nil || out.Deliveries == nil || out.Revocations == nil {
 		t.Fatalf("with nothing yet: %+v", out)
+	}
+	if err := g.alertStore.SetTelegram(alerts.Telegram{Token: "123456789:AAH-synthetic_token_for_tests_only_000", ChatID: "42"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); out.Silent {
+		t.Error("with Telegram somebody hears of it")
+	}
+	if err := errors.Join(g.alertStore.Remove("telegram"), g.alertStore.SetEmail(alerts.Email{Host: "mail.example.org", Port: 465, Security: "tls", From: "a@example.org", To: []string{"b@example.org"}}, false)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); out.Silent {
+		t.Error("with mail somebody hears of it")
 	}
 	atHome(g)
 	plant(t, e.v)
@@ -198,6 +213,16 @@ func TestLinuxRenewalsAreShownWithoutASecret(t *testing.T) {
 	}
 	if out, _ := renewalsOf(t, e, cookie); len(out.Renewals) != 1 {
 		t.Errorf("after it: %+v", out.Renewals)
+	}
+
+	// Alert settings that cannot be read hide nothing here, and are not said to be none.
+	if err := e.v.Update(func(tx *vault.Tx) error {
+		return tx.Put("alert-settings", e.v.Index("alert-settings", "alert-settings"), []byte(`{"SECRET":1}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := renewalsOf(t, e, cookie); out.Silent || len(out.Renewals) != 1 {
+		t.Errorf("with settings that cannot be read: %+v", out)
 	}
 
 	// One that cannot be read says so, and nothing else.
@@ -302,14 +327,37 @@ func TestLinuxTheWaysOfTheProofsAreShown(t *testing.T) {
 		out.Needs[1].Place == "" || !out.Needs[1].Widen || !strings.Contains(out.Needs[1].Lines["route53"], "AKIAIOSFODNN7EXAMPLE") || out.Proofs != "proofs.example.net" {
 		t.Errorf("%+v", out)
 	}
-	// A new key for one that still works: the lines make another in its place.
-	place := out.Needs[1].Place
-	a.paths = []renewal.Path{{Record: "_acme-challenge.b.example.org", Names: []string{"b.example.org"}, Zone: "example.org", Host: renewal.HostRoute53, Servers: []string{"ns-1.awsdns-01.org"}, Place: place}}
+	// A new key for one that still works: the lines make another in its place, for all that
+	// this one is for. Nothing else is asked for it.
+	a.asked = nil
+	for _, c := range []struct {
+		zone, record, line string
+		whole              bool
+	}{{"example.org", "_acme-challenge.example.org", "create-access-key", false}, {"proofs.example.net", "", "", true}} {
+		state, err := a.Engine.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		place := state.Places[slices.IndexFunc(state.Places, func(p renewal.Place) bool { return p.Grants[0].Zone == c.zone })].ID
+		out = pathsOutput{}
+		if w := post(t, e, cookie, "/api/renewals/paths", map[string]any{"id": place}); w.code != http.StatusOK || json.Unmarshal(w.body, &out) != nil {
+			t.Fatalf("%d %s", w.code, w.body)
+		}
+		if len(out.Needs) != 1 || out.Needs[0].Place != place || out.Needs[0].Widen || out.Needs[0].Whole != c.whole || out.Needs[0].Zone != c.zone || strings.Join(out.Needs[0].Records, " ") != c.record ||
+			!strings.Contains(out.Needs[0].Lines["route53"], c.line) || out.Paths == nil || len(out.Paths) != 0 || len(a.asked) != 0 {
+			t.Errorf("%+v, asked was %q", out, a.asked)
+		}
+	}
+	if w := post(t, e, cookie, "/api/renewals/paths", map[string]any{"id": "0123456789abcdef0123456789abcdef"}); w.code != http.StatusConflict {
+		t.Errorf("a new key for none: %d %s", w.code, w.body)
+	}
+	// A CNAME that stands in the way is named.
+	a.paths = []renewal.Path{{Record: "_acme-challenge.b.example.org", Names: []string{"b.example.org"}, Leads: "www.example.org", Astray: true, Zone: "example.org", Servers: []string{"ns-1.awsdns-01.org"}}}
 	out = pathsOutput{}
-	if w := post(t, e, cookie, "/api/renewals/paths", map[string]any{"names": []string{"b.example.org"}, "id": place}); w.code != http.StatusOK || json.Unmarshal(w.body, &out) != nil {
+	if w := post(t, e, cookie, "/api/renewals/paths", map[string]any{"names": []string{"b.example.org"}}); w.code != http.StatusOK || json.Unmarshal(w.body, &out) != nil {
 		t.Fatalf("%d %s", w.code, w.body)
 	}
-	if len(out.Needs) != 1 || out.Needs[0].Place != place || out.Needs[0].Widen || !strings.Contains(out.Needs[0].Lines["route53"], "create-access-key") || out.Paths[0].Servers[0] != "ns-1.awsdns-01.org" {
+	if !strings.Contains(out.Paths[0].Text, "leads to www.example.org, where no proof is written") || out.Paths[0].Servers[0] != "ns-1.awsdns-01.org" {
 		t.Errorf("%+v", out)
 	}
 	a.err = renewal.ErrNames
@@ -366,7 +414,16 @@ func TestLinuxOneQuestionIsOutAtATime(t *testing.T) {
 func TestLinuxStolenKeysAreShownAndSaid(t *testing.T) {
 	g, cookie, e := readyGate(t)
 	a, _ := atHome(g)
+	// What agreeing to the terms mends says so, and nothing else does.
+	a.err = renewal.ErrNoAccount
+	if w := post(t, e, cookie, "/api/renewals/account-key", map[string]any{}); w.code != http.StatusConflict || !strings.Contains(string(w.body), `"terms":true`) {
+		t.Errorf("another key without an account: %d %s", w.code, w.body)
+	}
+	a.err = nil
 	plant(t, e.v)
+	if w := post(t, e, cookie, "/api/renewals/off", map[string]any{"id": "0123456789abcdef0123456789abcdef"}); w.code != http.StatusConflict || strings.Contains(string(w.body), "terms") {
+		t.Errorf("a refusal for another reason: %d %s", w.code, w.body)
+	}
 	fingerprint := kept(t, e, cookie, "shop.example.org")
 	on := post(t, e, cookie, "/api/renewals/on", map[string]any{"fingerprint": fingerprint})
 	var made struct{ ID string }
@@ -403,13 +460,19 @@ func TestLinuxStolenKeysAreShownAndSaid(t *testing.T) {
 		{Certificate: "AA", DER: []byte("DER-OF-IT"), Names: []string{"a.example.org"}, Ends: when, Since: when, Now: true},
 		{Certificate: "BB", Names: []string{"b.example.org"}, Ends: when, Tries: 1, Trouble: renewal.NoAccount, Next: when},
 		{Certificate: "CC", Names: []string{"c.example.org"}, Ends: when, Done: when},
+		{Certificate: "DD", Names: []string{"d.example.org"}, Ends: when},
 	}
+	state.Standing = map[string]renewal.Standing{"AA": {Text: "It is still there.", Asks: true}, "BB": {Text: "It is at web."}, "DD": {Text: "A person has to say so.", Asks: true}}
 	a.state = &state
 	out, body := renewalsOf(t, e, cookie)
-	if strings.Contains(body, "DER-OF-IT") || strings.Contains(body, "REVSLU9GLUlU") || !out.Renewals[0].Ours || len(out.Revocations) != 3 {
+	if strings.Contains(body, "DER-OF-IT") || strings.Contains(body, "REVSLU9GLUlU") || !out.Renewals[0].Ours || len(out.Revocations) != 4 {
 		t.Fatalf("%s", body)
 	}
-	one, two, three := out.Revocations[0], out.Revocations[1], out.Revocations[2]
+	one, two, three, four := out.Revocations[0], out.Revocations[1], out.Revocations[2], out.Revocations[3]
+	// What keeps one that a person wants revoked now keeps it no more.
+	if one.Waits != "" || one.Asks || two.Waits != "It is at web." || two.Asks || three.Waits != "" || four.Waits != "A person has to say so." || !four.Asks {
+		t.Errorf("%s", body)
+	}
 	if one.Certificate != "AA" || one.Names[0] != "a.example.org" || !one.Ends.Equal(when) || !one.Now || one.Text != "" || !one.Done.IsZero() ||
 		!strings.Contains(two.Text, "Agree to its terms again") || !two.Next.Equal(when) || two.Now || !three.Done.Equal(when) {
 		t.Errorf("%s", body)
@@ -442,7 +505,7 @@ func TestLinuxThePlacesOnThisServerAreShown(t *testing.T) {
 	if code, body := ask("/api/deliveries/places", map[string]any{"fingerprint": "AA"}); code != http.StatusOK || body != `{"ready":false,"places":[]}` {
 		t.Errorf("never set up: %d %s", code, body)
 	}
-	if code, body := ask("/api/deliveries/attach", map[string]any{"place": "shop", "fingerprint": "AA"}); code != http.StatusConflict || !strings.Contains(body, "sudo rootwell-deliver add") {
+	if code, body := ask("/api/deliveries/attach", map[string]any{"place": "shop", "fingerprint": "AA"}); code != http.StatusConflict || !strings.Contains(body, "sudo /usr/local/sbin/rootwell-deliver add") {
 		t.Errorf("never set up, and tied: %d %s", code, body)
 	}
 	s.err = nil

@@ -16,9 +16,10 @@ import (
 // A certificate whose key somebody else may have is replaced and revoked (ADR 0135).
 //
 // A person says so, for one renewal or for everything Rootwell got. A new certificate
-// comes at once, with a new key. Browsers refuse a revoked one, so Let's Encrypt is
-// asked to revoke the old one only when nothing is seen to use it any more, or when a
-// person does not want to wait for that.
+// comes at once, with a new key. Browsers refuse a revoked one, and that cannot be taken
+// back. So Let's Encrypt is asked to revoke the old one only on a person's word that the
+// new one is wherever the old one was: a second server may use it, that Rootwell knows
+// nothing of. Where Rootwell sees it in use, it waits all the same.
 
 // Revocation is a certificate that is to be revoked, or was.
 type Revocation struct {
@@ -28,6 +29,8 @@ type Revocation struct {
 	Names []string  `json:"names"`
 	Ends  time.Time `json:"ends"`
 	Since time.Time `json:"since"`
+	// Word is a person's word that a newer one is installed wherever this one was.
+	Word bool `json:"word,omitempty"`
 	// Now is a person's wish not to wait until nothing uses it.
 	Now bool `json:"now,omitempty"`
 	// Tries counts those that failed, Trouble is why the last one did, and Next when
@@ -84,8 +87,8 @@ func (e *Engine) expose(t *vault.Tx, fingerprint string, der []byte) error {
 
 // Stolen is a person's word that somebody else may have the key of what the renewal id
 // got, or, with "", every key Rootwell keeps. New certificates come at once, and the old
-// ones are revoked once nothing uses them. One that Rootwell did not get itself is only
-// replaced: whoever issued it has to revoke it.
+// ones go on the list of those to revoke, also one that nothing renews. One that Rootwell
+// did not get itself is only replaced: whoever issued it has to revoke it.
 func (e *Engine) Stolen(id string) error {
 	err := e.write(func(t *vault.Tx) error {
 		all, err := renewals(t)
@@ -115,9 +118,7 @@ func (e *Engine) Stolen(id string) error {
 				continue
 			}
 			next := newer(certificates, f)
-			// One that nothing takes the place of would leave its website without any.
-			renews := slices.ContainsFunc(all, func(r Renewal) bool { return r.Certificate == f || slices.Contains(next, r.Certificate) })
-			if !renews && (id != "" || len(next) == 0) {
+			if id != "" && !slices.ContainsFunc(all, func(r Renewal) bool { return r.Certificate == f || slices.Contains(next, r.Certificate) }) {
 				continue
 			}
 			found = true
@@ -151,16 +152,57 @@ func (e *Engine) Revoke(fingerprint string) error {
 	return err
 }
 
-// used reports whether something is seen to use the certificate called fingerprint, or
-// whether that cannot be told yet.
-func (s sight) used(fingerprint string, sites []watchstore.Site, delivered []delivery.Delivery, stays func(string) bool) bool {
-	if c, kept := s.certificates[fingerprint]; kept && c.ReplacedBy == "" {
-		return true // the one that takes its place is still to come
+// Standing is what keeps a certificate from being revoked.
+type Standing struct {
+	// Text says it to a person, and is "" when nothing does.
+	Text string
+	// Asks says that it stays so until a person does something.
+	Asks bool
+}
+
+// uses is what is seen to use certificates.
+type uses struct {
+	sites     []watchstore.Site
+	delivered []delivery.Delivery
+	stays     func(fingerprint string) bool
+	blind     bool // one of them cannot be read, which says nothing of what is in use
+}
+
+func (e *Engine) uses() uses {
+	sites, err := e.websites()
+	delivered, deliveredErr := e.deliveries()
+	return uses{sites, delivered, e.stays, errors.Join(err, deliveredErr) != nil}
+}
+
+// standing says what keeps the certificate of r from being revoked.
+func (s sight) standing(r Revocation, u uses) Standing {
+	f := r.Certificate
+	_, listed := s.certificates[f]
+	next := newer(s.certificates, f)
+	_, waits := s.waits[f]
+	site := slices.IndexFunc(u.sites, func(w watchstore.Site) bool { return w.Leaf == f })
+	here := slices.IndexFunc(u.delivered, func(d delivery.Delivery) bool { return d.Done == f || slices.Contains(d.Sent, f) })
+	switch {
+	case listed && len(next) == 0 && slices.ContainsFunc(s.renewals, func(o Renewal) bool { return o.Certificate == f }):
+		return Standing{Text: "The new one is still to come. This one is revoked once it is in its place."}
+	case u.blind:
+		return Standing{Text: "Rootwell cannot read what still uses it. Its log on the server says more.", Asks: true}
+	case here >= 0:
+		return Standing{Text: "It is still at " + u.delivered[here].Place + " on this server."}
+	case u.stays(f):
+		return Standing{Text: "Rootwell's own pages still show it."}
+	case site >= 0:
+		return Standing{Text: u.sites[site].Target + " still showed it when Rootwell looked last. It is revoked once the new one is in its place.", Asks: !waits}
+	case waits:
+		return Standing{Text: "It is revoked once the new one is in its place. Say so above when you installed it everywhere."}
+	case r.Word:
+		return Standing{}
+	case !listed:
+		return Standing{Text: "It was deleted from the list. Revoke it once nothing uses it.", Asks: true}
+	case len(next) == 0:
+		return Standing{Text: "No new one will come: nothing renews it. Revoke it once nothing uses it.", Asks: true}
 	}
-	_, waits := s.waits[fingerprint]
-	return waits || stays(fingerprint) ||
-		slices.ContainsFunc(sites, func(w watchstore.Site) bool { return w.Leaf == fingerprint }) ||
-		slices.ContainsFunc(delivered, func(d delivery.Delivery) bool { return d.Done == fingerprint })
+	return Standing{Text: "A newer one is here. Revoke this one once every server that used it has the newer one.", Asks: true}
 }
 
 // toRevoke picks the certificate that is to be revoked now.
@@ -171,13 +213,8 @@ func (e *Engine) toRevoke(s sight, now time.Time) (Revocation, bool) {
 	if len(open) == 0 {
 		return Revocation{}, false
 	}
-	sites, err := e.websites()
-	delivered, deliveredErr := e.deliveries()
-	// What cannot be read says nothing of what is in use.
-	blind := errors.Join(err, deliveredErr) != nil
-	at := slices.IndexFunc(open, func(r Revocation) bool {
-		return r.Now || !blind && !s.used(r.Certificate, sites, delivered, e.stays)
-	})
+	u := e.uses()
+	at := slices.IndexFunc(open, func(r Revocation) bool { return r.Now || s.standing(r, u).Text == "" })
 	if at < 0 {
 		return Revocation{}, false
 	}

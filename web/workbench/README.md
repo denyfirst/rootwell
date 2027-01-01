@@ -8,11 +8,12 @@ the `rootwell` command.
 
 ## The pages
 
-The menu has nine pages. `/` leads to Certificates.
+The menu has ten pages. `/` leads to Certificates.
 
 | Page | Route | Files | What it does |
 |---|---|---|---|
 | Certificates | `/certificates` | `certificates.html`, `certificates.js`, and `certificate-pfx.js` with `certificate-pfx-worker.js` from `cmd/rootwelld/auth` | Lists the saved certificates with the days each has left, where it is used and whether its key is kept; above them, what needs attention (ended or ending certificates, alerts off or failing, watched websites with a problem), each with its step, read once from `/api/alerts` and `/api/watch`; opens one in a side sheet; adds certificates, bundles, keys and PFX files; renews one, lists the requests waiting for their certificate, and shows what was replaced |
+| Renewals | `/renewals` | `renewals.html`, `renewals.js` in `cmd/rootwelld/auth`, and `fresh.js` | Gets certificates from Let's Encrypt and renews them: leads through the names, the terms, the DNS and turning it on; shows how each renewal is doing, what a person has to install, what goes to a place on this server, and the DNS keys; has keys that somebody else may have replaced and the old certificates revoked (ADR 0135, ADR 0136) |
 | Website check | `/website-check` | `website-check.html`, `website-check.js` in `cmd/rootwelld/auth` | Asks this server to read what an HTTPS website or internal server sends, explains the chain, and watches chosen sites every six hours through `/api/watch`; under the field, the watched sites and the names in kept certificates to check with a press, and four tiles on what a check shows until the first one |
 | Watched sites | `/watched` | `watched.html`, `watched.js` in `cmd/rootwelld/auth` | Lists the watched sites with what the last look found, adds one by name and stops watching one |
 | Inspect | `/inspect` | `inspect.html`, `inspect.js` | Shows who a certificate is for, who issued it, how long it lasts, whether its chain is complete, and whether a private key belongs to it; four tiles under the drop zone say so until a file is open |
@@ -50,8 +51,8 @@ before sign-in so that the sign-in and setup pages work and look like the
 rest, and so is `/rootwell-ca.pem`; everything else needs a signed-in
 session.
 
-The hidden Renewals page and its older stylesheet were removed on
-23 November 2026; a new Renewals page comes with real renewal in Phase 3c.
+The hidden Renewals page of that time and its older stylesheet were removed on
+23 November 2026. The one there is now came on 1 January 2027, with real renewal.
 
 ## Shared files
 

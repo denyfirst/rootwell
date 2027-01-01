@@ -6,10 +6,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -27,9 +31,12 @@ func run(ctx context.Context, program string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, args...) // #nosec G204 G702 -- a fixed program, and arguments that place.valid held to a name
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "SYSTEMD_COLORS=0", "SYSTEMD_PAGER="}
 	cmd.WaitDelay = time.Second
-	var out bounded
-	cmd.Stdout = &out
+	var out, problems bounded
+	cmd.Stdout, cmd.Stderr = &out, &problems
 	err := cmd.Run()
+	if err != nil {
+		err = fmt.Errorf("%s: %w: %.300q", strings.Join(append([]string{program}, args...), " "), err, problems.first.String())
+	}
 	return out.first.String(), err
 }
 
@@ -45,16 +52,27 @@ func (b *bounded) Write(p []byte) (int, error) {
 
 // state is what the server says of a program. One that is ended does not come back by
 // itself.
-type state struct{ known, running, ended, reloads bool }
+type state struct {
+	known, running, ended, reloads bool
+	process                        int // the first one of a container
+}
 
 func (s *Server) state(ctx context.Context, p place) (state, error) {
 	if p.Container != "" {
-		said, err := s.run(ctx, docker, "inspect", "--type=container", "--format={{.State.Running}}", "--", p.Container)
+		said, err := s.run(ctx, docker, "inspect", "--type=container", "--format={{.State.Running}} {{.State.Restarting}} {{.State.Pid}}", "--", p.Container)
 		if err != nil {
 			return state{}, err
 		}
-		running := strings.TrimSpace(said) == "true"
-		return state{known: true, running: running, ended: !running, reloads: true}, nil
+		// Docker calls one that it starts again and again "running" too.
+		out := state{known: true, reloads: true}
+		words := strings.Fields(said)
+		if len(words) != 3 {
+			return state{}, fmt.Errorf("docker said %.100q", said)
+		}
+		out.process, _ = strconv.Atoi(words[2])
+		out.running = words[0] == "true" && words[1] != "true" && out.process > 1
+		out.ended = words[0] != "true" && words[1] != "true"
+		return out, nil
 	}
 	said, err := s.run(ctx, systemctl, "show", "--property=LoadState,ActiveState,CanReload", "--", p.Unit)
 	if err != nil {
@@ -76,24 +94,81 @@ func (s *Server) state(ctx context.Context, p place) (state, error) {
 	return out, nil
 }
 
-// tell has the program of p read its files. A place without one needs nothing.
+// networks are those the container of p is in, for a place that is looked at.
+func (s *Server) networks(ctx context.Context, p place) ([]string, error) {
+	if p.Container == "" || p.Look == "" {
+		return nil, nil
+	}
+	names, err := s.run(ctx, docker, "inspect", "--type=container", "--format={{range $name, $of := .NetworkSettings.Networks}}{{$name}} {{end}}", "--", p.Container)
+	if err != nil {
+		return nil, err
+	}
+	all := strings.Fields(names)
+	if len(all) == 0 {
+		return nil, nil
+	}
+	said, err := s.run(ctx, docker, append([]string{"network", "inspect", "--format={{range .IPAM.Config}}{{.Subnet}} {{end}}", "--"}, all...)...)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range strings.Fields(said) {
+		if len(out) < maxNetworks && validNetwork(n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// errSlow is a program that starts anew, and is at it still when its time is over.
+var errSlow = errors.New("it takes longer than a minute")
+
+// tell has the program of p read its files, and starts one that has ended. A place
+// without one needs nothing.
 func (s *Server) tell(ctx context.Context, p place) error {
+	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, s.waits.tell)
 	defer cancel()
-	if p.Container != "" {
-		_, err := s.run(ctx, docker, "kill", "--signal=HUP", "--", p.Container)
-		return err
-	}
 	is, err := s.state(ctx, p)
+	switch {
+	case err != nil:
+		return err
+	case p.Container != "" && is.running:
+		// Not "docker kill": after that, whatever the signal, Docker does not start the
+		// container again with the server.
+		return s.signal(is.process, func() bool {
+			now, err := s.state(ctx, p)
+			return err == nil && now.process == is.process
+		})
+	case p.Container != "":
+		_, err = s.run(ctx, docker, "restart", "--", p.Container)
+	case is.reloads && is.running:
+		_, err = s.run(ctx, systemctl, "reload", "--", p.Unit)
+		return err
+	default:
+		// One that failed five times within ten seconds, systemd starts no more until this.
+		_, _ = s.run(ctx, systemctl, "reset-failed", "--", p.Unit)
+		_, err = s.run(ctx, systemctl, "restart", "--", p.Unit)
+	}
+	if err != nil && ctx.Err() != nil && whole.Err() == nil {
+		return errSlow
+	}
+	return err
+}
+
+// hangUp sends the process the signal HUP, as long as still says that it is the one that
+// was asked for: its number may be another's by now.
+func hangUp(process int, still func() bool) error {
+	p, err := os.FindProcess(process) // this holds the process, and not its number
 	if err != nil {
 		return err
 	}
-	do := "restart"
-	if is.reloads && is.running {
-		do = "reload"
+	defer func() { _ = p.Release() }()
+	if !still() {
+		return errors.New("the container was started anew meanwhile")
 	}
-	_, err = s.run(ctx, systemctl, do, "--", p.Unit)
-	return err
+	return p.Signal(syscall.SIGHUP)
 }
 
 // shown are the fingerprints of what a program shows: its certificate, and those that
@@ -109,9 +184,9 @@ func (s shown) leaf() string {
 }
 
 // whole reports whether all of below, which lead to the root, are shown too. A program
-// that showed its certificate alone before never sends them, and is no worse for it.
-func (s shown) whole(below []string, before shown) bool {
-	return len(s) == 1 && len(before) == 1 || !slices.ContainsFunc(below, func(f string) bool { return !slices.Contains(s, f) })
+// that never sends them is no worse for it.
+func (s shown) whole(below []string, never bool) bool {
+	return len(s) == 1 && never || !slices.ContainsFunc(below, func(f string) bool { return !slices.Contains(s, f) })
 }
 
 const lookTimeout = 5 * time.Second

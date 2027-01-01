@@ -296,7 +296,7 @@ alerts, and what you change in one is missing in the other.
 5. If Rootwell renewed certificates by itself, press **Go on with renewals** on the
    Renewals page, once the old server is stopped or nobody can reach it any more.
 6. If it kept websites on the old server up to date, and they moved here too, run
-   `sudo rootwell-deliver add` for each
+   `sudo /usr/local/sbin/rootwell-deliver add` for each
    ([`install.md`](install.md#certificates-of-websites-on-this-server)). On the
    Renewals page, under **On this server**, stop the ones that have no place here, and
    put the others there again.
@@ -387,7 +387,7 @@ directory for the test) and checks:
   predates the vault) reopens in a new container with the candidate: the saved
   certificate and its key come back, a change is accepted, and another key is
   refused;
-- the service starts on it and mounts only `/data` and `/key`;
+- the service starts on it and mounts only `/data`, `/key` and `/delivery`;
 - it serves `/rootwell-ca.pem`, and its sign-in page verifies against that
   authority over TLS 1.3, after the first start and after a restart;
 - a second opener is refused while the service holds the vault;

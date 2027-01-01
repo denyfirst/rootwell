@@ -34,17 +34,32 @@ func Certificate(name string) bool {
 }
 
 // Certificates reports whether names can be the names of one certificate: from
-// one to MaxNames, each a Certificate name, sorted, none twice.
+// one to MaxNames, each a Certificate name, sorted, none twice, and none that a
+// wildcard beside it speaks for.
 func Certificates(names []string) bool {
 	if len(names) == 0 || len(names) > MaxNames {
 		return false
 	}
 	for i, name := range names {
-		if !Certificate(name) || i > 0 && names[i-1] >= name {
+		if !Certificate(name) || i > 0 && names[i-1] >= name || spokenFor(name, names) {
 			return false
 		}
 	}
 	return true
+}
+
+// spokenFor reports whether a wildcard in names speaks for name.
+func spokenFor(name string, names []string) bool {
+	first, rest, _ := strings.Cut(name, ".")
+	return first != "*" && slices.Contains(names, "*."+rest)
+}
+
+// Needed returns names, sorted, without those that a wildcard among them speaks for:
+// Let's Encrypt refuses an order that has both, and the certificate is good for them
+// all the same.
+func Needed(names []string) []string {
+	all := Sorted(names)
+	return slices.DeleteFunc(slices.Clone(all), func(name string) bool { return spokenFor(name, all) })
 }
 
 // Sorted returns names sorted, each once.
@@ -63,6 +78,13 @@ func Challenge(name string) string {
 func IsChallenge(sub string) bool {
 	first, _, _ := strings.Cut(sub, ".")
 	return first == challenge
+}
+
+// ForProofs reports whether record is one in zone that only proofs are written at:
+// a name that begins with _acme-challenge, or any in a zone whose own name does.
+func ForProofs(record, zone string) bool {
+	_, inside := Under(record, zone)
+	return inside && Record(record) && (IsChallenge(record) || IsChallenge(zone))
 }
 
 // Record reports whether name can own a record that is followed or written. Its

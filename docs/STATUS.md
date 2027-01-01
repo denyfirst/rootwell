@@ -237,8 +237,9 @@ real domain (ADR 0135); until then `v0.1.0` is the version to install.
   whether it needs a person. Alerts tell it too, and remind until the new certificate is
   in use where the old one was.
 - After a stolen server or backup a person presses one button: each certificate comes anew
-  with a new key, and Rootwell has the old ones revoked once nothing is seen to use them. The
-  recovery guide has the order of all steps.
+  with a new key. An old one is revoked once the person says that the new one is installed
+  everywhere, or at once when they say so; Rootwell revokes none by itself. The recovery
+  guide has the order of all steps.
 - A renewed certificate goes to the websites on Rootwell's own server by itself (Phase
   3d, ADR 0136): `rootwell-deliver`, which `install.sh` puts there, writes the files root
   allowed, has the web server read them, and looks whether the website shows them. On
@@ -247,6 +248,9 @@ real domain (ADR 0135); until then `v0.1.0` is the version to install.
   authority and a real nginx: a first certificate was shown by the website, and the next one
   took its place there with nobody doing anything. So did one in which Rootwell was killed
   34 times. Not tried yet: a real domain at the real Let's Encrypt.
+- Five AI reviewers read all of it anew on 1 January 2027, and what they found is fixed.
+  The program on the server was then tried again with nginx, Apache, and nginx in
+  Docker's containers. No person has audited it.
 
 **HTTPS (Linux only)**
 - `rootwelld` answers only over HTTPS, with TLS 1.3, on port 4180. Plain HTTP
@@ -389,8 +393,8 @@ real domain (ADR 0135); until then `v0.1.0` is the version to install.
   release key ([`releasing.md`](releasing.md), [`verify.md`](verify.md),
   ADR 0094):
   - `scripts/build.sh` makes every release file: `rootwell` and
-    `rootwell-probe` for Linux, macOS and Windows, `rootwelld` for Linux on
-    amd64 and arm64, the container image and the compose file that starts
+    `rootwell-probe` for Linux, macOS and Windows, `rootwelld` and
+    `rootwell-deliver` for Linux on amd64 and arm64, the container image and the compose file that starts
     it by digest;
   - a workflow builds from the signed tag and cannot sign; the maintainer
     rebuilds, compares and signs `SHA256SUMS`; another workflow rebuilds

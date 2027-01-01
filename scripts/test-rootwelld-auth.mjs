@@ -35,7 +35,7 @@ class Node {
   }
   addEventListener(name, fn) { (this.listeners[name] ??= []).push(fn); }
   async fire(name, event = {}) {
-    for (const fn of this.listeners[name] || []) await fn({ preventDefault() {}, key: event.key, ...event });
+    for (const fn of this.listeners[name] || []) await fn({ preventDefault() {}, stopPropagation() {}, key: event.key, ...event });
   }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   replaceChildren(...nodes) { this.children = nodes; }
@@ -1096,7 +1096,10 @@ for (const [left, says] of [[0, "None is left: make new ones."], [1, "1 is left.
   assert.equal(await waiting, true);
   assert.equal(dialog.hidden, true);
   const cancelled = context.rootwellFresh();
-  await dialog.fire("keydown", { key: "Escape" });
+  // Escape is for this dialog alone: a page with one of its own open behind it keeps that.
+  const heard = [];
+  for (const key of ["a", "Escape"]) await dialog.fire("keydown", { key, stopPropagation() { heard.push(key); } });
+  assert.deepEqual(heard, ["Escape"]);
   assert.equal(await cancelled, false);
 
   // A recovery code: the dialog says how many are left, and Continue goes on

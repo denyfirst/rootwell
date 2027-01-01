@@ -226,7 +226,12 @@
       parts.form.addEventListener("submit", send);
       parts.cancel.addEventListener("click", () => close(false));
       parts.passkey.addEventListener("click", () => { void usePasskey(); });
-      parts.dialog.addEventListener("keydown", (event) => { if (event.key === "Escape") close(false); });
+      // Escape closes this dialog alone, and not one of the page that is open behind it.
+      parts.dialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        close(false);
+      });
       window.addEventListener("pagehide", () => { if (pending) close(false); });
     }
     return new Promise((resolve) => {

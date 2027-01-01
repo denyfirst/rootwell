@@ -39,6 +39,9 @@ import (
 
 const (
 	week = 7 * 24 * time.Hour
+	// month is how long before its end a certificate is renewed when its dates say
+	// nothing of use.
+	month = 30 * 24 * time.Hour
 	// perWeek is how many certificates are asked for with the same names in a week.
 	// Let's Encrypt gives five, and all of them may be needed once a key is known to
 	// somebody else.
@@ -291,7 +294,7 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	now := e.now()
-	if done := e.settled(s, now); len(done) > 0 {
+	if done := e.settled(s); len(done) > 0 {
 		return 0, e.forget(done)
 	}
 	if s.held {
@@ -314,6 +317,10 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 		})
 	}
 	end := func(r Renewal) time.Time { return s.certificates[r.Certificate].to }
+	// One that failed holds everything up for an hour when its proof is never shown. So
+	// those that fail wait for all others, and take turns.
+	fails := func(r Renewal) bool { return r.Trouble != nil }
+	asked := func(r Renewal) bool { return r.Prove || r.Certificate == "" }
 
 	// The order that runs comes first, and nothing else begins until it ends or has to
 	// wait.
@@ -325,7 +332,7 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 		return 0, e.takeOut(ctx, gone)
 	}
 	// Then what a person waits for: a proof of the names, or a first certificate.
-	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && (r.Prove || r.Certificate == "") },
+	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && !fails(r) && asked(r) },
 		func(r Renewal) time.Time { return r.Added }); ok {
 		return 0, e.begin(r, !s.due(r, now), s)
 	}
@@ -334,10 +341,14 @@ func (e *Engine) once(ctx context.Context) (time.Duration, error) {
 	}, end); ok {
 		return 0, e.ask(ctx, r, s.certificates[r.Certificate])
 	}
-	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && s.due(r, now) }, end); ok {
+	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && !fails(r) && s.due(r, now) }, end); ok {
 		return 0, e.begin(r, false, s)
 	}
-	return idle, e.sweep(now)
+	if r, ok := next(s.renewals, func(r Renewal) bool { return free(r) && fails(r) && (asked(r) || s.due(r, now)) },
+		func(r Renewal) time.Time { return r.Next }); ok {
+		return 0, e.begin(r, !s.due(r, now), s)
+	}
+	return idle, e.sweep(ctx, s, now)
 }
 
 // askAgainMost is the longest time until Let's Encrypt is asked again: a day (RFC
@@ -465,7 +476,8 @@ func (e *Engine) read(fn func(*vault.Tx) error) error {
 	return err
 }
 
-// Names returns the names Let's Encrypt would have to prove to renew c, sorted.
+// Names returns the names Let's Encrypt would have to prove to renew c, sorted. One that
+// a wildcard beside it speaks for is not among them: other authorities take both.
 func Names(c publicinventory.Record) ([]string, error) {
 	parsed, err := certinspect.ParseDER(c.DER)
 	if err != nil || parsed.IsCA || certinspect.CountNames(parsed) != len(parsed.DNSNames) {
@@ -475,7 +487,7 @@ func Names(c publicinventory.Record) ([]string, error) {
 	for i, name := range parsed.DNSNames {
 		names[i] = strings.ToLower(name)
 	}
-	if names = dnsname.Sorted(names); !dnsname.Certificates(names) {
+	if names = dnsname.Needed(names); !dnsname.Certificates(names) {
 		return nil, ErrNames
 	}
 	return names, nil
@@ -523,7 +535,9 @@ func (r *Renewal) pick(life renewalpolicy.Window, said *renewalpolicy.Informatio
 		return
 	}
 	own, err := renewalpolicy.FallbackWindow(life)
-	if err != nil {
+	if err != nil { // dates that no public authority writes
+		r.From, r.To = life.End.Add(-month), life.End
+		r.At = r.From
 		return
 	}
 	// A certificate that ended is refused here, and is due all the same.
@@ -533,9 +547,9 @@ func (r *Renewal) pick(life renewalpolicy.Window, said *renewalpolicy.Informatio
 }
 
 // sweep deletes, once an hour, what nobody needs any more: certificates Rootwell
-// got itself that ended long ago, the count of those asked for, and what was to be
-// revoked and has ended.
-func (e *Engine) sweep(now time.Time) error {
+// got itself that ended long ago, the count of those asked for, reminders of what ended
+// long ago, and what was to be revoked and has ended.
+func (e *Engine) sweep(ctx context.Context, s sight, now time.Time) error {
 	if gone := now.Sub(e.swept); gone >= 0 && gone < sweepEvery {
 		return nil
 	}
@@ -544,19 +558,23 @@ func (e *Engine) sweep(now time.Time) error {
 		return ErrUnavailable
 	}
 	// A place on the server is tied to a certificate by its name, and goes on from there.
-	if _, err := e.certificates.ForgetEnded(now.Add(-kept), func(f string) bool {
+	stays := func(f string) bool {
 		return e.stays(f) || slices.ContainsFunc(delivered, func(d delivery.Delivery) bool { return f == d.Certificate || f == d.Done })
-	}); err != nil {
-		return ErrUnavailable
 	}
-	var old []string
-	var ended []Revocation
-	err = e.read(func(t *vault.Tx) error {
-		all, err := e.revocations(t)
-		if err != nil {
-			return err
+	before := now.Add(-kept)
+	gone := false
+	for f, c := range s.certificates {
+		gone = gone || c.Automatic && c.ReplacedBy != "" && c.to.Before(before) && !stays(f)
+	}
+	var past []wait
+	for _, w := range s.waits {
+		if s.past(w, now) {
+			past = append(past, w)
 		}
-		ended = slices.DeleteFunc(all, func(r Revocation) bool { return now.Before(r.Ends) })
+	}
+	ended := slices.DeleteFunc(slices.Clone(s.revocations), func(r Revocation) bool { return now.Sub(r.Ends) < kept })
+	var old []string
+	if err := e.read(func(t *vault.Tx) error {
 		ids, err := t.IDs(kindMade)
 		if err != nil {
 			return ErrUnavailable
@@ -571,9 +589,34 @@ func (e *Engine) sweep(now time.Time) error {
 			}
 		}
 		return nil
-	})
-	if err == nil && len(old)+len(ended) > 0 {
-		err = e.write(func(t *vault.Tx) error {
+	}); err != nil {
+		return err
+	}
+	if !gone && len(past)+len(ended)+len(old) == 0 {
+		e.swept = now
+		return nil
+	}
+	// All of it goes by the clock, and for good. When that is far ahead, no certificate is
+	// valid by it, and so not the one of Let's Encrypt either.
+	if _, err := e.Terms(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.swept = now
+		return nil
+	}
+	if gone {
+		if _, err := e.certificates.ForgetEnded(before, stays); err != nil {
+			return ErrUnavailable
+		}
+	}
+	if len(past) > 0 {
+		if err := e.forget(past); err != nil {
+			return err
+		}
+	}
+	if len(ended)+len(old) > 0 {
+		if err := e.write(func(t *vault.Tx) error {
 			for _, r := range ended {
 				if err := remove(t, kindRevoke, e.revocationID(r.Certificate)); err != nil {
 					return err
@@ -585,10 +628,10 @@ func (e *Engine) sweep(now time.Time) error {
 				}
 			}
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
 	}
-	if err == nil {
-		e.swept = now
-	}
-	return err
+	e.swept = now
+	return nil
 }

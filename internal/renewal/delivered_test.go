@@ -128,7 +128,7 @@ func TestAPersonHearsWhyItIsNotInPlace(t *testing.T) {
 		}
 	})
 	p.want(t, "install the new certificate for "+shopName, shopName+" ends in 14 days, and its new certificate is not installed")
-	const why = "Rootwell tried to install it on its own server. It was not taken by nginx, which goes on with the one before. Its own log on the server says why."
+	const why = "Rootwell could not install it on its own server yet. It was not taken by nginx, which goes on with the one before. Its own log on the server says why."
 	for i, s := range p.said {
 		if !strings.Contains(s, why) || !strings.Contains(s, "These reminders end once it is there.") || strings.Contains(s, "say so in Rootwell") {
 			t.Errorf("message %d:\n%s", i+1, s)
@@ -294,5 +294,58 @@ func TestAHoldIsSeenFromOutside(t *testing.T) {
 	}
 	if err := e.GoOn(); err != nil || is() {
 		t.Errorf("after it: %v", err)
+	}
+}
+
+// Since when a certificate waits is the day it was saved, where that is known.
+func TestSinceWhenACertificateWaits(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+	for imported, want := range map[string]func(saved) time.Time{
+		now.Add(-50 * time.Hour).Format(time.RFC3339): func(saved) time.Time { return now.Add(-50 * time.Hour) },
+		"": func(c saved) time.Time { return c.from },
+	} {
+		s := sight{held: true, certificates: line(now, "a>b", []string{shopName}, nil), waits: map[string]wait{}}
+		c := s.certificates["b"]
+		c.ImportedAt = imported
+		s.certificates["b"] = c
+		why := s.undelivered([]delivery.Delivery{{Place: "web", Certificate: "b", Done: "a", At: now}, {Place: "gone", Certificate: "x", Done: "a"}}, now)
+		if w := s.waits["a"]; why["b"] != stuckText || len(s.waits) != 1 || !w.Since.Equal(want(c)) {
+			t.Errorf("saved %q: %v, %+v", imported, why, s.waits)
+		}
+	}
+}
+
+// After a restore nothing goes to the server either. A certificate a person saved there
+// meanwhile is not silently left out.
+func TestAPersonHearsThatTheServerWaitsSinceTheRestore(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	e := w.engine()
+	old := w.save(40*day, nil, "", shopName)
+	w.deliver(delivery.Delivery{Place: shopName, Added: w.now, Certificate: old, Done: old, At: w.now, Seen: true})
+	if held, err := AfterRestore(w.v); !held || err != nil {
+		t.Fatalf("held: %v, %v", held, err)
+	}
+	if all := w.state(e).Waiting; len(all) != 0 {
+		t.Errorf("nothing is new, and a person reads %+v", all)
+	}
+	later := w.save(90*day, nil, old, shopName)
+	w.deliver(delivery.Delivery{Place: shopName, Added: w.now, Certificate: later, Done: old, At: w.now, Seen: true})
+	a := w.about(e)[old].Automatic
+	if a == nil || a.Newer == nil || a.Newer.Fingerprint != later || !strings.Contains(a.Newer.Undelivered, "since the restore") {
+		t.Fatalf("alerts hear: %+v", a)
+	}
+	w.now = w.now.Add(35 * day)
+	var p told
+	w.mail(e, &p)
+	if len(p.said) != 1 || !strings.Contains(p.said[0], "could not install it on its own server yet. Everything waits since the restore, until somebody presses “Go on with renewals”.") {
+		t.Errorf("it is told as %q", p.said)
+	}
+	if err := e.GoOn(); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.about(e)[old].Automatic; a != nil && a.Newer != nil {
+		t.Errorf("and after it: %+v", a.Newer)
 	}
 }

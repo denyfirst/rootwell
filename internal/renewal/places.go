@@ -3,10 +3,13 @@ package renewal
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/denyfirst/rootwell/internal/azuredns"
 	"github.com/denyfirst/rootwell/internal/desec"
+	"github.com/denyfirst/rootwell/internal/dnslook"
+	"github.com/denyfirst/rootwell/internal/dnsname"
 	"github.com/denyfirst/rootwell/internal/dnsplace"
 	"github.com/denyfirst/rootwell/internal/dnsupdate"
 	"github.com/denyfirst/rootwell/internal/route53"
@@ -135,10 +138,17 @@ func (d *atDeSEC) Zone(ctx context.Context, record string) (string, error) {
 	return d.Client.Zone(ctx, all, record)
 }
 
-// opened is a place with its ID.
+// opened is a place with its ID, and where its key could write when that was last
+// written down.
 type opened struct {
-	id string
+	id     string
+	grants []Grant
 	place
+}
+
+// holds reports whether one of grants is for the proof at record.
+func holds(grants []Grant, record string) bool {
+	return slices.ContainsFunc(grants, func(g Grant) bool { return g.Holds(record) })
 }
 
 // openPlaces opens every place there is a key for. One that cannot be opened is
@@ -156,7 +166,7 @@ func (e *Engine) openPlaces() ([]opened, error) {
 				return ErrUnavailable
 			}
 			if at, err := e.place(p, k); err == nil {
-				out = append(out, opened{p.ID, at})
+				out = append(out, opened{p.ID, p.Grants, at})
 			}
 		}
 		return nil
@@ -164,22 +174,60 @@ func (e *Engine) openPlaces() ([]opened, error) {
 	return out, err
 }
 
-// home finds the place that takes a proof at record, and the zone there.
-func home(ctx context.Context, all []opened, record string) (opened, string, error) {
+// home finds the place that takes a proof at record, and the zone there. Of two zones
+// that hold it, the one inside the other counts. And where a part of the domain became
+// a zone of its own later, no key for the zone around it is good: nobody outside sees
+// what is written there.
+func home(ctx context.Context, dns resolver, all []opened, record string) (opened, string, error) {
+	var best opened
+	in := ""
 	reason := dnsplace.ErrElsewhere
 	for _, p := range all {
 		zone, err := p.Zone(ctx, record)
-		if err == nil {
-			return p, zone, nil
-		}
 		if ctx.Err() != nil {
 			return opened{}, "", ctx.Err()
 		}
+		switch {
+		case err == nil:
+			if len(zone) > len(in) {
+				best, in = p, zone
+			}
 		// Another place may take it. When none does, a place that failed says more than
-		// one the record is not for.
-		if !errors.Is(err, dnsplace.ErrElsewhere) && !errors.Is(err, dnsplace.ErrNoZone) {
+		// one the record is not for. But it says so only of what its own key is for.
+		case !errors.Is(err, dnsplace.ErrElsewhere) && !errors.Is(err, dnsplace.ErrNoZone) && holds(p.grants, record):
 			reason = err
 		}
 	}
-	return opened{}, "", reason
+	if in == "" {
+		return opened{}, "", reason
+	}
+	own, _, err := dns.Zone(ctx, record)
+	if ctx.Err() != nil {
+		return opened{}, "", ctx.Err()
+	}
+	if deeper, inside := dnsname.Under(own, in); err == nil && inside && deeper != "" {
+		return opened{}, "", dnsplace.ErrElsewhere
+	}
+	return best, in, nil
+}
+
+// ends returns where the proof for the name of record is looked for: at the end of its
+// CNAMEs, or at record itself. A wildcard CNAME, which many domains have, answers for
+// every name that nobody made, and so for this one too, but no longer once a proof
+// stands there. So it leads nowhere.
+func ends(ctx context.Context, dns resolver, record string) (string, error) {
+	at, err := dns.Follow(ctx, record)
+	if err == nil && at == record || err != nil && !errors.Is(err, dnslook.ErrLinks) {
+		return at, err
+	}
+	_, around, _ := strings.Cut(record, ".")
+	nobodys := dnsplace.Nobodys()
+	other, otherErr := dns.Follow(ctx, "rootwell-"+nobodys[len(nobodys)-6:]+"."+around) // as long as the record
+	switch {
+	case err != nil && errors.Is(otherErr, dnslook.ErrLinks), err == nil && otherErr == nil && other == at:
+		return record, nil
+	case err == nil && otherErr != nil && !errors.Is(otherErr, dnslook.ErrLinks): // that one is another's
+		return "", otherErr
+	}
+	return at, err
 }

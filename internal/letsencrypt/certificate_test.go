@@ -90,9 +90,17 @@ func TestOnlyTheCertificateAskedForIsTaken(t *testing.T) {
 		"an address of a page too": {made(func(c *x509.Certificate) { c.URIs = []*url.URL{{Scheme: "https", Host: "example.com"}} }), ErrCertificate},
 		"a kind of name Go passes over": {made(san(dns(testNames[0]), dns(testNames[1]),
 			asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 8, Bytes: []byte{42, 3, 4}})), ErrCertificate},
-		"another subject":        {made(func(c *x509.Certificate) { c.Subject.CommonName = "x.example.com" }), ErrCertificate},
-		"ended":                  {made(func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) }), ErrCertificate},
-		"not begun":              {made(func(c *x509.Certificate) { c.NotBefore = time.Now().Add(time.Hour) }), ErrCertificate},
+		"another subject": {made(func(c *x509.Certificate) { c.Subject.CommonName = "x.example.com" }), ErrCertificate},
+		"ended":           {made(func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) }), ErrCertificate},
+		"not begun":       {made(func(c *x509.Certificate) { c.NotBefore = time.Now().Add(time.Hour) }), ErrClock},
+		"not begun, a name more": {made(func(c *x509.Certificate) {
+			c.NotBefore, c.DNSNames = time.Now().Add(time.Hour), append(slices.Clone(testNames), "x.example.com")
+		}), ErrCertificate},
+		"not begun, from nobody known": {[][]byte{func() []byte {
+			c := leaf(testNames)
+			c.NotBefore = time.Now().Add(time.Hour)
+			return issue(t, c, stranger.middle, key.Public(), stranger.middleKey).Raw
+		}(), stranger.middle.Raw}, ErrCertificate},
 		"an authority":           {made(func(c *x509.Certificate) { c.IsCA, c.BasicConstraintsValid = true, true }), ErrCertificate},
 		"that may sign others":   {made(func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageCertSign }), ErrCertificate},
 		"for no signature":       {made(func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageKeyEncipherment }), ErrCertificate},

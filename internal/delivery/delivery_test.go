@@ -47,6 +47,7 @@ type world struct {
 	result handover.Result   // what every request comes to, or "" when it works
 	err    error             // nobody answers
 	lent   []byte            // the key of the last request, as Rootwell had it in memory
+	was    []string          // what it said may be there
 	during func()            // happens while the server is at work
 	puts   int
 	saved  int
@@ -101,14 +102,23 @@ func (w *world) answer(ctx context.Context, q handover.Request) (handover.Answer
 		return out, w.err
 	}
 	w.puts++
-	w.lent = q.Key
+	w.lent, w.was = q.Key, q.Was
+	stays := slices.Contains([]handover.Result{"", handover.Placed, handover.Unseen, handover.Stopped, handover.Partly}, w.result)
+	if w.err != nil && !errors.Is(w.err, handover.ErrNoAnswer) {
+		return handover.Answer{}, w.err
+	}
+	if next := fingerprintOf(q.Chain[0]); w.err == nil && len(q.Was) > 0 && w.there[q.Place] != next && !slices.Contains(q.Was, w.there[q.Place]) {
+		return handover.Answer{Result: handover.Changed}, nil
+	}
+	if stays { // one that ends without an answer may have put it there
+		w.there[q.Place], w.keys[q.Place] = fingerprintOf(q.Chain[0]), bytes.Clone(q.Key)
+	}
 	if w.err != nil {
 		return handover.Answer{}, w.err
 	}
 	if w.result != "" && w.result != handover.Placed {
 		return handover.Answer{Result: w.result}, nil
 	}
-	w.there[q.Place], w.keys[q.Place] = fingerprintOf(q.Chain[0]), bytes.Clone(q.Key)
 	if len(q.Chain) != 2 || !bytes.Equal(q.Chain[1], w.below.Raw) {
 		w.t.Errorf("%d certificates were handed over", len(q.Chain))
 	}
@@ -333,6 +343,7 @@ func TestWhatFailsIsTriedAgainInItsTime(t *testing.T) {
 	}{
 		"nobody answers":   {err: handover.ErrNobody, reason: Nobody, tries: 6, later: 7},
 		"no words":         {err: handover.ErrMalformed, reason: Reason(handover.Misunderstood), tries: 6, later: 7},
+		"no answer":        {err: handover.ErrNoAnswer, reason: NoAnswer, tries: 6, later: 7},
 		"it hangs":         {err: context.DeadlineExceeded, reason: Nobody, tries: 6, later: 7},
 		"another version":  {result: handover.Misunderstood, tries: 6, later: 7},
 		"no place":         {result: handover.NoPlace, tries: 6, later: 7},
@@ -342,6 +353,7 @@ func TestWhatFailsIsTriedAgainInItsTime(t *testing.T) {
 		"it was not taken": {result: handover.Refused, tries: 1, later: 7},
 		"it was silent":    {result: handover.Silent, tries: 1},
 		"it was alone":     {result: handover.Alone, tries: 1},
+		"not by every one": {result: handover.Partly, tries: 1},
 		"it is down":       {result: handover.Down, tries: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -452,7 +464,8 @@ func TestSomebodyWhoChangedItIsLeftAlone(t *testing.T) {
 		"no files":             {func() { w.there["shop"] = "" }, Reason(handover.NoFiles)},
 		"the place is removed": {func() { w.places[0].Name = "shop2" }, Reason(handover.NoPlace)},
 		"nobody answers":       {func() { w.err = handover.ErrNobody }, Nobody},
-		"it says nothing":      {func() { w.err = handover.ErrMalformed }, Reason(handover.Misunderstood)},
+		"it says nonsense":     {func() { w.err = handover.ErrMalformed }, Reason(handover.Misunderstood)},
+		"it says nothing":      {func() { w.err = handover.ErrNoAnswer }, NoAnswer},
 	} {
 		w.puts = 0
 		c.change()
@@ -473,12 +486,76 @@ func TestSomebodyWhoChangedItIsLeftAlone(t *testing.T) {
 	if w.pass(time.Minute); w.there["shop"] != first || w.one().Trouble != nil || w.puts != 1 {
 		t.Errorf("put there anew: %+v", w.one())
 	}
-	// A newer certificate goes there all the same.
-	w.there["shop"] = theirs
-	w.pass(day + time.Hour)
+	// A newer certificate leaves it alone too, whether or not the change was seen before.
+	w.there["shop"], w.puts = theirs, 0
 	second := w.shop(first)
-	if w.pass(time.Minute); w.there["shop"] != second {
-		t.Error("a newer one does not go there")
+	w.pass(3 * day)
+	if d := w.one(); w.there["shop"] != theirs || w.puts != 1 || d.Trouble == nil || d.Trouble.Reason != Changed || d.Trouble.Certificate != second || !d.Waits() {
+		t.Errorf("%d puts of a newer one, and %+v", w.puts, d.Trouble)
+	}
+	w.must(w.e.Now("shop"))
+	if w.pass(time.Minute); w.there["shop"] != second || w.one().Trouble != nil || w.was != nil {
+		t.Errorf("put there anew: %+v", w.one())
+	}
+}
+
+// Rootwell says what it may have put there, so that nothing else is replaced. It does
+// not always know what became of one.
+func TestWhatRootwellMayHavePutThere(t *testing.T) {
+	w := newWorld(t)
+	first := w.shop("")
+	w.there["shop"] = strings.Repeat("CD:", 31) + "CD" // from before Rootwell
+	w.must(w.e.Attach(t.Context(), "shop", first))
+	w.result = handover.Refused
+	w.pass(3 * day) // the one from before is there again after each try
+	if w.puts < 3 || w.was != nil || w.one().Trouble.Reason != Reason(handover.Refused) {
+		t.Fatalf("%d puts, of what may be there: %q", w.puts, w.was)
+	}
+	w.result = ""
+	w.pass(2 * day)
+	if d := w.one(); d.Done != first || d.Sent != nil {
+		t.Fatalf("%+v", d)
+	}
+	// The second is in place and not in use, the third is not taken, and of the fourth
+	// nothing is heard. Each of them may be there when the fifth comes.
+	want, last := []string{first}, first
+	for _, c := range []struct {
+		result handover.Result
+		err    error
+	}{{handover.Unseen, nil}, {handover.Refused, nil}, {"", handover.ErrNoAnswer}} {
+		w.result, w.err = c.result, c.err
+		last = w.shop(last)
+		want = append(want, last)
+		w.pass(3 * time.Hour)
+		if d := w.one(); d.Trouble == nil || d.Trouble.Reason == Changed || !slices.Equal(d.Sent, want[1:]) || !slices.Equal(w.was[:len(want)-1], want[:len(want)-1]) {
+			t.Errorf("%s%v: %+v, and told %q", c.result, c.err, d.Trouble, w.was)
+		}
+	}
+	// They are written down before the server is asked: Rootwell may be switched off then.
+	fifth := w.shop(last)
+	w.during = func() {
+		if d := w.one(); d.Sent[len(d.Sent)-1] != fifth {
+			t.Errorf("handed over before it is written down: %q", d.Sent)
+		}
+	}
+	w.result, w.err = "", nil
+	w.pass(time.Minute)
+	if d := w.one(); w.there["shop"] != fifth || d.Done != fifth || d.Sent != nil || !slices.Equal(w.was, want) {
+		t.Errorf("%+v, and told %q", d, w.was)
+	}
+	// Of many that failed, the last ones are remembered.
+	w.during, w.result, last = nil, handover.Refused, fifth
+	for range mostSent + 3 {
+		last = w.shop(last)
+		w.pass(time.Minute)
+	}
+	if d := w.one(); len(d.Sent) != mostSent || d.Sent[mostSent-1] != last || len(w.was) != handover.MaxWas || w.was[0] != fifth {
+		t.Errorf("%d are remembered, and %d told", len(d.Sent), len(w.was))
+	}
+	// The same one is there once, however often it is tried.
+	w.pass(5 * day)
+	if d := w.one(); len(d.Sent) != mostSent || slices.Index(d.Sent, last) != mostSent-1 {
+		t.Errorf("it is remembered as %q", d.Sent)
 	}
 }
 
@@ -628,6 +705,7 @@ func TestRecordsAreReadStrictly(t *testing.T) {
 	for _, change := range [][2]string{
 		{`{`, `{"run":"id",`}, {`"place":"shop"`, `"place":"shop2"`}, {`"place":"shop"`, `"place":"../shop"`}, {`}`, `}}`}, {`}`, `} {}`},
 		{first, "AB"}, {`"added":"2027`, `"added":"x`}, {`{"place"`, `{"done":"AB","place"`}, {`{"place"`, `{"done":"` + first + `","place"`},
+		{`{"place"`, `{"sent":["AB"],"place"`}, {`{"place"`, `{"sent":["` + strings.Repeat(first+`","`, mostSent) + first + `"],"place"`},
 		{`{"place"`, `{"at":"2027-01-10T12:00:00Z","place"`}, {`{"place"`, `{"trouble":{"reason":"","certificate":"` + first + `","since":"2027-01-10T12:00:00Z","tries":1},"place"`},
 		{`{"place"`, `{"trouble":{"reason":"busy","certificate":"` + first + `","since":"2027-01-10T12:00:00Z","tries":0},"place"`},
 	} {
@@ -669,14 +747,14 @@ func TestAClockThatWasWrong(t *testing.T) {
 
 // Every reason has words of its own, and what is to be done.
 func TestEveryReasonHasWords(t *testing.T) {
-	reasons := []Reason{NoKey, Early, Ended, Nobody, Changed}
-	for _, r := range []handover.Result{handover.Unseen, handover.Stopped, handover.NoPlace, handover.OtherNames, handover.NotNow, handover.Older, handover.Unfit,
+	reasons := []Reason{NoKey, Early, Ended, Nobody, NoAnswer, Changed}
+	for _, r := range []handover.Result{handover.Unseen, handover.Partly, handover.Stopped, handover.NoPlace, handover.OtherNames, handover.NotNow, handover.Older, handover.Unfit,
 		handover.NoFiles, handover.NotWritten, handover.Busy, handover.Refused, handover.Silent, handover.Alone, handover.Down, handover.Misunderstood} {
 		reasons = append(reasons, Reason(r))
 	}
 	seen := map[string]Reason{}
 	for _, r := range reasons {
-		for _, program := range []string{"nginx", ""} {
+		for _, program := range []string{"nginx", "container web", ""} {
 			d := Delivery{Program: program, Trouble: &Trouble{Reason: r}}
 			said := d.Text()
 			if other, ok := seen[said]; said == "" || ok && other != r || len(said) > 400 || !strings.HasSuffix(said, ".") && !strings.Contains(said, "sudo ") {
@@ -688,6 +766,12 @@ func TestEveryReasonHasWords(t *testing.T) {
 			}
 		}
 	}
+	// Only one in a container can be in another network by now.
+	for program, want := range map[string]bool{"nginx": false, "container web": true} {
+		if said := (Delivery{Program: program, Trouble: &Trouble{Reason: Reason(handover.Unseen)}}).Text(); strings.Contains(said, "rootwell-deliver repair") != want {
+			t.Errorf("%s: %q", program, said)
+		}
+	}
 	if (Delivery{}).Text() != "" {
 		t.Error("words without trouble")
 	}
@@ -697,7 +781,7 @@ func TestEveryReasonHasWords(t *testing.T) {
 			halts = append(halts, r)
 		}
 	}
-	if want := []Reason{Changed, "silent", "alone", "down"}; !slices.Equal(halts, want) {
+	if want := []Reason{Changed, "partly", "silent", "alone", "down"}; !slices.Equal(halts, want) {
 		t.Errorf("these wait for a person: %v", halts)
 	}
 	for tries, want := range map[int]time.Duration{1: 5 * time.Minute, 2: time.Hour, 3: 2 * time.Hour, 6: 16 * time.Hour, 7: day, 1000: day} {
@@ -736,7 +820,7 @@ func TestThePlacesAreShownForACertificate(t *testing.T) {
 
 func TestWhatIsSaidWhenItWasNotDone(t *testing.T) {
 	seen := map[string]bool{}
-	for _, err := range []error{ErrNotFound, ErrReplaced, ErrNoKey, ErrNames, ErrTaken, ErrNobody, handover.ErrMalformed, errors.New("dial unix: something")} {
+	for _, err := range []error{ErrNotFound, ErrReplaced, ErrNoKey, ErrNames, ErrTaken, ErrNobody, handover.ErrMalformed, handover.ErrNoAnswer, errors.New("dial unix: something")} {
 		text := Say(fmt.Errorf("wrapped: %w", err))
 		if seen[text] || strings.Contains(text, "dial") || strings.Contains(text, "wrapped") {
 			t.Errorf("%v: %q", err, text)

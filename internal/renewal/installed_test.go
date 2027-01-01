@@ -145,6 +145,7 @@ func TestWhenNobodyHasToHearOfItAnyMore(t *testing.T) {
 		"a person's own came in between":        {chain: "a>b>c", byHim: "b"},
 		"the first waits":                       {chain: "a", first: true},
 		"the first was replaced":                {chain: "a>b", first: true, want: true},
+		"the first was deleted":                 {chain: "b", first: true, want: true},
 		"it ended":                              {chain: "a>b", later: 31 * day},
 		"it ended, and the next one waits":      {chain: "a>b>c", also: "b", later: 31 * day, want: true},
 		"it ends, and the next one waits":       {chain: "a>b>c", also: "b", later: 29 * day},
@@ -164,7 +165,7 @@ func TestWhenNobodyHasToHearOfItAnyMore(t *testing.T) {
 		if c.also != "" {
 			s.waits[c.also] = wait{Certificate: c.also, Since: now}
 		}
-		if got := s.over(w, now.Add(c.later)); got != c.want {
+		if got := s.over(w) || s.past(w, now.Add(c.later)); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -702,7 +703,7 @@ func TestEveryReasonHasItsWords(t *testing.T) {
 			t.Errorf("%s has no words", k.reason)
 		}
 	}
-	if len(texts) != 20 || Reason("new").Text(nil) != Unknown.Text(nil) {
+	if len(texts) != 23 || Reason("new").Text(nil) != Unknown.Text(nil) {
 		t.Errorf("%d reasons have words", len(texts))
 	}
 	for _, c := range []struct {

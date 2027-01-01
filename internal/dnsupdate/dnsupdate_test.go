@@ -355,10 +355,10 @@ func TestUpdatesGoToServersOneMayReach(t *testing.T) {
 		"the first is dead":          {"ns1.example.com", addresses("192.168.1.53", "8.8.8.8"), nil, "192.168.1.53:53", []string{"192.168.1.53:53", "8.8.8.8:53"}, nil},
 		"all are dead":               {"ns1.example.com", addresses("192.168.1.53"), nil, "192.168.1.53:53", []string{"192.168.1.53:53"}, dnsplace.ErrDown},
 		"in the old in the new":      {"ns1.example.com", addresses("::ffff:192.168.1.53"), nil, "", []string{"192.168.1.53:53"}, nil},
-		"this machine":               {"127.0.0.1", nil, nil, "", nil, dnsplace.ErrInput},
-		"a name for this machine":    {"ns1.example.com", addresses("127.0.0.1"), nil, "", nil, dnsplace.ErrInput},
-		"also this machine":          {"ns1.example.com", addresses("8.8.8.8", "::1"), nil, "", nil, dnsplace.ErrInput},
-		"where a cloud has secrets":  {"ns1.example.com", addresses("169.254.169.254"), nil, "", nil, dnsplace.ErrInput},
+		"this machine":               {"127.0.0.1", nil, nil, "", nil, dnsplace.ErrAddress},
+		"a name for this machine":    {"ns1.example.com", addresses("127.0.0.1"), nil, "", nil, dnsplace.ErrAddress},
+		"also this machine":          {"ns1.example.com", addresses("8.8.8.8", "::1"), nil, "", nil, dnsplace.ErrAddress},
+		"where a cloud has secrets":  {"ns1.example.com", addresses("169.254.169.254"), nil, "", nil, dnsplace.ErrAddress},
 		"no such name":               {"ns1.example.com", nil, errors.New("no such host"), "", nil, dnsplace.ErrDown},
 		"no address":                 {"ns1.example.com", nil, nil, "", nil, dnsplace.ErrDown},
 		"as many as may be":          {"ns1.example.com", many, nil, "", []string{"10.0.0.1:53"}, nil},
@@ -382,8 +382,13 @@ func TestUpdatesGoToServersOneMayReach(t *testing.T) {
 			t.Errorf("%s: %v after %q", what, err, tried)
 		}
 	}
-	if _, err := reach(ctx, "127.0.0.1", Port); !errors.Is(err, dnsplace.ErrInput) {
+	if _, err := reach(ctx, "127.0.0.1", Port); !errors.Is(err, dnsplace.ErrAddress) {
 		t.Errorf("this machine: %v", err)
+	}
+	for server, want := range map[string]bool{"127.0.0.1": true, "::1": true, "169.254.169.254": true, "10.0.0.53": false, "8.8.8.8": false, "ns1.example.com": false} {
+		if Inside(server) != want {
+			t.Errorf("%s: %v", server, !want)
+		}
 	}
 	stopped, stop := context.WithCancel(ctx)
 	stop()

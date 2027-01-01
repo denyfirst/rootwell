@@ -197,8 +197,8 @@ whether or not anyone runs it by hand.
 rootwell v0.1.0
 ```
 
-`rootwelld --version` and `rootwell-probe --version` answer the same way, and with
-`--licences` each of the three prints the licence of Rootwell and those of what it
+`rootwelld --version`, `rootwell-probe --version` and `rootwell-deliver --version`
+answer the same way, and with `--licences` each of the four prints the licence of Rootwell and those of what it
 is built from. A
 program that says `development` was built some other way — most likely by
 `go build` from a checkout, which is a perfectly good thing to be, and is not

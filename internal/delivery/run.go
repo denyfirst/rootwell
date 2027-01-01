@@ -220,6 +220,16 @@ func (e *Engine) deliver(ctx context.Context, d Delivery) error {
 	if err := e.lend(d.Certificate, &q); err != nil || q.Key == nil {
 		return err // it changed meanwhile, and the next look finds out how
 	}
+	q.Was = d.was()
+	// This is kept first: the answer may never come.
+	if len(d.Sent) == 0 || d.Sent[len(d.Sent)-1] != d.Certificate {
+		if err := e.change(d, func(d *Delivery) {
+			d.Sent = append(slices.DeleteFunc(slices.Clone(d.Sent), func(f string) bool { return f == d.Certificate }), d.Certificate)
+			d.Sent = d.Sent[max(0, len(d.Sent)-mostSent):]
+		}); err != nil {
+			return err
+		}
+	}
 	a, err := e.call(ctx, q)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -228,6 +238,8 @@ func (e *Engine) deliver(ctx context.Context, d Delivery) error {
 	switch {
 	case errors.Is(err, handover.ErrMalformed):
 		why = Reason(handover.Misunderstood)
+	case errors.Is(err, handover.ErrNoAnswer):
+		why = NoAnswer
 	case err != nil:
 		why = Nobody
 	case a.Result == handover.Shown || a.Result == handover.Placed:
@@ -236,7 +248,7 @@ func (e *Engine) deliver(ctx context.Context, d Delivery) error {
 			if d.Done != d.Certificate || d.At.IsZero() {
 				d.At = now
 			}
-			d.Done, d.Seen, d.Again = d.Certificate, a.Result == handover.Shown, false
+			d.Done, d.Seen, d.Again, d.Sent = d.Certificate, a.Result == handover.Shown, false, nil
 			d.Trouble, d.Next = nil, now.Add(day)
 		})
 	}
@@ -290,6 +302,8 @@ func (e *Engine) look(ctx context.Context) error {
 			switch {
 			case errors.Is(err, handover.ErrMalformed):
 				why = Reason(handover.Misunderstood)
+			case errors.Is(err, handover.ErrNoAnswer):
+				why = NoAnswer
 			case err != nil:
 				why = Nobody
 			case !ok:

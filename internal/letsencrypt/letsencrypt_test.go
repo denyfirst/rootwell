@@ -53,7 +53,7 @@ func TestAnOrderIsTakenStepByStepToItsCertificate(t *testing.T) {
 	if err != nil || order.State != Pending || len(order.Proofs) != 2 {
 		t.Fatalf("Look = %+v, %v", order, err)
 	}
-	for i, want := range []string{"_acme-challenge.example.com", "_acme-challenge.shop.example.com"} {
+	for i, want := range []string{"_acme-challenge.example.com", "_acme-challenge.shop.example.net"} {
 		if p := order.Proofs[i]; p.Name != testNames[i] || p.Record != want || !dnsname.Proof(p.Value) || p.Done {
 			t.Errorf("proof %d: %+v", i, p)
 		}
@@ -232,8 +232,8 @@ func TestAFailureIsAReasonAndNeverTheAuthoritysWords(t *testing.T) {
 		"a limit of years":          {"place", "/new-order", problem(429, "rateLimited", nil, "Retry-After", "99999999"), ErrLimit, maxWait, nil},
 		"a limit of the past":       {"place", "/new-order", problem(429, "rateLimited", nil, "Retry-After", "-9"), ErrLimit, 0, nil},
 		"too many requests":         {"place", "/new-order", problem(429, "x", nil, "Retry-After", "60"), ErrLimit, time.Minute, nil},
-		"a name it never takes":     {"place", "/new-order", problem(400, "rejectedIdentifier", about("rejectedIdentifier", "shop.example.com", "a b", "shop.example.com")), ErrName, 0, []string{"shop.example.com"}},
-		"some of the names":         {"place", "/new-order", problem(400, "compound", about("caa", "*.example.com", "shop.example.com")), ErrCAA, 0, testNames},
+		"a name it never takes":     {"place", "/new-order", problem(400, "rejectedIdentifier", about("rejectedIdentifier", "shop.example.net", "a b", "shop.example.net")), ErrName, 0, []string{"shop.example.net"}},
+		"some of the names":         {"place", "/new-order", problem(400, "compound", about("caa", "*.example.com", "shop.example.net")), ErrCAA, 0, testNames},
 		"a closed account":          {"place", "/new-order", problem(403, "unauthorized", nil), ErrAccount, 0, nil},
 		"an account that is gone":   {"place", "/account", problem(400, "accountDoesNotExist", nil), ErrAccount, 0, nil},
 		"another agreement":         {"place", "/new-order", problem(403, "userActionRequired", nil), ErrTerms, 0, nil},
@@ -508,10 +508,10 @@ func TestAnOrderIsForTheNamesAskedFor(t *testing.T) {
 			a.say["/order"] = changed(a, "authorizations", []string{a.srv.URL + "/authz/0", a.srv.URL + "/authz/0"})
 		},
 		"a proof for another": func(a *authority) { a.say["/authz/0"] = authz(a, "dns", "other.example.com", "dns-01", aToken) },
-		"an address's proof":  func(a *authority) { a.say["/authz/1"] = authz(a, "ip", "shop.example.com", "dns-01", aToken) },
-		"no way over the DNS": func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.com", "http-01", aToken) },
-		"a short token":       func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.com", "dns-01", "short") },
-		"a token with a dot":  func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.com", "dns-01", aToken+".x") },
+		"an address's proof":  func(a *authority) { a.say["/authz/1"] = authz(a, "ip", "shop.example.net", "dns-01", aToken) },
+		"no way over the DNS": func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.net", "http-01", aToken) },
+		"a short token":       func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.net", "dns-01", "short") },
+		"a token with a dot":  func(a *authority) { a.say["/authz/1"] = authz(a, "dns", "shop.example.net", "dns-01", aToken+".x") },
 	} {
 		a, c := startAuthority(t)
 		a.account = true
@@ -605,7 +605,11 @@ func TestAStepThatIsStoppedStops(t *testing.T) {
 	a, c := startAuthority(t)
 	a.account = true
 	ctx, stop := context.WithCancel(context.Background())
-	a.say["/new-order"] = func(http.ResponseWriter, *http.Request) bool { stop(); return false }
+	a.say["/new-order"] = func(_ http.ResponseWriter, r *http.Request) bool {
+		stop()
+		<-r.Context().Done() // an answer could be there before the step has stopped
+		return true
+	}
 	if _, err := c.Place(ctx, testNames); !errors.Is(err, context.Canceled) {
 		t.Errorf("a stopped step: %v", err)
 	}

@@ -240,3 +240,23 @@ func TestAZoneThatIsNotOneIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAGrantHoldsWhatItNames(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		grant  Grant
+		record string
+		want   bool
+	}{
+		"any in the zone":     {Grant{Zone: "example.com"}, "_acme-challenge.a.example.com", true},
+		"the zone itself":     {Grant{Zone: "example.com"}, "example.com", true},
+		"in another":          {Grant{Zone: "example.com"}, "_acme-challenge.example.net", false},
+		"one that ends so":    {Grant{Zone: "example.com"}, "notexample.com", false},
+		"the one named":       {Grant{Zone: "example.com", Record: record}, record, true},
+		"another in its zone": {Grant{Zone: "example.com", Record: record}, "_acme-challenge.a.example.com", false},
+	} {
+		if c.grant.Holds(c.record) != c.want {
+			t.Errorf("%s: %v", what, !c.want)
+		}
+	}
+}

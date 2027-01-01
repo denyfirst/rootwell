@@ -54,6 +54,10 @@ func twoCerts(t *testing.T) (w *world, e *Engine, first, second string) {
 // rest lets e work for a while.
 func (w *world) rest(e *Engine, d time.Duration) {
 	w.t.Helper()
+	if w.nap == 0 { // each look reads the whole list
+		w.nap = d / 50
+		defer func() { w.nap = 0 }()
+	}
 	end := w.now.Add(d)
 	w.run(e, func() bool { return !w.now.Before(end) })
 }
@@ -68,7 +72,7 @@ func (w *world) toRevokeOf(e *Engine) map[string]Revocation {
 }
 
 // A key somebody else may have is replaced at once, and the certificates it was for are
-// revoked as soon as nothing uses them, and not before.
+// revoked once a person said that the new one is installed, and not before.
 func TestAStolenKeyIsReplacedAndItsCertificateRevoked(t *testing.T) {
 	t.Parallel()
 	w, e, first, second := twoCerts(t)
@@ -104,7 +108,16 @@ func TestAStolenKeyIsReplacedAndItsCertificateRevoked(t *testing.T) {
 	w.nap = 6 * time.Hour
 	w.rest(e, 95*day)
 	if left := w.toRevokeOf(e); len(left) != 0 {
-		t.Errorf("long after they ended: %+v", left)
+		t.Errorf("after they ended: %+v", left)
+	}
+	w.rest(e, kept)
+	if err := e.read(func(tx *vault.Tx) error {
+		if left, err := e.revocations(tx); err != nil || len(left) != 0 {
+			t.Errorf("long after they ended: %+v, %v", left, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if len(w.revoked) != 2 {
 		t.Errorf("one that ended by itself was revoked: %v", w.revoked)
@@ -206,6 +219,9 @@ func TestAPersonHasItRevokedAtOnce(t *testing.T) {
 	if err := e.Revoke(second); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a second time: %v", err)
 	}
+	if all := w.state(e).Standing; len(all) != 1 || all[first].Text == "" {
+		t.Errorf("only what is still to be revoked stands anywhere: %+v", all)
+	}
 	w.run(e, w.renewed(e, second))
 	w.rest(e, 5*time.Hour)
 	if len(w.revoked) != 1 {
@@ -283,8 +299,8 @@ func TestAKeyThatIsMadeAlreadyIsReplacedToo(t *testing.T) {
 	}
 }
 
-// With "" it is about every key: also of certificates whose renewal was turned off, when a
-// newer one has their place. One that nothing would replace is left alone.
+// With "" it is about every key: also of certificates whose renewal was turned off. One
+// that nothing replaces is a person's to revoke.
 func TestEveryKeyIsReplaced(t *testing.T) {
 	t.Parallel()
 	w, e, first, second := twoCerts(t)
@@ -311,8 +327,15 @@ func TestEveryKeyIsReplaced(t *testing.T) {
 	if err := e.Stolen(""); err != nil {
 		t.Fatal(err)
 	}
-	if all := w.toRevokeOf(e); len(all) != 2 || all[first].Certificate == "" || all[second].Certificate != "" {
+	all := w.toRevokeOf(e)
+	if len(all) != 3 || all[first].Certificate == "" || all[second].Certificate == "" {
 		t.Errorf("for all: %+v", all)
+	}
+	if s := w.state(e).Standing[second]; !s.Asks || !strings.Contains(s.Text, "No new one will come") {
+		t.Errorf("one that nothing renews: %+v", s)
+	}
+	if s := w.state(e).Standing[other]; s.Asks || !strings.Contains(s.Text, "still to come") {
+		t.Errorf("one that is renewed: %+v", s)
 	}
 	// Without any renewal it still is about what was replaced.
 	if err := e.TurnOff(w.only(e).ID); err != nil {
@@ -357,7 +380,8 @@ func TestAStolenKeyWaitsForNoPause(t *testing.T) {
 	}
 }
 
-// Somebody may delete the old certificate meanwhile. Its key is known all the same.
+// Somebody may delete the old certificate meanwhile. Its key is known all the same, and
+// that says nothing of who still uses it.
 func TestADeletedCertificateIsStillRevoked(t *testing.T) {
 	t.Parallel()
 	w, e, first, second := twoCerts(t)
@@ -369,19 +393,20 @@ func TestADeletedCertificateIsStillRevoked(t *testing.T) {
 	if _, err := w.list.Delete(generation, second, true); err != nil {
 		t.Fatal(err)
 	}
-	w.rest(e, time.Hour)
-	if _, there := w.saved(second); there || !slices.Contains(w.revoked, second) {
-		t.Errorf("revoked: %v", w.revoked)
-	}
-	// The one before it has nothing in its place now. That it is not used any more is for
-	// a person to say.
+	// Neither has a newer one that is known of now. That nothing uses them any more is for a
+	// person to say.
 	_ = e.Installed(third)
 	w.rest(e, 5*time.Hour)
-	if slices.Contains(w.revoked, first) {
-		t.Fatal("revoked, and no newer one is known")
+	if _, there := w.saved(second); there || len(w.revoked) != 0 {
+		t.Fatalf("revoked, and no newer one is known: %v", w.revoked)
 	}
-	if err := e.Revoke(first); err != nil {
-		t.Fatal(err)
+	for f, says := range map[string]string{first: "No new one will come", second: "deleted from the list"} {
+		if s := w.state(e).Standing[f]; !s.Asks || !strings.Contains(s.Text, says) {
+			t.Errorf("%+v, not %q", s, says)
+		}
+		if err := e.Revoke(f); err != nil {
+			t.Fatal(err)
+		}
 	}
 	w.rest(e, time.Minute)
 	if slices.Sort(w.revoked); !slices.Equal(w.revoked, sortedList(first, second)) {
@@ -405,7 +430,9 @@ func TestARevocationThatFailsIsTriedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := len(w.log)
+	w.nap = 5 * time.Minute
 	w.rest(e, 32*time.Hour)
+	w.nap = 0
 	tried := 0
 	for _, l := range w.log[began:] {
 		if l == "revoke refused" {
@@ -615,5 +642,145 @@ func TestTheListOfStolenKeysIsReadStrictly(t *testing.T) {
 	write(e.revocationID("AB"), bytes.Replace(good, []byte(second), []byte("AB"), 1))
 	if _, err := e.State(); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("a certificate called AB: %v", err)
+	}
+}
+
+// That Rootwell sees the new one in use somewhere, or has nobody to remind any more, says
+// nothing of a second server it knows nothing of. Only a person's word does.
+func TestNothingIsRevokedWithoutAPersonsWord(t *testing.T) {
+	t.Parallel()
+	newest := func(w *world) string {
+		all, _, err := w.list.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range all {
+			if r.ReplacedBy == "" {
+				return r.Fingerprint
+			}
+		}
+		return ""
+	}
+	for name, after := range map[string]func(w *world, e *Engine){
+		"a place here shows the new one": func(w *world, e *Engine) {
+			e.deliveries = func() ([]delivery.Delivery, error) {
+				return []delivery.Delivery{{Place: "web", Certificate: newest(w), Done: newest(w), At: w.now, Seen: true}}, nil
+			}
+		},
+		"a website shows the new one": func(w *world, e *Engine) {
+			e.websites = func() ([]watchstore.Site, error) { return []watchstore.Site{{Target: shopName, Leaf: newest(w)}}, nil }
+		},
+		"Rootwell's own pages show the new one": func(w *world, _ *Engine) {
+			w.stays = func(f string) bool { return f == newest(w) }
+		},
+		"a person put their own in its place": func(w *world, _ *Engine) { w.save(200*day, nil, newest(w), shopName) },
+		"the renewal is turned off": func(w *world, e *Engine) {
+			if err := e.TurnOff(w.only(e).ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, e, first, second := twoCerts(t)
+			third := w.next(e, e.Stolen)
+			after(w, e)
+			w.rest(e, 48*time.Hour)
+			if len(w.revoked) != 0 {
+				t.Fatalf("revoked without a word: %v", w.revoked)
+			}
+			s := w.state(e)
+			for _, f := range []string{first, second} {
+				waits := slices.ContainsFunc(s.Waiting, func(a Waiting) bool { return a.Before == f })
+				if own := s.Standing[f]; own.Text == "" || own.Asks == waits || own.Asks && !strings.Contains(own.Text, "once every server") {
+					t.Errorf("a person reads %+v, and reminders %v", own, waits)
+				}
+			}
+			if err := e.Installed(third); err != nil {
+				t.Fatal(err)
+			}
+			for f, own := range w.state(e).Standing {
+				if own != (Standing{}) {
+					t.Errorf("after the word %s still waits: %+v", f, own)
+				}
+			}
+			w.rest(e, time.Hour)
+			if slices.Sort(w.revoked); !slices.Equal(w.revoked, sortedList(first, second)) {
+				t.Errorf("revoked after the word: %v", w.revoked)
+			}
+			if err := e.Installed(third); !errors.Is(err, ErrNotFound) {
+				t.Errorf("said twice: %v", err)
+			}
+		})
+	}
+}
+
+// What is in use is named, so a person knows where to look.
+func TestAPersonReadsWhyItIsNotRevokedYet(t *testing.T) {
+	t.Parallel()
+	w, e, first, second := twoCerts(t)
+	if err := e.Stolen(""); err != nil {
+		t.Fatal(err)
+	}
+	says := func(f, want string, asks bool) {
+		t.Helper()
+		if s := w.state(e).Standing[f]; !strings.Contains(s.Text, want) || s.Asks != asks {
+			t.Errorf("%+v, not %q and %v", s, want, asks)
+		}
+	}
+	says(first, "Say so above", false)
+	says(second, "still to come", false)
+	e.deliveries = func() ([]delivery.Delivery, error) {
+		return []delivery.Delivery{{Place: "web", Certificate: second, Done: "AA", Sent: []string{first}}}, nil
+	}
+	says(first, "still at web on this server", false)
+	e.deliveries = func() ([]delivery.Delivery, error) { return nil, nil }
+	w.stays = func(f string) bool { return f == first }
+	says(first, "own pages still show it", false)
+	w.stays = func(string) bool { return false }
+	e.websites = func() ([]watchstore.Site, error) { return []watchstore.Site{{Target: shopName, Leaf: first}}, nil }
+	says(first, shopName+" still showed it", false)
+	e.websites = func() ([]watchstore.Site, error) { return nil, errors.New("damaged") }
+	says(first, "cannot read", true)
+	e.websites = func() ([]watchstore.Site, error) { return nil, nil }
+	// A new one comes only in the place of one that is on the list.
+	_, generation, err := w.list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.list.Delete(generation, second, true); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.state(e).Standing[second]; strings.Contains(s.Text, "still to come") || !s.Asks {
+		t.Errorf("one that was deleted: %+v", s)
+	}
+}
+
+// The word came while the certificate was being fetched, and its answer is lost for days:
+// it may exist, so it is asked for until it is known to be revoked.
+func TestAKnownKeyIsFollowedToItsCertificate(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []time.Duration{20 * time.Hour, 4 * day} {
+		w, e, first, second := twoCerts(t)
+		if err := e.Now(w.only(e).ID); err != nil {
+			t.Fatal(err)
+		}
+		w.lose = func(what string) error {
+			if what == "finish" {
+				return fails(letsencrypt.ErrDown)
+			}
+			return nil
+		}
+		w.run(e, func() bool { return w.issued == 3 })
+		if err := e.Stolen(""); err != nil {
+			t.Fatal(err)
+		}
+		w.nap = 10 * time.Minute
+		w.rest(e, lost)
+		w.lose = nil
+		w.run(e, func() bool { r := w.only(e); return r.Certificate != second && !r.Soon && r.Order == nil })
+		if all := w.toRevokeOf(e); w.issued != 4 || len(all) != 3 || all[first].Certificate == "" || all[second].Certificate == "" {
+			t.Errorf("lost for %s: %d certificates, to revoke %+v", lost, w.issued, all)
+		}
 	}
 }

@@ -58,18 +58,18 @@ func newer(certificates map[string]saved, fingerprint string) []string {
 }
 
 // over reports whether nobody has to hear of w any more, whatever is in use: a
-// person deleted a certificate or put their own in its place, or it ended long ago.
-func (s sight) over(w wait, now time.Time) bool {
-	c, ok := s.certificates[w.Certificate]
+// person deleted a certificate or put their own in its place.
+func (s sight) over(w wait) bool {
+	_, ok := s.certificates[w.Certificate]
 	next := newer(s.certificates, w.Certificate)
-	if !ok || w.First != (len(next) == 0) || now.Sub(c.to) >= kept {
-		return true
-	}
-	if !w.First && !s.certificates[next[len(next)-1]].Automatic {
-		return true
-	}
-	// Once it ended, one that took its place and waits as well counts instead.
-	return !now.Before(c.to) && slices.ContainsFunc(next, func(f string) bool {
+	return !ok || w.First != (len(next) == 0) || !w.First && !s.certificates[next[len(next)-1]].Automatic
+}
+
+// past reports whether nobody has to hear of w any more because of its date: it ended
+// long ago, or it ended and one that took its place waits as well, and counts instead.
+func (s sight) past(w wait, now time.Time) bool {
+	to := s.certificates[w.Certificate].to
+	return now.Sub(to) >= kept || !now.Before(to) && slices.ContainsFunc(newer(s.certificates, w.Certificate), func(f string) bool {
 		_, waits := s.waits[f]
 		return waits
 	})
@@ -124,22 +124,34 @@ func (s sight) installed(w wait, sites []watchstore.Site, delivered []delivery.D
 	return websites+places > 0 || len(c.DNSNames) == 1 && !strings.HasPrefix(c.DNSNames[0], "*.")
 }
 
-// settled are those on the list that no longer have to be reminded of.
-func (e *Engine) settled(s sight, now time.Time) []wait {
+// settled are those on the list that no longer have to be reminded of, whatever day it
+// is.
+func (e *Engine) settled(s sight) []wait {
 	if len(s.waits) == 0 {
 		return nil
 	}
 	// What cannot be read says nothing of what is in use, and nobody is told less.
-	sites, err := e.websites()
-	delivered, deliveredErr := e.deliveries()
-	err = errors.Join(err, deliveredErr)
+	u := e.uses()
 	var done []wait
 	for _, w := range s.waits {
-		if s.over(w, now) || err == nil && s.installed(w, sites, delivered, e.stays) {
+		if s.over(w) || !u.blind && s.installed(w, u.sites, u.delivered, e.stays) {
 			done = append(done, w)
 		}
 	}
 	return done
+}
+
+// silence takes off the list of s, for this once, what nobody has to hear of now. The
+// engine takes it off for good.
+func (e *Engine) silence(s sight, now time.Time) {
+	for _, w := range e.settled(s) {
+		delete(s.waits, w.Certificate)
+	}
+	for f, w := range s.waits {
+		if s.past(w, now) {
+			delete(s.waits, f)
+		}
+	}
 }
 
 // forget takes waits off the list, but for one that is not what it was.
@@ -161,8 +173,8 @@ func (e *Engine) forget(done []wait) error {
 	})
 }
 
-// Installed is a person's word that the certificate is in use now. Whatever it took
-// the place of is not reminded of any more.
+// Installed is a person's word that the certificate is in use now wherever those before
+// it were. They are not reminded of any more, and revoked when they are to be.
 func (e *Engine) Installed(fingerprint string) error {
 	return e.write(func(t *vault.Tx) error {
 		certificates, err := e.list(t)
@@ -180,6 +192,19 @@ func (e *Engine) Installed(fingerprint string) error {
 				if err := remove(t, kindWait, e.waitID(w.Certificate)); err != nil {
 					return err
 				}
+			}
+		}
+		stolen, err := e.revocations(t)
+		if err != nil {
+			return err
+		}
+		for _, r := range stolen {
+			if !r.Done.IsZero() || !slices.Contains(newer(certificates, r.Certificate), fingerprint) {
+				continue
+			}
+			found, r.Word = true, true
+			if err := put(t, kindRevoke, e.revocationID(r.Certificate), r); err != nil {
+				return err
 			}
 		}
 		if !found {
@@ -223,16 +248,28 @@ func (s sight) undelivered(delivered []delivery.Delivery, now time.Time) map[str
 	why := map[string]string{}
 	for _, d := range delivered {
 		c, ok := s.certificates[d.Certificate]
-		if t := d.Trouble; !ok || c.ReplacedBy != "" || !d.Waits() || t == nil || !t.Reason.Tell() || t.Certificate != d.Certificate || !now.Before(c.to) {
+		if !ok || c.ReplacedBy != "" || !d.Waits() || !now.Before(c.to) {
+			continue
+		}
+		text, since := "", c.from
+		if at, err := time.Parse(time.RFC3339, c.ImportedAt); err == nil {
+			since = at
+		}
+		switch t := d.Trouble; {
+		case s.held:
+			text = stuckText
+		case t != nil && t.Reason.Tell() && t.Certificate == d.Certificate:
+			text, since = d.Text(), t.Since
+		default:
 			continue
 		}
 		if why[d.Certificate] == "" { // one place says enough: its page shows the others
-			why[d.Certificate] = d.Text()
+			why[d.Certificate] = text
 		}
 		if slices.ContainsFunc(s.waiting(), func(w Waiting) bool { return w.Certificate == d.Certificate }) {
 			continue
 		}
-		w := wait{Certificate: d.Done, Since: d.Trouble.Since}
+		w := wait{Certificate: d.Done, Since: since}
 		if !slices.Contains(newer(s.certificates, d.Done), d.Certificate) {
 			w.Certificate, w.First = d.Certificate, true
 		}
@@ -243,6 +280,7 @@ func (s sight) undelivered(delivered []delivery.Delivery, now time.Time) map[str
 
 const (
 	heldText    = "Rootwell does not renew it: renewals wait since the restore, until somebody presses “Go on with renewals”."
+	stuckText   = "Everything waits since the restore, until somebody presses “Go on with renewals”."
 	damagedText = "Nothing renews by itself: Rootwell cannot read what it kept about renewals. Its log on the server says more."
 )
 
@@ -267,9 +305,7 @@ func (e *Engine) Alerts() ([]alerts.Certificate, error) {
 	}); err != nil {
 		return nil, err
 	}
-	for _, w := range e.settled(s, e.now()) {
-		delete(s.waits, w.Certificate) // the engine takes it off the list itself
-	}
+	e.silence(s, e.now())
 	undelivered := map[string]string{}
 	if delivered, err := e.deliveries(); err == nil && !damaged {
 		undelivered = s.undelivered(delivered, e.now())

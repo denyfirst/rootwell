@@ -34,6 +34,7 @@ func TestWhatAPersonTypes(t *testing.T) {
 		"add with a name":      {[]string{"add", "shop.example.com"}, 2, "", "Rootwell puts certificates"},
 		"remove nothing":       {[]string{"remove"}, 2, "", "Rootwell puts certificates"},
 		"serve with a name":    {[]string{"serve", "x"}, 2, "", "Rootwell puts certificates"},
+		"repair with a name":   {[]string{"repair", "shop.example.com"}, 2, "", "Rootwell puts certificates"},
 		"help":                 {[]string{"--help"}, 0, "Rootwell puts certificates", ""},
 		"short help":           {[]string{"-h"}, 0, "Rootwell puts certificates", ""},
 		"its version":          {[]string{"--version"}, 0, "rootwell-deliver ", ""},
@@ -41,6 +42,7 @@ func TestWhatAPersonTypes(t *testing.T) {
 		"add as a user":        {[]string{"add"}, 1, "", "rootwell-deliver: only root"},
 		"list as a user":       {[]string{"list"}, 1, "", "rootwell-deliver: only root"},
 		"remove as a user":     {[]string{"remove", "shop.example.com"}, 1, "", "rootwell-deliver: only root"},
+		"repair as a user":     {[]string{"repair"}, 1, "", "rootwell-deliver: only root"},
 		"serve as a user":      {[]string{"serve"}, 1, "", "rootwell-deliver: only root"},
 		"finish as a user":     {[]string{"finish"}, 1, "", "rootwell-deliver: only root"},
 	} {
@@ -68,7 +70,7 @@ func TestHowLongACommandMayTake(t *testing.T) {
 		t.Error(`"add" does not end when a person ends it`)
 	}
 	var all []context.Context
-	for _, args := range [][]string{nil, {"serve"}, {"finish"}, {"list"}, {"remove", "shop.example.com"}} {
+	for _, args := range [][]string{nil, {"serve"}, {"finish"}, {"list"}, {"repair"}, {"remove", "shop.example.com"}} {
 		ctx := until(args)
 		if ctx.Err() != nil {
 			t.Errorf("%q is over before it begins", args)

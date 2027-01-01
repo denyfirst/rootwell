@@ -311,7 +311,10 @@ realpath -m -- / >/dev/null 2>&1 || refuse 'realpath does not take -m: install G
 # What a run killed meanwhile left working holds the lock until it is done. A
 # run in a terminal whose connection was lost can wait there for hours, so it
 # leaves its process group in the file, for the line that ends it.
+# Whoever can open the file can hold it, so only root can.
 lock=/run/rootwell-install.lock
+(umask 077 && : >>"${lock}")
+chmod 600 "${lock}"
 exec 9<>"${lock}"
 if ! flock -w 10 9; then
   holder=$(cat "${lock}")

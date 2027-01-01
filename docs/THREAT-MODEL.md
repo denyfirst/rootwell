@@ -93,7 +93,7 @@ future boundaries.
 | Parsing follows AIA, CRL, OCSP, or other embedded URLs | Workbench parsing performs no network access |
 | A successful issuance is reported as successful deployment | lifecycle states keep issuance, placement, reload, health, and external verification separate |
 | A stolen session gets a certificate for somebody, or leads the proofs elsewhere | every change of renewals, DNS keys and places needs a code from the last ten minutes; what is shown holds no key (C134) |
-| Somebody has a copy of the server or a backup, with the key that opens it | a guide and one place on Renewals: new DNS keys, a new account key, every certificate replaced with a new key and the old ones revoked once nothing uses them (C135) |
+| Somebody has a copy of the server or a backup, with the key that opens it | a guide and one place on Renewals: new DNS keys, a new account key, a `CAA` record that lets in no other account, every certificate replaced with a new key, and the old ones revoked once a person says that the new ones are in their place (C135) |
 | Somebody who took Rootwell writes elsewhere on its server | which files may be replaced, for which names, and which program is told stands with root alone; a program outside Rootwell's container checks each certificate itself (C133) |
 | A pull request weakens a guard while keeping tests green | behavior tests, two-direction sabotage, signed commits, required review gates, and invariant citations |
 
@@ -316,11 +316,12 @@ malware, backups, and crash dumps remain residual risks. See ADR 0030.
 ## Supply-chain boundary
 
 - The shipped module started with no runtime dependencies (ADR 0001). It
-  now uses six modules, each adopted by a decision record: `golang.org/x/term`
+  now uses seven modules, each adopted by a decision record: `golang.org/x/term`
   and `golang.org/x/sys` (ADR 0019), `software.sslmate.com/src/go-pkcs12`
   and `golang.org/x/crypto` (ADR 0030), `github.com/youmark/pkcs8`
-  (ADR 0033) and `go.etcd.io/bbolt` (ADR 0088). ADR 0107 moved five of them
-  to their latest versions on 18 December 2026, and ADR 0134 the sixth on
+  (ADR 0033), `go.etcd.io/bbolt` (ADR 0088) and `golang.org/x/net`
+  (ADR 0135). ADR 0107 moved five of them
+  to their latest versions on 18 December 2026, and ADR 0134 another on
   29 December. `go.mod` and `go.sum` pin
   them, CI verifies their checksums, and govulncheck reads them on every
   change, every night and before every release build. Once a week every pinned

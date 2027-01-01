@@ -31,7 +31,7 @@ const (
 	aToken    = "DGyRejmCefe7v4NfDGDKfADGyRejmCefe7v4NfDGDKf"
 )
 
-var testNames = []string{"*.example.com", "shop.example.com"}
+var testNames = []string{"*.example.com", "shop.example.net"}
 
 func newKey(t testing.TB) *ecdsa.PrivateKey {
 	t.Helper()
