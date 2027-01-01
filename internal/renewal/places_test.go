@@ -212,10 +212,10 @@ func TestEveryReasonIsTold(t *testing.T) {
 			t.Errorf("%v is %+v", k.err, got)
 		}
 	}
-	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, ClockWrong, ListFull, NotTaken,
+	all := []Reason{NoAccount, NewTerms, NameRefused, Forbidden, Elsewhere, Circle, KeyRefused, KeyTooWide, ClockWrong, ClockBehind, Unchangeable, ListFull, NotTaken,
 		CADown, CALimit, OwnLimit, DNSDown, Unanswered, NotShown, NotFound, OrderOver, Unknown}
 	for i, r := range all {
-		if !seen[r] || r.NeedsPerson() != (i < 11) {
+		if !seen[r] || r.NeedsPerson() != (i < 13) {
 			t.Errorf("%s: seen %v, needs a person %v", r, seen[r], r.NeedsPerson())
 		}
 	}

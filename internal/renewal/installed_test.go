@@ -164,7 +164,7 @@ func TestWhenNobodyHasToHearOfItAnyMore(t *testing.T) {
 		if c.also != "" {
 			s.waits[c.also] = wait{Certificate: c.also, Since: now}
 		}
-		if got := s.over(w, now.Add(c.later)); got != c.want {
+		if got := s.over(w) || s.past(w, now.Add(c.later)); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -702,7 +702,7 @@ func TestEveryReasonHasItsWords(t *testing.T) {
 			t.Errorf("%s has no words", k.reason)
 		}
 	}
-	if len(texts) != 20 || Reason("new").Text(nil) != Unknown.Text(nil) {
+	if len(texts) != 22 || Reason("new").Text(nil) != Unknown.Text(nil) {
 		t.Errorf("%d reasons have words", len(texts))
 	}
 	for _, c := range []struct {

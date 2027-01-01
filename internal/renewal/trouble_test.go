@@ -3,6 +3,7 @@ package renewal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -253,8 +254,10 @@ func TestEveryTroubleIsSaidAndMended(t *testing.T) {
 			CALimit, nil, false, 5 * time.Hour, false},
 		"a limit without an end": {once("place", &letsencrypt.Failure{Reason: letsencrypt.ErrLimit, Wait: 9000 * time.Hour}), clear,
 			CALimit, nil, false, longest, false},
-		"a name":              {once("place", fails(letsencrypt.ErrName, "example.com")), clear, NameRefused, []string{"example.com"}, true, time.Hour, false},
-		"CAA":                 {once("check", fails(letsencrypt.ErrCAA, "example.com")), clear, Forbidden, []string{"example.com"}, true, time.Hour, false},
+		"a name": {once("place", fails(letsencrypt.ErrName, "example.com")), clear, NameRefused, []string{"example.com"}, true, time.Hour, false},
+		"CAA":    {once("check", fails(letsencrypt.ErrCAA, "example.com")), clear, Forbidden, []string{"example.com"}, true, time.Hour, false},
+		"a name of no wish": {once("check", fails(letsencrypt.ErrCAA, "evil.example.net", "shop.example.com")), clear, Forbidden,
+			[]string{"*.shop.example.com", "shop.example.com"}, true, time.Hour, false}, // it writes a wildcard without its star
 		"the request":         {once("finish", fails(letsencrypt.ErrRequest)), clear, NotTaken, nil, true, time.Hour, false},
 		"another certificate": {once("finish", fails(letsencrypt.ErrCertificate)), clear, NotTaken, nil, true, time.Hour, false},
 		"new terms": {func(w *world) { once("place", fails(letsencrypt.ErrTerms))(w); w.terms = agreement + "/2" },
@@ -652,5 +655,161 @@ func TestNothingGoesOutWhileItIsHeld(t *testing.T) {
 	w.clean()
 	if w.state(e).Held {
 		t.Error("it is held still")
+	}
+}
+
+// A proof that is never shown holds the engine for an hour. However many of those there
+// are, one that is well comes first when it is due, and they take turns among themselves.
+func TestThoseThatFailWaitForTheOthers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.lead("good.example.com")
+	w.late = map[string]time.Duration{}
+	e := w.engine()
+	w.ready(e)
+	good := w.save(12*day, nil, "", "good.example.com")
+	id, err := e.TurnOn(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.run(e, func() bool { return w.proven(e)() && !w.only(e).At.IsZero() })
+	w.now = w.only(e).At
+	const bad, tries = 30, 10 // each is tried again after a day, and all of them take longer
+	for i := range bad {
+		name := fmt.Sprintf("s%d.example.com", i)
+		w.lead(name)
+		w.late[name+"."+proofsZone] = 20000 * time.Hour
+		if _, err := e.TurnOn(w.save(80*day, nil, "", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.write(func(t *vault.Tx) error {
+		all, err := renewals(t)
+		if err != nil {
+			return err
+		}
+		for i, r := range all {
+			if r.ID != id {
+				r.Trouble, r.Last = &Trouble{Reason: NotShown, Since: w.now.Add(-week), Tries: tries}, w.now.Add(-day)
+				r.Next = w.now.Add(time.Duration(i-bad) * time.Minute)
+				if err := putRenewal(t, r); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.waits.look = 10 * time.Minute
+	began := w.now
+	w.run(e, func() bool { c, _ := w.saved(good); return c.ReplacedBy != "" || w.now.Sub(began) > 3*day })
+	if late := w.now.Sub(began); late > 2*time.Hour {
+		t.Errorf("beside %d that fail it was not renewed for %s", bad, late)
+	}
+	w.rest(e, 45*time.Hour)
+	least, most := 1000, 0
+	for _, r := range w.state(e).Renewals {
+		if r.ID != id {
+			least, most = min(least, r.Trouble.Tries), max(most, r.Trouble.Tries)
+		}
+	}
+	if least == tries || most-least > 1 {
+		t.Errorf("one was tried %d times more, and another %d", most-tries, least-tries)
+	}
+}
+
+// A certificate that is not valid yet by this clock is the clock's fault: the same order
+// gives it once that is right.
+func TestAClockBehindMakesNoCertificateInVain(t *testing.T) {
+	t.Parallel()
+	w, e, old := dueWorld(t)
+	w.lose = func(what string) error {
+		if what == "finish" {
+			return fails(letsencrypt.ErrClock)
+		}
+		return nil
+	}
+	w.nap = 10 * time.Minute
+	w.rest(e, 20*time.Hour)
+	if r := w.only(e); w.issued != 1 || r.Trouble == nil || r.Trouble.Reason != ClockBehind || !r.Trouble.Reason.NeedsPerson() || r.Order == nil {
+		t.Errorf("%d made, %+v", w.issued, r)
+	}
+	// For days: Rootwell's own limit holds it, and the reason stays what it was.
+	w.rest(e, 6*day)
+	if r := w.only(e); w.issued != 3 || r.Trouble == nil || r.Trouble.Reason != ClockBehind {
+		t.Errorf("after days: %d made, %+v", w.issued, r.Trouble)
+	}
+	w.lose = nil
+	w.run(e, w.renewed(e, old))
+	if w.only(e).Trouble != nil {
+		t.Errorf("with the clock right: %+v", w.only(e).Trouble)
+	}
+
+	w, e, old = dueWorld(t)
+	w.lose = func(what string) error {
+		if what == "finish" {
+			w.lose = nil
+			return fails(letsencrypt.ErrClock)
+		}
+		return nil
+	}
+	w.run(e, w.renewed(e, old))
+	if w.issued != 1 || w.count("place") != 1 {
+		t.Errorf("%d made, %d orders", w.issued, w.count("place"))
+	}
+}
+
+// A clock that is years ahead for a while deletes nothing: no certificate is valid by it,
+// and so Let's Encrypt is not reached.
+func TestAClockFarAheadDeletesNothing(t *testing.T) {
+	t.Parallel()
+	w, e, first, second := twoCerts(t)
+	w.refuse = func(what string) error {
+		if strings.HasPrefix(what, "place") {
+			return fails(letsencrypt.ErrDown)
+		}
+		return nil
+	}
+	if err := e.Stolen(""); err != nil {
+		t.Fatal(err)
+	}
+	w.rest(e, 30*time.Minute)
+	counts := func() (to, waits, made, kept int) {
+		if err := e.read(func(tx *vault.Tx) error {
+			all, err := e.revocations(tx)
+			if err != nil {
+				return err
+			}
+			list, err := e.waitList(tx)
+			if err != nil {
+				return err
+			}
+			ids, err := tx.IDs(kindMade)
+			to, waits, made = len(all), len(list), len(ids)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		all, _, err := w.list.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return to, waits, made, len(all)
+	}
+	to, waits, made, kept := counts()
+	if to != 2 || waits != 1 || made != 1 || kept != 2 {
+		t.Fatalf("before: %d to revoke, %d wait, %d counts, %d certificates", to, waits, made, kept)
+	}
+	right := w.now
+	w.now = w.now.Add(3 * 365 * day)
+	w.refuse = func(string) error { return fails(letsencrypt.ErrDown) }
+	w.rest(e, 3*time.Hour)
+	w.now = right.Add(3 * time.Hour)
+	if a, b, c, d := counts(); a != to || b != waits || c != made || d != kept {
+		t.Errorf("after: %d to revoke, %d wait, %d counts, %d certificates", a, b, c, d)
+	}
+	if all := w.toRevokeOf(e); all[first].Certificate == "" || all[second].Certificate == "" || len(w.state(e).Waiting) != 1 {
+		t.Errorf("a person sees %+v, %+v", all, w.state(e).Waiting)
 	}
 }

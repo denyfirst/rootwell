@@ -194,8 +194,8 @@ func TestARestoreWaitsWhenThereIsSomethingToRenew(t *testing.T) {
 	w.run(e, func() bool { return w.only(e).Certificate != "" })
 
 	// Files on the server are no less than a renewal, nor is a proof that is still to be
-	// taken out of the DNS.
-	for _, kind := range []string{"delivery", kindProof} {
+	// taken out of the DNS, or a certificate that is to be revoked.
+	for _, kind := range []string{"delivery", kindProof, kindRevoke} {
 		other := newWorld(t)
 		if err := other.v.Update(func(t *vault.Tx) error { return t.Put(kind, other.v.Index(kind, "shop"), []byte("{}")) }); err != nil {
 			t.Fatal(err)

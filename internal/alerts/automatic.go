@@ -167,7 +167,7 @@ func (a Alert) says() (first, last string) {
 			put = "Now it has to be installed on every other server that uses it: Rootwell's own pages show it already.\n"
 		}
 		if n.Undelivered != "" {
-			put = "Rootwell tried to install it on its own server. " + bounded(n.Undelivered, maxSentence) + "\n"
+			put = "Rootwell could not install it on its own server yet. " + bounded(n.Undelivered, maxSentence) + "\n"
 			undelivered, done = put, "These reminders end once it is there.\n"
 		}
 	}

@@ -79,6 +79,9 @@ var (
 	ErrOrder = errors.New("letsencrypt: the order is over")
 	// ErrCertificate is a certificate that is not the one asked for.
 	ErrCertificate = errors.New("letsencrypt: the certificate is not the one asked for")
+	// ErrClock is a certificate that begins later than now: this server's clock is behind.
+	// Let's Encrypt dates each back by an hour. The same order gives it later.
+	ErrClock = errors.New("letsencrypt: the certificate is not valid yet")
 )
 
 // Failure is a reason with what is known besides. It is what every step returns

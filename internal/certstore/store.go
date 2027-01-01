@@ -337,6 +337,12 @@ func (s *Store) room(t *vault.Tx, fingerprint string) (string, error) {
 	return id, nil
 }
 
+// Room says with ErrFull that t's list takes no certificate more.
+func (s *Store) Room(t *vault.Tx) error {
+	_, err := s.room(t, "")
+	return err
+}
+
 // Save adds one certificate, with the related certificates sent beside it and
 // an optional key. The files are checked again here; a check the page ran
 // earlier grants nothing. A key that does not match is kept only with ack.

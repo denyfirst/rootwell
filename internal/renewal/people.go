@@ -299,6 +299,8 @@ type State struct {
 	Waiting []Waiting
 	// Revocations are the certificates whose key somebody else may have.
 	Revocations []Revocation
+	// Standing says what keeps each of them from being revoked.
+	Standing map[string]Standing
 	// Own are the certificates Rootwell got itself, which it can have revoked.
 	Own map[string]bool
 }
@@ -338,9 +340,17 @@ func (e *Engine) State() (State, error) {
 			s.Own[f] = true
 		}
 	}
-	for _, w := range e.settled(all, e.now()) {
-		delete(all.waits, w.Certificate)
-	}
+	now := e.now()
+	s.Revocations = slices.DeleteFunc(s.Revocations, func(r Revocation) bool { return !now.Before(r.Ends) })
+	all.renewals, all.revocations = s.Renewals, s.Revocations
+	e.silence(all, now)
 	s.Waiting = all.waiting()
+	s.Standing = map[string]Standing{}
+	u := e.uses()
+	for _, r := range s.Revocations {
+		if r.Done.IsZero() {
+			s.Standing[r.Certificate] = all.standing(r, u)
+		}
+	}
 	return s, nil
 }

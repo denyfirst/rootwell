@@ -184,6 +184,17 @@ func (w *world) save(life time.Duration, public crypto.Signer, replaces string, 
 
 func (w *world) keep(c *x509.Certificate, key crypto.Signer, replaces string) string {
 	w.t.Helper()
+	_, generation, err := w.list.List()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	fingerprint, _ := w.keepAt(generation, c, key, replaces)
+	return fingerprint
+}
+
+// keepAt saves c in the list as it is at generation, and returns the one after it.
+func (w *world) keepAt(generation uint64, c *x509.Certificate, key crypto.Signer, replaces string) (string, uint64) {
+	w.t.Helper()
 	private, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		w.t.Fatal(err)
@@ -193,15 +204,11 @@ func (w *world) keep(c *x509.Certificate, key crypto.Signer, replaces string) st
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	_, generation, err := w.list.List()
+	r, generation, err := w.list.Save(generation, block, private, nil, "Ada", "web-1", found[0].Fingerprint, false, replaces)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	r, _, err := w.list.Save(generation, block, private, nil, "Ada", "web-1", found[0].Fingerprint, false, replaces)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return r.Fingerprint
+	return r.Fingerprint, generation
 }
 
 func (w *world) saved(fingerprint string) (publicinventory.Record, bool) {

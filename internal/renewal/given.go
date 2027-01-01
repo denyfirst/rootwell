@@ -179,7 +179,7 @@ func (r Renewal) Works(now time.Time) bool {
 func AfterRestore(v *vault.Store) (bool, error) {
 	holds := false
 	err := v.Update(func(t *vault.Tx) error {
-		for _, kind := range []string{kindRenewal, kindProof, "delivery"} {
+		for _, kind := range []string{kindRenewal, kindProof, kindRevoke, "delivery"} {
 			ids, err := t.IDs(kind)
 			if err != nil {
 				return err

@@ -41,6 +41,10 @@ const (
 	// ClockWrong is a DNS key that was refused because this server's clock, or that of
 	// the place, is wrong.
 	ClockWrong Reason = "clock"
+	// ClockBehind is a certificate that is not valid yet by this server's clock.
+	ClockBehind Reason = "clock-behind"
+	// Unchangeable is a DNS server that takes no changes, or not this one.
+	Unchangeable Reason = "dns-refused"
 	// ListFull is a list of certificates with no place for one more.
 	ListFull Reason = "full"
 	// NotTaken is a request Let's Encrypt refused, or a certificate Rootwell did: not
@@ -72,7 +76,7 @@ const (
 // needPerson are the reasons that do not pass.
 var needPerson = map[Reason]bool{
 	NoAccount: true, NewTerms: true, NameRefused: true, Forbidden: true, Elsewhere: true, Circle: true,
-	KeyRefused: true, KeyTooWide: true, ClockWrong: true, ListFull: true, NotTaken: true,
+	KeyRefused: true, KeyTooWide: true, ClockWrong: true, ClockBehind: true, Unchangeable: true, ListFull: true, NotTaken: true,
 }
 
 // NeedsPerson reports whether only a person can mend it: such a reason is told at
@@ -93,26 +97,28 @@ func some(names []string) string {
 
 // texts say what each reason means and what a person can do. %s stands for names.
 var texts = map[Reason]string{
-	NoAccount:   "Let's Encrypt does not know Rootwell's account any more. Agree to its terms again on Renewals.",
-	NewTerms:    "Let's Encrypt has new terms, and Rootwell never agrees for you. Read them on Renewals, and agree there.",
-	NameRefused: "Let's Encrypt gives no certificate for %s. Get one from another authority, or one without that name.",
-	Forbidden:   "A CAA record in the DNS keeps Let's Encrypt from giving a certificate for %s. Let it in there.",
-	Elsewhere:   "Rootwell may not write the proof for %s. Check the CNAME record made for it, and what the DNS key may write.",
-	Circle:      "The CNAME records made for %s lead in a circle, or too far.",
-	KeyRefused:  "The DNS key is not accepted any more. Give Rootwell another on Renewals.",
-	KeyTooWide:  "The DNS key may change more than the proofs, so Rootwell does not use it. Give it a narrower one on Renewals.",
-	ClockWrong:  "The DNS key was refused because a clock is wrong. Set the clock of Rootwell's server.",
-	ListFull:    "Rootwell keeps 500 certificates, and has no room for another. Delete some that nobody needs.",
-	NotTaken:    "Let's Encrypt refused the request, or sent something else than was asked for. A newer Rootwell may mend that.",
-	CADown:      "Let's Encrypt did not answer, or could not do it.",
-	CALimit:     "Let's Encrypt gives no more certificates for now.",
-	OwnLimit:    "Rootwell got as many certificates with the same names as it asks for within a week, and waits before the next.",
-	DNSDown:     "The DNS service did not answer, or asked to wait.",
-	Unanswered:  "The DNS did not answer about %s.",
-	NotShown:    "The DNS servers did not show the proof for %s within an hour.",
-	NotFound:    "Let's Encrypt did not find the proof for %s in the DNS.",
-	OrderOver:   "Let's Encrypt ended the order before there was a certificate.",
-	Unknown:     "Something went wrong that Rootwell cannot name.",
+	NoAccount:    "Let's Encrypt does not know Rootwell's account any more. Agree to its terms again on Renewals. If nobody of yours closed it, somebody may have a copy of Rootwell's keys.",
+	NewTerms:     "Let's Encrypt has new terms, and Rootwell never agrees for you. Read them on Renewals, and agree there.",
+	NameRefused:  "Let's Encrypt gives no certificate for %s. Get one from another authority, or one without that name.",
+	Forbidden:    "A CAA record in the DNS keeps Let's Encrypt, or the account of this Rootwell, from giving a certificate for %s. The right record is on Renewals, under “Let's Encrypt”.",
+	Elsewhere:    "Rootwell may not write the proof for %s. Check the CNAME record made for it, and what the DNS key may write.",
+	Circle:       "The CNAME records made for %s lead in a circle, or too far.",
+	KeyRefused:   "The DNS key is not accepted any more. Give Rootwell another on Renewals.",
+	KeyTooWide:   "The DNS key may change more than the proofs, so Rootwell does not use it. Give it a narrower one on Renewals.",
+	ClockWrong:   "The DNS key was refused because a clock is wrong. Set the clock of Rootwell's server.",
+	ClockBehind:  "Let's Encrypt gave a certificate that is not valid yet by the clock of Rootwell's server. So that clock is behind. Set it right.",
+	Unchangeable: "The DNS server does not take the proof for %s. Let it take changes with the key, and look whether its record there is an ordinary TXT record.",
+	ListFull:     "Rootwell keeps 500 certificates, and has no room for another. Delete some that nobody needs.",
+	NotTaken:     "Let's Encrypt refused the request, or sent something else than was asked for. A newer Rootwell may mend that.",
+	CADown:       "Let's Encrypt did not answer, or could not do it.",
+	CALimit:      "Let's Encrypt gives no more certificates for now.",
+	OwnLimit:     "Rootwell got as many certificates with the same names as it asks for within a week, and waits before the next.",
+	DNSDown:      "The DNS service did not answer, or asked to wait.",
+	Unanswered:   "The DNS did not answer about %s.",
+	NotShown:     "The DNS servers did not show the proof for %s within an hour.",
+	NotFound:     "Let's Encrypt did not find the proof for %s in the DNS.",
+	OrderOver:    "Let's Encrypt ended the order before there was a certificate.",
+	Unknown:      "Something went wrong that Rootwell cannot name.",
 }
 
 // Text says to a person why a try gave no certificate, which names it is about, and
@@ -158,10 +164,12 @@ var known = []struct {
 	{letsencrypt.ErrOrder, OrderOver, true},
 	{letsencrypt.ErrRequest, NotTaken, true},
 	{letsencrypt.ErrCertificate, NotTaken, true},
+	{letsencrypt.ErrClock, ClockBehind, false}, // the same order gives it once the clock is right
 
 	{dnsplace.ErrKey, KeyRefused, false},
 	{desec.ErrTokenID, KeyRefused, false},
 	{dnsplace.ErrClock, ClockWrong, false},
+	{dnsplace.ErrRefused, Unchangeable, false},
 	{dnsplace.ErrWide, KeyTooWide, false},
 	{desec.ErrManages, KeyTooWide, false},
 	{desec.ErrOpen, KeyTooWide, false},

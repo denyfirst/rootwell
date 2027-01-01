@@ -1054,3 +1054,132 @@ func TestRun(t *testing.T) {
 		t.Errorf("it said %q", lines)
 	}
 }
+
+// Whoever has a copy of the account's key can give the account another one. The person's
+// new account then has a key that nobody else knows.
+func TestAnAccountThatWasTakenIsFollowedByOneWithAnotherKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, half := range []bool{false, true} { // while a change of the key was cut off
+		w, e, _ := dueWorld(t)
+		if half {
+			w.lose = func(what string) error {
+				if what == "change key" {
+					return fails(letsencrypt.ErrDown)
+				}
+				return nil
+			}
+			_ = e.NewAccountKey(ctx)
+			w.lose = nil
+		}
+		a, k := w.accountKeys(e)
+		var known []*ecdsa.PrivateKey
+		for _, der := range [][]byte{k.Key, k.Next} {
+			if key, err := readAccountKey(der); err == nil {
+				known = append(known, key)
+			}
+		}
+		if len(known) != 1 && !half || len(known) != 2 && half {
+			t.Fatalf("%d keys", len(known))
+		}
+		for _, key := range known {
+			delete(w.accounts, thumb(key))
+		}
+		w.accounts["the thief's"] = a.Address
+		w.run(e, w.troubled(e))
+		if r := w.only(e).Trouble.Reason; r != NoAccount || !strings.Contains(r.Text(nil), "a copy of Rootwell's keys") {
+			t.Errorf("it is said as %q: %q", r, r.Text(nil))
+		}
+		w.refuse = func(string) error { return fails(letsencrypt.ErrDown) }
+		if err := e.Agree(ctx, agreement); !errors.Is(err, letsencrypt.ErrDown) || len(w.accounts) != 1 {
+			t.Errorf("without an answer: %v, %d accounts", err, len(w.accounts))
+		}
+		w.refuse = nil
+		if err := e.Agree(ctx, agreement); err != nil {
+			t.Fatal(err)
+		}
+		b, k := w.accountKeys(e)
+		key, err := readAccountKey(k.Key)
+		if err != nil || b.Address == a.Address || b.Address != w.accounts[thumb(key)] || k.Next != nil || slices.ContainsFunc(known, func(old *ecdsa.PrivateKey) bool { return old.Equal(key) }) {
+			t.Errorf("the new account %+v after %+v, %v", b, a, err)
+		}
+	}
+}
+
+// No agreement without an address, which nobody could have read.
+func TestNothingIsAgreedToThatHasNoAddress(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	e := w.engine()
+	for _, terms := range []string{"", "terms", "http://ca.example/terms"} {
+		if err := e.Agree(context.Background(), terms); !errors.Is(err, letsencrypt.ErrTerms) || len(w.log) != 0 {
+			t.Errorf("%q: %v, %v", terms, err, w.log)
+		}
+	}
+	if a := w.state(e).Account; a != (Account{}) {
+		t.Errorf("it is kept: %+v", a)
+	}
+	w.ready(e)
+}
+
+// A certificate that would have no place in the list is never asked for.
+func TestNoCertificateIsMadeWithoutRoom(t *testing.T) {
+	t.Parallel()
+	w, e, old := dueWorld(t)
+	all, generation, err := w.list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := ""
+	key, _ := w.certificate("any", []string{"any.example.net"}, w.middle, w.middleKey, day)
+	for i := len(all); i < certstore.MaxCertificates; i++ {
+		name := fmt.Sprintf("s%d.example.net", i)
+		extra, generation = w.keepAt(generation, w.sign(name, []string{name}, key.Public(), w.middle, w.middleKey, nil, 90*day), key, "")
+	}
+	w.nap = 6 * time.Hour
+	w.rest(e, 9*day)
+	if r := w.only(e); w.issued != 0 || w.count("place") != 0 || r.Certificate != old || r.Trouble == nil || r.Trouble.Reason != ListFull {
+		t.Errorf("%d made, %+v", w.issued, r.Trouble)
+	}
+	if _, err := w.list.Delete(generation, extra, true); err != nil {
+		t.Fatal(err)
+	}
+	w.run(e, w.renewed(e, old))
+	if w.issued != 1 || w.only(e).Trouble != nil {
+		t.Errorf("with room again: %d made, %+v", w.issued, w.only(e).Trouble)
+	}
+}
+
+// Dates no public authority writes still have a last moment.
+func TestACertificateWithOddDatesIsRenewedBeforeItEnds(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.lead(shopName)
+	e := w.engine()
+	w.ready(e)
+	w.window = func(*x509.Certificate) (renewalpolicy.Window, bool) { return renewalpolicy.Window{}, false }
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(77), Subject: pkix.Name{CommonName: shopName}, DNSNames: []string{shopName},
+		NotBefore: time.Date(2019, 6, 1, 0, 0, 0, 0, time.UTC), NotAfter: w.now.Add(50 * day), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = x509.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	old := w.keep(c, key, "")
+	if _, err := e.TurnOn(old); err != nil {
+		t.Fatal(err)
+	}
+	w.run(e, w.proven(e))
+	w.nap = time.Hour
+	w.run(e, w.renewed(e, old))
+	if left := c.NotAfter.Sub(w.now); left < 29*day || left > 31*day {
+		t.Errorf("renewed %s before its end", left)
+	}
+}
